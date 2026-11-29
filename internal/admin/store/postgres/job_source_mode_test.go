@@ -21,7 +21,7 @@ func TestJobReadsOnlyScheduledJobRevisions(t *testing.T) {
 			tenant := scan.GenerateID()
 			expectTenantTx(t, mock, tenant)
 			if list {
-				mock.ExpectQuery(`FROM job_definition_revisions WHERE tenant_id = \$1 AND source_mode = 'kubernetes' AND is_active`).WithArgs(tenant, 10, 0, "", "", "").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+				mock.ExpectQuery(`FROM job_definition_revisions WHERE tenant_id = \$1 AND source_mode = 'kubernetes' AND is_active`).WithArgs(tenant, 10, 0, "", "", "", "").WillReturnRows(sqlmock.NewRows([]string{"id"}))
 				mock.ExpectCommit()
 				_, err = NewJobRepository(db).List(t.Context(), jobquery.ListInput{TenantID: tenant, Limit: 10})
 				if err != nil {

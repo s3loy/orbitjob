@@ -105,10 +105,11 @@ func TestHandler_AllHistoryBoundsAndPaginationForwarding(t *testing.T) {
 	query.Set("source_uid", "source-exact")
 	query.Set("occurrence_key", "occurrence-exact")
 	query.Set("phase", "Running")
+	query.Set("trigger", "Schedule")
 	serveQuery(t, router, "/api/v1/instances", query)
 	serveQuery(t, router, "/api/v1/instances/summary", query)
 	for label, in := range map[string]runquery.ListInput{"list": instances.in, "summary": instances.summaryInput} {
-		if in.CreatedFrom != from || in.CreatedBefore != before || in.SourceUID != "source-exact" || in.OccurrenceKey != "occurrence-exact" || in.Phase != "Running" || in.TenantID != usecaseTestTenant {
+		if in.CreatedFrom != from || in.CreatedBefore != before || in.SourceUID != "source-exact" || in.OccurrenceKey != "occurrence-exact" || in.Phase != "Running" || in.Trigger != "Schedule" || in.TenantID != usecaseTestTenant {
 			t.Fatalf("%s history predicate lost: %+v", label, in)
 		}
 	}

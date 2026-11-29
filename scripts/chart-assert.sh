@@ -253,16 +253,17 @@ count_doc() { # <kind> <namespace-or-empty> <name> <facts-file>
 # A custom value must neither break delivery nor broaden Secret read access.
 bootstrap_secret_name=$(sed -n 's/^[[:space:]]*defaultSecretName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
   "$repo_root/internal/admin/bootstrap/bootstrap.go")
-expected_bootstrap_rule='apiGroups=[""];resources=["secrets"];verbs=["create"]
-apiGroups=[""];resources=["secrets"];resourceNames=["bootstrap-api-key"];verbs=["get"]'
+bootstrap_create_rule='apiGroups=[""];resources=["secrets"];verbs=["create"]'
+bootstrap_install_read_rule='apiGroups=[""];resources=["secrets"];resourceNames=["bootstrap-api-key","orbitjob-initial-admin"];verbs=["get"]'
+bootstrap_upgrade_read_rule='apiGroups=[""];resources=["secrets"];resourceNames=["bootstrap-api-key"];verbs=["get"]'
 if [[ $bootstrap_secret_name != bootstrap-api-key ]]; then
   fail "bootstrap-secret-target: bootstrap writer target is [$bootstrap_secret_name], expected bootstrap-api-key"
 else
   ok "bootstrap-secret-target: writer uses the expected fixed delivery name"
 fi
 
-assert_bootstrap_rbac() { # <facts-file> <case>
-  local bootstrap_facts=$1 case_name=$2 bootstrap_rule bootstrap_ref bootstrap_subj
+assert_bootstrap_rbac() { # <facts-file> <case> <secret-read-rule>
+  local bootstrap_facts=$1 case_name=$2 read_rule=$3 bootstrap_rule bootstrap_ref bootstrap_subj
   bootstrap_rule=$(awk -F'\t' -v ns="$release_ns" '
     $1 == "DOC" && $3 == "Role" && $4 == ns && $5 == "orbitjob-bootstrap-secret" { d = $2 }
     $1 == "RULE" && $2 == d { print $3 }' "$bootstrap_facts")
@@ -274,24 +275,38 @@ assert_bootstrap_rbac() { # <facts-file> <case>
     $1 == "SUBJ" && $2 == d { print $3 "/" $4 "@" $5 }' "$bootstrap_facts")
   if [[ $(count_doc Role "$release_ns" orbitjob-bootstrap-secret "$bootstrap_facts") == 1 && \
     $(count_doc RoleBinding "$release_ns" orbitjob-bootstrap-secret "$bootstrap_facts") == 1 && \
-    $bootstrap_rule == "$expected_bootstrap_rule" && \
+    $bootstrap_rule == "$bootstrap_create_rule"$'\n'"$read_rule" && \
     $bootstrap_ref == Role/orbitjob-bootstrap-secret && \
     $bootstrap_subj == "ServiceAccount/orbitjob-bootstrap@$release_ns" ]]; then
-    ok "bootstrap-secret-rbac:$case_name grants create plus get of only bootstrap-api-key"
+    ok "bootstrap-secret-rbac:$case_name limits reads to the expected bootstrap Secrets"
   else
     fail "bootstrap-secret-rbac:$case_name unexpected rules [$bootstrap_rule], roleRef [$bootstrap_ref] or subjects [$bootstrap_subj]"
   fi
 }
 
-assert_bootstrap_rbac "$facts" default
+assert_bootstrap_rbac "$facts" install "$bootstrap_install_read_rule"
 bootstrap_custom_manifest=$workdir/manifest-bootstrap-custom.yaml
 if helm template chart-assert "$chart_dir" --namespace "$release_ns" \
   -f "$values_enabled" --set-string bootstrap.secretName=unrelated-secret \
   >"$bootstrap_custom_manifest" 2>"$workdir/render-bootstrap-custom.err"; then
   extract_facts "$bootstrap_custom_manifest" "$workdir/facts-bootstrap-custom.tsv"
-  assert_bootstrap_rbac "$workdir/facts-bootstrap-custom.tsv" deprecated-custom-value
+  assert_bootstrap_rbac "$workdir/facts-bootstrap-custom.tsv" deprecated-custom-value "$bootstrap_install_read_rule"
 else
   fail "bootstrap-secret-rbac: render failed with the deprecated custom value"
+fi
+bootstrap_upgrade_manifest=$workdir/manifest-bootstrap-upgrade.yaml
+if helm template chart-assert "$chart_dir" --namespace "$release_ns" \
+  --is-upgrade -f "$values_enabled" >"$bootstrap_upgrade_manifest"; then
+  extract_facts "$bootstrap_upgrade_manifest" "$workdir/facts-bootstrap-upgrade.tsv"
+  assert_bootstrap_rbac "$workdir/facts-bootstrap-upgrade.tsv" upgrade "$bootstrap_upgrade_read_rule"
+  if grep -q 'name: ORBITJOB_INITIAL_ADMIN_JOB_UID' "$manifest" &&
+    ! grep -q 'name: ORBITJOB_INITIAL_ADMIN_JOB_UID' "$bootstrap_upgrade_manifest"; then
+    ok "initial-admin-bootstrap: runs only on Helm install"
+  else
+    fail "initial-admin-bootstrap: job identity must be present on install and absent on upgrade"
+  fi
+else
+  fail "initial-admin-bootstrap: upgrade render failed"
 fi
 
 # --- rendered contract with the operator enabled ---------------------------

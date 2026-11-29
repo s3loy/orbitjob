@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 const SessionCookieName = "__Host-orbitjob_session"
@@ -17,9 +19,13 @@ const LocalSessionCookieName = "orbitjob_session_local"
 type ConsoleSecurity struct {
 	PublicOrigin           string
 	AllowInsecureLocalhost bool
+	RecoveryContact        string
 }
 
 func (s ConsoleSecurity) Validate() error {
+	if !validRecoveryContact(s.RecoveryContact) {
+		return fmt.Errorf("CONSOLE_RECOVERY_CONTACT must be an HTTPS URL or a mailto: address")
+	}
 	if s.PublicOrigin == "" {
 		return nil
 	}
@@ -34,6 +40,31 @@ func (s ConsoleSecurity) Validate() error {
 		return nil
 	}
 	return fmt.Errorf("CONSOLE_PUBLIC_ORIGIN requires HTTPS; HTTP requires explicit insecure loopback mode")
+}
+
+func validRecoveryContact(contact string) bool {
+	if contact == "" {
+		return true
+	}
+	if len(contact) > 2048 || strings.ContainsRune(contact, '\\') || strings.ContainsFunc(contact, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		return false
+	}
+	u, err := url.Parse(contact)
+	if err != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return u.Hostname() != "" && u.User == nil && u.Opaque == ""
+	case "mailto":
+		address, err := mail.ParseAddress(u.Opaque)
+		return err == nil && address.Address == u.Opaque && u.Host == "" && u.User == nil &&
+			u.Path == "" && !u.ForceQuery && u.RawQuery == "" && !strings.ContainsAny(contact, "#%")
+	default:
+		return false
+	}
 }
 func loopbackHost(host string) bool {
 	if strings.ContainsAny(host, "/\\@ \t\r\n") {

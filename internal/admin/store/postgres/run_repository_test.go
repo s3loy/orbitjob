@@ -41,23 +41,26 @@ func expectRunTenantTx(mock sqlmock.Sqlmock, tenantID string) {
 }
 
 var runListColumns = []string{"id", "tenant_id", "source_uid", "revision_id", "occurrence_key",
-	"trigger", "actor", "phase", "attempt", "max_attempts", "created_at", "updated_at"}
+	"trigger", "actor", "phase", "attempt", "max_attempts", "scheduled_for", "created_at", "updated_at"}
 
 var runListSourceColumns = append(append([]string{}, runListColumns...), "source_name", "source_namespace", "source_kind")
 
 var runAttemptColumns = []string{"id", "run_id", "attempt_number", "phase", "kubernetes_job_name",
 	"kubernetes_job_uid", "observed_resource_version", "started_at", "completed_at", "created_at",
-	"owner_run_uid", "execution_unknown_since", "execution_unknown_reason"}
+	"owner_run_uid", "execution_unknown_since", "execution_unknown_reason", "termination_evidence"}
+
+var runDetailColumns = append(append(append([]string{}, runListColumns...), "workflow_run_id", "workflow_revision_id"), runAttemptColumns...)
 
 func TestRunRepository_List(t *testing.T) {
 	now := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	scheduled := now.Add(-5 * time.Minute)
 	repo, mock := newRunRepoMock(t)
 	expectRunTenantTx(mock, runStoreFixtureTenantID)
 	rows := sqlmock.NewRows(runListSourceColumns)
-	rows.AddRow(7, runStoreFixtureTenantID, "nightly", 11, "occ-1", "Schedule", "key-9", "Running", 2, 3, now, now, "nightly", "prod", "kubernetes")
-	rows.AddRow(6, runStoreFixtureTenantID, "nightly", 11, "occ-2", "Manual", "key-1", "Succeeded", 1, 3, now, now, nil, nil, nil)
+	rows.AddRow(7, runStoreFixtureTenantID, "nightly", 11, "occ-1", "Schedule", "key-9", "Running", 2, 3, scheduled, now, now, "nightly", "prod", "kubernetes")
+	rows.AddRow(6, runStoreFixtureTenantID, "nightly", 11, "occ-2", "Manual", "key-1", "Succeeded", 1, 3, nil, now, now, nil, nil, nil)
 	mock.ExpectQuery("FROM job_run_control_plane r").
-		WithArgs(runStoreFixtureTenantID, "Running", "", "", "", "", 50, 0).
+		WithArgs(runStoreFixtureTenantID, "Running", "", "", "", "", "", 50, 0).
 		WillReturnRows(rows)
 	mock.ExpectCommit()
 
@@ -76,6 +79,9 @@ func TestRunRepository_List(t *testing.T) {
 	}
 	if got[1].Trigger != "Manual" || got[1].Actor != "key-1" {
 		t.Fatalf("second row did not survive the scan: %+v", got[1])
+	}
+	if got[0].ScheduledFor == nil || !got[0].ScheduledFor.Equal(scheduled) || got[1].ScheduledFor != nil {
+		t.Fatalf("scheduled time was fabricated or lost: %+v", got)
 	}
 	if got[0].SourceName == nil || *got[0].SourceName != "nightly" || got[0].SourceKind == nil || *got[0].SourceKind != "kubernetes" || got[1].SourceName != nil || got[1].SourceNamespace != nil || got[1].SourceKind != nil {
 		t.Fatalf("source metadata was fabricated or lost: %+v", got)
@@ -103,16 +109,16 @@ func TestRunRepository_ListEmptyPageIsNotAnError(t *testing.T) {
 
 func TestRunRepository_GetRunWithAttemptTrail(t *testing.T) {
 	now := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	scheduled := now.Add(-5 * time.Minute)
 	repo, mock := newRunRepoMock(t)
 	expectRunTenantTx(mock, runStoreFixtureTenantID)
 
 	// The LEFT JOIN returns one row per attempt; the run columns repeat.
-	runCols := append([]string{}, runListColumns...)
-	detailRows := sqlmock.NewRows(append(runCols, runAttemptColumns...))
-	detailRows.AddRow(7, runStoreFixtureTenantID, "nightly", 11, "occ-1", "Schedule", "key-9", "Running", 2, 3, now, now,
-		1, 7, 1, "Failed", "oj-nightly-00000001", "uid-1", "rv-1", now, now, now, nil, nil, nil)
-	detailRows.AddRow(7, runStoreFixtureTenantID, "nightly", 11, "occ-1", "Schedule", "key-9", "Running", 2, 3, now, now,
-		2, 7, 2, "Running", "oj-nightly-00000002", nil, nil, nil, nil, now, nil, nil, nil)
+	detailRows := sqlmock.NewRows(runDetailColumns)
+	detailRows.AddRow(7, runStoreFixtureTenantID, "nightly", 11, "occ-1", "Workflow", "key-9", "Running", 2, 3, scheduled, now, now, 18, 34,
+		1, 7, 1, "Failed", "oj-nightly-00000001", "uid-1", "rv-1", now, now, now, nil, nil, nil, workerProof)
+	detailRows.AddRow(7, runStoreFixtureTenantID, "nightly", 11, "occ-1", "Workflow", "key-9", "Running", 2, 3, scheduled, now, now, 18, 34,
+		2, 7, 2, "Running", "oj-nightly-00000002", nil, nil, nil, nil, now, nil, nil, nil, nil)
 	mock.ExpectQuery("LEFT JOIN job_run_attempts_control_plane").
 		WithArgs(runStoreFixtureTenantID, int64(7)).
 		WillReturnRows(detailRows)
@@ -125,14 +131,23 @@ func TestRunRepository_GetRunWithAttemptTrail(t *testing.T) {
 	if got.ID != 7 || got.Phase != "Running" || got.MaxAttempts != 3 {
 		t.Fatalf("run row did not survive the scan: %+v", got)
 	}
+	if got.ScheduledFor == nil || !got.ScheduledFor.Equal(scheduled) || !got.CreatedAt.Equal(now) {
+		t.Fatalf("planned time and row creation time must remain distinct: %+v", got)
+	}
 	if len(got.Attempts) != 2 {
 		t.Fatalf("got %d attempts, want 2", len(got.Attempts))
+	}
+	if got.ParentWorkflow == nil || got.ParentWorkflow.RunID != 18 || got.ParentWorkflow.RevisionID != 34 {
+		t.Fatalf("expected exact parent Workflow identity, got %+v", got.ParentWorkflow)
 	}
 	first, second := got.Attempts[0], got.Attempts[1]
 	if first.AttemptNumber != 1 || first.Phase != "Failed" || first.KubernetesJobUID == nil || *first.KubernetesJobUID != "uid-1" {
 		t.Fatalf("first attempt did not survive the scan: %+v", first)
 	}
-	if second.KubernetesJobUID != nil || second.StartedAt != nil {
+	if len(first.WorkerNodes) != 1 || first.WorkerNodes[0] != "worker-a" {
+		t.Fatalf("first attempt worker nodes = %v", first.WorkerNodes)
+	}
+	if second.KubernetesJobUID != nil || second.StartedAt != nil || second.WorkerNodes != nil {
 		t.Fatalf("NULL attempt columns must stay nil: %+v", second)
 	}
 }
@@ -144,9 +159,10 @@ func TestRunRepository_GetRunWithoutAttempts(t *testing.T) {
 
 	// A run with no attempt yet returns one row with NULL attempt columns, so
 	// "has not started" stays distinguishable from "does not exist".
-	detailRows := sqlmock.NewRows(append(append([]string{}, runListColumns...), runAttemptColumns...))
-	detailRows.AddRow(9, runStoreFixtureTenantID, "hourly", 12, "occ-9", "Schedule", "", "Pending", 0, 1, now, now,
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	detailRows := sqlmock.NewRows(runDetailColumns)
+	detailRows.AddRow(9, runStoreFixtureTenantID, "hourly", 12, "occ-9", "Schedule", "", "Pending", 0, 1, nil, now, now,
+		nil, nil,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	mock.ExpectQuery("LEFT JOIN job_run_attempts_control_plane").
 		WithArgs(runStoreFixtureTenantID, int64(9)).
 		WillReturnRows(detailRows)
@@ -159,8 +175,14 @@ func TestRunRepository_GetRunWithoutAttempts(t *testing.T) {
 	if got.ID != 9 || got.Attempt != 0 {
 		t.Fatalf("run row did not survive the scan: %+v", got)
 	}
+	if got.ScheduledFor != nil {
+		t.Fatalf("old schedule row must leave missing planned time unknown: %+v", got)
+	}
 	if got.Attempts == nil || len(got.Attempts) != 0 {
 		t.Fatalf("got attempts %+v, want an empty trail", got.Attempts)
+	}
+	if got.ParentWorkflow != nil {
+		t.Fatalf("standalone Run gained a parent: %+v", got.ParentWorkflow)
 	}
 }
 
@@ -171,7 +193,7 @@ func TestRunRepository_GetMissingRunIsNotFound(t *testing.T) {
 	// NotFoundError rather than an empty run.
 	mock.ExpectQuery("LEFT JOIN job_run_attempts_control_plane").
 		WithArgs(runStoreFixtureTenantID, int64(99)).
-		WillReturnRows(sqlmock.NewRows(append(append([]string{}, runListColumns...), runAttemptColumns...)))
+		WillReturnRows(sqlmock.NewRows(runDetailColumns))
 	mock.ExpectRollback()
 
 	_, err := repo.Get(context.Background(), runquery.GetInput{TenantID: runStoreFixtureTenantID, ID: 99})
@@ -189,8 +211,8 @@ func TestRunRepository_ListAttempts(t *testing.T) {
 	repo, mock := newRunRepoMock(t)
 	expectRunTenantTx(mock, runStoreFixtureTenantID)
 	rows := sqlmock.NewRows(runAttemptColumns)
-	rows.AddRow(2, 7, 2, "Running", "oj-nightly-00000002", nil, "rv-2", nil, nil, now, nil, nil, nil)
-	rows.AddRow(1, 7, 1, "Failed", "oj-nightly-00000001", "uid-1", "rv-1", now, now, now, nil, nil, nil)
+	rows.AddRow(2, 7, 2, "Running", "oj-nightly-00000002", nil, "rv-2", nil, nil, now, nil, nil, nil, nil)
+	rows.AddRow(1, 7, 1, "Failed", "oj-nightly-00000001", "uid-1", "rv-1", now, now, now, nil, nil, nil, workerProof)
 	mock.ExpectQuery("JOIN job_run_control_plane r").
 		WithArgs(runStoreFixtureTenantID, int64(7)).
 		WillReturnRows(rows)
@@ -205,6 +227,9 @@ func TestRunRepository_ListAttempts(t *testing.T) {
 	}
 	if got[1].KubernetesJobUID == nil || *got[1].KubernetesJobUID != "uid-1" {
 		t.Fatalf("job uid did not survive the scan: %+v", got[1])
+	}
+	if got[0].WorkerNodes != nil || len(got[1].WorkerNodes) != 1 || got[1].WorkerNodes[0] != "worker-a" {
+		t.Fatalf("attempt placement did not survive the scan: %+v", got)
 	}
 }
 
@@ -244,3 +269,5 @@ func TestRunRepository_GetCancelTarget(t *testing.T) {
 }
 
 var runStoreFixtureTenantID = scan.GenerateID()
+
+const workerProof = `{"source":"pods","job_uid":"uid-1","pods":[{"uid":"pod-1","node_name":"worker-a","containers":[{"name":"task","state":{"terminated":{"finishedAt":"2026-10-29T00:00:00Z"}}}]}]}`

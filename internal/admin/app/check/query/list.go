@@ -14,8 +14,8 @@ type ListChecksInput struct {
 	Search   string
 	TenantID string
 	Status   *string
-	// ResourceGroupID narrows the result to one resource group when the caller's
-	// key is scoped to one. Empty means unscoped: the whole tenant.
+	// ResourceGroupID narrows the query to one authorized resource group.
+	// An empty value queries the whole tenant.
 	ResourceGroupID string
 	Limit           int
 	Offset          int

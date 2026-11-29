@@ -16,9 +16,13 @@ rules:
     verbs: ["create"]
   - apiGroups: [""]
     resources: ["secrets"]
-    # The bootstrap writer's fixed delivery target. An existing Secret is
-    # verified for retryable delivery, never overwritten.
+    # The bootstrap writer verifies named Secrets during retry. It only reads
+    # the initial admin credential during a Helm install.
+    {{- if .Release.IsInstall }}
+    resourceNames: ["bootstrap-api-key", "orbitjob-initial-admin"]
+    {{- else }}
     resourceNames: ["bootstrap-api-key"]
+    {{- end }}
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

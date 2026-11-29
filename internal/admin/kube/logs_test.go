@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -24,7 +25,14 @@ import (
 )
 
 func TestLogSnapshotOwnershipAndBoundaries(t *testing.T) {
-	for _, scenario := range []string{"ready", "long-name", "annotation-mismatch", "job-replaced", "pod-foreign", "label-mismatch", "run-replaced", "wrong-tenant", "starting", "cleaned", "unavailable", "legacy-owner", "job-owner-foreign", "pod-replaced-during-read", "failed-without-pod", "no-pod", "inactive-failure-without-pod", "pod-vanished-during-read", "pod-vanished-after-read", "log-forbidden-with-failure"} {
+	for _, scenario := range []string{
+		"ready", "failed-with-logs", "failure-target-with-logs", "long-name", "annotation-mismatch", "job-replaced",
+		"pod-foreign", "label-mismatch", "run-replaced", "wrong-tenant", "starting", "pending-unschedulable",
+		"pending-assigned", "cleaned", "unavailable",
+		"legacy-owner", "job-owner-foreign", "pod-replaced-during-read", "failed-without-pod", "no-pod",
+		"inactive-failure-without-pod", "pod-vanished-during-read", "pod-vanished-after-read",
+		"log-forbidden-with-failure", "log-unavailable-with-failure",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			controller := true
 			labels := map[string]string{execution.LabelRunName: "task-key", execution.LabelRunUID: "run-uid", execution.LabelRevisionID: "9", execution.LabelAttempt: "2"}
@@ -58,12 +66,37 @@ func TestLogSnapshotOwnershipAndBoundaries(t *testing.T) {
 			if scenario == "starting" {
 				pod.Status.Phase = corev1.PodPending
 			}
-			if scenario == "failed-without-pod" || scenario == "inactive-failure-without-pod" || scenario == "job-owner-foreign" || scenario == "pod-vanished-during-read" || scenario == "pod-vanished-after-read" || scenario == "log-forbidden-with-failure" {
+			if scenario == "pending-unschedulable" || scenario == "pending-assigned" {
+				pod.Status.Phase = corev1.PodPending
+				pod.Status.Conditions = []corev1.PodCondition{{
+					Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable",
+					Message:            "Insufficient cpu; otj_fixture_diagnostic_token",
+					LastTransitionTime: metav1.NewTime(time.Unix(1770000000, 0).UTC()),
+				}}
+				if scenario == "pending-assigned" {
+					pod.Spec.NodeName = "worker"
+				}
+			}
+			switch scenario {
+			case "failed-with-logs", "failure-target-with-logs", "pod-replaced-during-read":
+				pod.Status.Phase = corev1.PodSucceeded
+				pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+					Name: "task", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}},
+				}}
+				fallthrough
+			case "failed-without-pod", "inactive-failure-without-pod", "job-owner-foreign", "pod-vanished-during-read", "pod-vanished-after-read", "log-forbidden-with-failure", "log-unavailable-with-failure":
+				conditionType := batchv1.JobFailed
+				if scenario == "failure-target-with-logs" {
+					conditionType = batchv1.JobFailureTarget
+				}
 				status := corev1.ConditionTrue
 				if scenario == "inactive-failure-without-pod" {
 					status = corev1.ConditionFalse
 				}
-				job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: status, Reason: "DeadlineExceeded", Message: "Job was active longer than specified deadline"}}
+				job.Status.Conditions = []batchv1.JobCondition{{Type: conditionType, Status: status, Reason: "DeadlineExceeded", Message: "Job was active longer than specified deadline"}}
+				if scenario == "log-unavailable-with-failure" {
+					pod.Status.Phase = corev1.PodFailed
+				}
 			}
 			requestedLogs := false
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +130,11 @@ func TestLogSnapshotOwnershipAndBoundaries(t *testing.T) {
 					_ = jsonWrite(w, pod)
 				case "/api/v1/namespaces/own/pods/pod/log":
 					requestedLogs = true
+					if scenario == "log-unavailable-with-failure" {
+						w.WriteHeader(400)
+						_ = jsonWrite(w, metav1.Status{Reason: metav1.StatusReasonBadRequest, Code: 400})
+						return
+					}
 					if scenario == "pod-vanished-during-read" || scenario == "log-forbidden-with-failure" {
 						code, reason := 404, "NotFound"
 						if scenario == "log-forbidden-with-failure" {
@@ -156,8 +194,8 @@ func TestLogSnapshotOwnershipAndBoundaries(t *testing.T) {
 				if err == nil || (requestedLogs && scenario != "pod-replaced-during-read") {
 					t.Fatalf("ownership denial failed: out=%+v err=%v logs=%v", out, err, requestedLogs)
 				}
-				if strings.Contains(out.Reason, "DeadlineExceeded") {
-					t.Fatal("foreign Job diagnostics released before ownership validation")
+				if out.Reason != "" || out.Text != "" || out.Scheduling != nil {
+					t.Fatal("Job diagnostics or Pod output released before ownership validation")
 				}
 				return
 			}
@@ -165,13 +203,27 @@ func TestLogSnapshotOwnershipAndBoundaries(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch scenario {
-			case "ready", "long-name":
-				if out.State != "ready" || out.Text != "12345678" || !out.Truncated {
+			case "ready", "long-name", "failed-with-logs", "failure-target-with-logs":
+				if out.State != "ready" || out.Text != "12345678" || !out.Truncated || !requestedLogs {
 					t.Fatalf("unbounded/bad snapshot: %+v", out)
 				}
-			case "starting":
-				if out.State != "starting" || requestedLogs {
+				wantReason := ""
+				if scenario == "failed-with-logs" {
+					wantReason = "Kubernetes Job failed: DeadlineExceeded: Job was active longer than specified deadline"
+				}
+				if out.Reason != wantReason {
+					t.Fatalf("ready snapshot reason = %q, want %q", out.Reason, wantReason)
+				}
+			case "starting", "pending-assigned":
+				if out.State != "starting" || requestedLogs || out.Scheduling != nil {
 					t.Fatalf("starting: %+v", out)
+				}
+			case "pending-unschedulable":
+				got := out.Scheduling
+				if out.State != "starting" || requestedLogs || got == nil || got.PodName != "pod" ||
+					got.Reason != "Unschedulable" || got.Message != "Insufficient cpu; [REDACTED]" ||
+					got.LastTransition == nil || got.LastTransition.Unix() != 1770000000 {
+					t.Fatalf("unexpected scheduling diagnostic: %+v", got)
 				}
 			case "cleaned":
 				if out.State != "absent" || requestedLogs {
@@ -196,6 +248,11 @@ func TestLogSnapshotOwnershipAndBoundaries(t *testing.T) {
 			case "unavailable":
 				if out.State != "unavailable" {
 					t.Fatalf("unavailable: %+v", out)
+				}
+			case "log-unavailable-with-failure":
+				if out.State != "unavailable" || !requestedLogs || out.Text != "" ||
+					!strings.Contains(out.Reason, "Kubernetes Job failed: DeadlineExceeded") {
+					t.Fatalf("unavailable output hid verified Job failure: %+v", out)
 				}
 			}
 		})

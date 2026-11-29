@@ -208,6 +208,7 @@ func (h *Handler) ListFunctionRuns(c *gin.Context) {
 	}
 	out, err := h.listFunctionRunsUC.List(c.Request.Context(), FunctionRunListInput{
 		Offset: req.Offset, CreatedFrom: req.CreatedFrom, CreatedBefore: req.CreatedBefore,
+		OccurrenceKey:   req.OccurrenceKey,
 		FunctionID:      req.ID,
 		TenantID:        tenantID,
 		ResourceGroupID: groupFrom(c),
@@ -242,6 +243,10 @@ func (h *Handler) GetFunctionRun(c *gin.Context) {
 	if err != nil {
 		writeAPIError(c, err)
 		return
+	}
+	// Historical inputs use the same exact Function resource as the definition read.
+	if h.functionManagementReader == nil {
+		out.RecordedInputs = nil
 	}
 
 	c.JSON(stdhttp.StatusOK, out)

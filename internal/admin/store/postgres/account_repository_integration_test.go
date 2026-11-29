@@ -980,3 +980,82 @@ func TestAccountRecoveryRevokesEarlierResetAndSessions(t *testing.T) {
 		t.Fatalf("earlier reset invalidated the recovered password: %v", authErr)
 	}
 }
+
+func TestPasswordSetupHandoffUsesDurableCredentialEvidence(t *testing.T) {
+	db, s := accountFixture(t)
+	ctx := context.Background()
+	owner, admin, _ := accountClaim(t, s, "handoff-admin")
+	provisioned, err := s.ProvisionAccount(ctx, admin.ID, "incoming-operator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPending := func(userID string, want bool) {
+		t.Helper()
+		users, err := s.Users(ctx, admin.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, user := range users {
+			if user.ID == userID {
+				if user.PasswordSetupPending == nil || *user.PasswordSetupPending != want {
+					t.Fatalf("unexpected password setup state for %s, want pending=%t", user.Username, want)
+				}
+				return
+			}
+		}
+		t.Fatal("account missing from installation directory")
+	}
+	assertPending(owner.ID, false)
+	assertPending(provisioned.User.ID, true)
+	if _, err := db.Exec(`UPDATE account_capabilities SET expires_at=clock_timestamp()-interval '1 minute' WHERE id=$1`, provisioned.PasswordSetup.ID); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := s.Cleanup(ctx, 100); err != nil || deleted != 1 {
+		t.Fatalf("setup capability cleanup: deleted=%d err=%v", deleted, err)
+	}
+	assertPending(provisioned.User.ID, true)
+
+	first, err := s.IssuePasswordReset(ctx, admin.ID, provisioned.User.ID, "")
+	if err != nil || first.PasswordSetupPending == nil || !*first.PasswordSetupPending {
+		t.Fatalf("setup replacement classification: %v", err)
+	}
+	replacement, err := s.IssuePasswordReset(ctx, admin.ID, provisioned.User.ID, "")
+	if err != nil || replacement.PasswordSetupPending == nil || !*replacement.PasswordSetupPending {
+		t.Fatalf("second setup replacement classification: %v", err)
+	}
+	if err := s.ResetPassword(ctx, first.Token, accountTestPassword); !errors.Is(err, account.ErrPasswordLinkUnavailable) {
+		t.Fatalf("earlier link remained usable: %v", err)
+	}
+	if err := s.ResetPassword(ctx, replacement.Token, accountTestPassword); err != nil {
+		t.Fatal(err)
+	}
+	assertPending(provisioned.User.ID, false)
+	ordinary, _, err := s.Login(ctx, provisioned.User.Username, accountTestPassword, false)
+	if err != nil || ordinary.User.ID != provisioned.User.ID {
+		t.Fatal("account cannot sign in after setting its first password")
+	}
+	if _, err := s.Users(ctx, ordinary.ID); !errors.Is(err, account.ErrForbidden) {
+		t.Fatalf("ordinary account read the installation directory: %v", err)
+	}
+	if _, err := s.IssuePasswordReset(ctx, ordinary.ID, owner.ID, ""); !errors.Is(err, account.ErrForbidden) {
+		t.Fatalf("ordinary account issued a password link: %v", err)
+	}
+	reset, err := s.IssuePasswordReset(ctx, admin.ID, provisioned.User.ID, "")
+	if err != nil || reset.PasswordSetupPending == nil || *reset.PasswordSetupPending {
+		t.Fatalf("established account reset classification: %v", err)
+	}
+
+	recovered, err := s.ProvisionAccount(ctx, admin.ID, "recoverable-operator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPending(recovered.User.ID, true)
+	capability, err := s.IssueInstallationCapability(ctx, "recovery", recovered.User.Username, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Setup(ctx, capability.Token, recovered.User.Username, accountTestPassword, ""); err != nil {
+		t.Fatal(err)
+	}
+	assertPending(recovered.User.ID, false)
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -21,31 +22,51 @@ import (
 // wiring defect: every non-public route must sit behind the auth middleware.
 var errNoPrincipal = errors.New("no authenticated principal")
 
-// tenantScoped resolves the exact effective request tenant and credential group.
-// Query-layer row scope remains an independent restriction after this guard.
+const readWorkflowAction = "workflow:Get"
+
+// tenantScoped resolves collection and textual IDs in the credential scope.
 func tenantScoped(resourceType string) middleware.ResourceResolver {
 	return func(c *gin.Context) (policy.ARN, error) {
-		p, ok := middleware.PrincipalFrom(c)
-		if !ok {
-			return policy.ARN{}, errNoPrincipal
-		}
-		group := p.ResourceGroupID
-		if group == "" {
-			group = "*"
-		}
 		id := c.Param("id")
-		if id == "" {
-			id = c.Param("run_id")
-		}
 		if id == "" {
 			id = "*"
 		}
-		tenantID, err := requestTenant(c)
+		return credentialResource(c, resourceType, id)
+	}
+}
+
+func tenantScopedNumeric(resourceType, parameter string) middleware.ResourceResolver {
+	return func(c *gin.Context) (policy.ARN, error) {
+		id, err := numericPathID(c, parameter)
 		if err != nil {
 			return policy.ARN{}, err
 		}
-		return policy.ARN{Tenant: tenantID, Group: group, Type: resourceType, ID: id}, nil
+		return credentialResource(c, resourceType, strconv.FormatInt(id, 10))
 	}
+}
+
+func numericPathID(c *gin.Context, parameter string) (int64, error) {
+	id, err := strconv.ParseInt(c.Param(parameter), 10, 64)
+	if err != nil || id < 1 {
+		return 0, validation.New(parameter, "must be >= 1")
+	}
+	return id, nil
+}
+
+func credentialResource(c *gin.Context, resourceType, id string) (policy.ARN, error) {
+	p, ok := middleware.PrincipalFrom(c)
+	if !ok {
+		return policy.ARN{}, errNoPrincipal
+	}
+	group := p.ResourceGroupID
+	if group == "" {
+		group = "*"
+	}
+	tenantID, err := requestTenant(c)
+	if err != nil {
+		return policy.ARN{}, err
+	}
+	return policy.ARN{Tenant: tenantID, Group: group, Type: resourceType, ID: id}, nil
 }
 
 type apiKeyTargetContextKey struct{}

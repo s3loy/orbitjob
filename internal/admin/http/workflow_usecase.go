@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -64,13 +65,10 @@ type WorkflowDefinitionListInput struct {
 	Offset   int
 }
 
-// workflowRunReader is the slice of the WorkflowRunStore contract the admin
-// read and cancel paths need. RunsForDefinition is the one method the contract
-// does not declare: the store carries the walker's OpenRuns, which answers a
-// different question (non-terminal runs of the whole tenant), so listing one
-// workflow's history owes the storage workstream a query beside it.
+// workflowRunReader reads one tenant's workflow ledger.
 type workflowRunReader interface {
 	RunByID(ctx context.Context, tenantID string, id int64) (run domainworkflow.Run, found bool, err error)
+	RunByOccurrence(ctx context.Context, tenantID, sourceUID, occurrenceKey string) (run domainworkflow.Run, found bool, err error)
 	Steps(ctx context.Context, tenantID string, workflowRunID int64) ([]domainworkflow.StepRun, error)
 	RunsForDefinition(ctx context.Context, tenantID, sourceUID string, limit, offset int) ([]domainworkflow.Run, error)
 }
@@ -443,15 +441,21 @@ func workflowSHA256Hex(s string) string {
 type ListWorkflowRunsUseCase struct {
 	definitions workflowDefinitionReader
 	runs        workflowRunReader
+	requests    workflowRequestReader
 }
 
-func NewListWorkflowRunsUseCase(definitions workflowDefinitionReader, runs workflowRunReader) *ListWorkflowRunsUseCase {
-	return &ListWorkflowRunsUseCase{definitions: definitions, runs: runs}
+type workflowRequestReader interface {
+	FindRequest(context.Context, string, string, v1alpha1.RunIdentity) (v1alpha1.WorkflowRun, bool, error)
+}
+
+func NewListWorkflowRunsUseCase(definitions workflowDefinitionReader, runs workflowRunReader, requests workflowRequestReader) *ListWorkflowRunsUseCase {
+	return &ListWorkflowRunsUseCase{definitions: definitions, runs: runs, requests: requests}
 }
 
 type WorkflowRunListInput struct {
 	CreatedFrom     string
 	CreatedBefore   string
+	OccurrenceKey   string
 	WorkflowID      int64
 	TenantID        string
 	ResourceGroupID string
@@ -489,16 +493,16 @@ func newWorkflowRunItem(run domainworkflow.Run) WorkflowRunItem {
 	}
 }
 
-func (uc *ListWorkflowRunsUseCase) List(ctx context.Context, in WorkflowRunListInput) ([]WorkflowRunItem, error) {
+func (uc *ListWorkflowRunsUseCase) List(ctx context.Context, in WorkflowRunListInput) (workflowRunListResponse, error) {
 	tenantID, err := normalizeTenantID(in.TenantID)
 	if err != nil {
-		return nil, err
+		return workflowRunListResponse{}, err
 	}
 	if err := resource.RequireUnscoped(in.ResourceGroupID, "workflow run"); err != nil {
-		return nil, err
+		return workflowRunListResponse{}, err
 	}
 	if uc.runs == nil {
-		return nil, fmt.Errorf("workflow run reader is required")
+		return workflowRunListResponse{}, fmt.Errorf("workflow run reader is required")
 	}
 
 	def, err := workflowHistoryDefinition(ctx, uc.definitions, WorkflowGetInput{
@@ -507,15 +511,42 @@ func (uc *ListWorkflowRunsUseCase) List(ctx context.Context, in WorkflowRunListI
 		ResourceGroupID: in.ResourceGroupID,
 	})
 	if err != nil {
-		return nil, err
+		return workflowRunListResponse{}, err
 	}
 
 	from, before, err := queryfilter.Range(in.CreatedFrom, in.CreatedBefore)
 	if err != nil {
-		return nil, err
+		return workflowRunListResponse{}, err
 	}
 	if in.Offset < 0 {
-		return nil, validation.New("offset", "must be >= 0")
+		return workflowRunListResponse{}, validation.New("offset", "must be >= 0")
+	}
+	if in.OccurrenceKey != "" {
+		if strings.ContainsRune(in.OccurrenceKey, 0) {
+			return workflowRunListResponse{}, validation.New("occurrence_key", "must not contain a NUL character")
+		}
+		out := workflowRunListResponse{Items: []WorkflowRunItem{}}
+		if in.Offset > 0 {
+			return out, nil
+		}
+		row, found, err := uc.runs.RunByOccurrence(ctx, tenantID, def.SourceUID, in.OccurrenceKey)
+		if err != nil {
+			return workflowRunListResponse{}, err
+		}
+		if !found {
+			if from == "" && before == "" {
+				out.RequestStatus = uc.observeRequest(ctx, def, in.OccurrenceKey)
+			}
+			return out, nil
+		}
+		lower, _ := time.Parse(time.RFC3339Nano, from)
+		upper, _ := time.Parse(time.RFC3339Nano, before)
+		if (from != "" && row.CreatedAt.Before(lower)) ||
+			(before != "" && !row.CreatedAt.Before(upper)) {
+			return out, nil
+		}
+		out.Items = append(out.Items, newWorkflowRunItem(row))
+		return out, nil
 	}
 	var rows []domainworkflow.Run
 	if reader, ok := uc.runs.(interface {
@@ -523,18 +554,59 @@ func (uc *ListWorkflowRunsUseCase) List(ctx context.Context, in WorkflowRunListI
 	}); ok {
 		rows, err = reader.RunsForDefinitionWindow(ctx, tenantID, def.SourceUID, normalizeListLimit(in.Limit), in.Offset, from, before)
 	} else if from != "" || before != "" {
-		return nil, fmt.Errorf("windowed workflow history reader is required")
+		return workflowRunListResponse{}, fmt.Errorf("windowed workflow history reader is required")
 	} else {
 		rows, err = uc.runs.RunsForDefinition(ctx, tenantID, def.SourceUID, normalizeListLimit(in.Limit), in.Offset)
 	}
 	if err != nil {
-		return nil, err
+		return workflowRunListResponse{}, err
 	}
 	out := make([]WorkflowRunItem, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, newWorkflowRunItem(row))
 	}
-	return out, nil
+	return workflowRunListResponse{Items: out}, nil
+}
+
+// WorkflowRequestStatus is a read of the Kubernetes object before an exact
+// ledger lookup found a Run. It cannot confirm execution or cancellation.
+type WorkflowRequestStatus struct {
+	State          string `json:"state"`
+	BlockingReason string `json:"blocking_reason,omitempty"`
+}
+
+func (uc *ListWorkflowRunsUseCase) observeRequest(ctx context.Context, def WorkflowDefinition, key string) *WorkflowRequestStatus {
+	if uc.requests == nil || len(key) != sha256.Size*2 || key != strings.ToLower(key) {
+		return nil
+	}
+	if _, err := hex.DecodeString(key); err != nil {
+		return nil
+	}
+	run, found, err := uc.requests.FindRequest(ctx, def.Namespace, def.Name, v1alpha1.RunIdentity{
+		SourceUID: def.SourceUID, RevisionID: def.ID, OccurrenceKey: key, Trigger: v1alpha1.Manual, Workflow: true,
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "workflow request status unavailable", "workflow_revision_id", def.ID, "error", err)
+		return &WorkflowRequestStatus{State: "unavailable"}
+	}
+	if !found {
+		return &WorkflowRequestStatus{State: "not_observed"}
+	}
+	status := &WorkflowRequestStatus{State: "present"}
+	if run.Status.Phase == "Pending" {
+		for _, condition := range run.Status.Conditions {
+			if condition.Type == "ConcurrencyBlocked" && condition.Status == "True" {
+				switch condition.Message {
+				case "workflow_reference_not_ready", "workflow_reference_ambiguous", "concurrency":
+					status.BlockingReason = condition.Message
+				default:
+					status.BlockingReason = "admission_blocked"
+				}
+				break
+			}
+		}
+	}
+	return status
 }
 
 // GetWorkflowRunUseCase reads one workflow run together with its step runs.

@@ -61,6 +61,10 @@ func TestArchiveRLSRetentionAndAuditedCleanup(t *testing.T) {
 	if e := db.QueryRow(`INSERT INTO job_run_control_plane(tenant_id,source_uid,revision_id,occurrence_key,trigger,actor,phase,outcome_recorded_at)VALUES($1,$2,$3,$4,'Manual','test','Succeeded',now())RETURNING id`, tenant, source, revision, occ).Scan(&run); e != nil {
 		t.Fatal(e)
 	}
+	jobUID := uuid.NewString()
+	if _, e := db.Exec(`INSERT INTO job_run_attempts_control_plane(tenant_id,run_id,attempt_number,phase,kubernetes_job_name,kubernetes_job_uid)VALUES($1,$2,1,'Succeeded','task-job',$3)`, tenant, run, jobUID); e != nil {
+		t.Fatal(e)
+	}
 	id := logarchive.Identity{TenantID: tenant, SourceUID: source, OccurrenceKey: occ, Namespace: "own", SourceName: "task", RevisionID: revision, RunID: run, RunName: "task-" + occ, RunUID: runUID, CreatedAt: time.Now().UTC()}
 	now := time.Now().UTC()
 	until := now.Add(logarchive.Retention)
@@ -69,6 +73,10 @@ func TestArchiveRLSRetentionAndAuditedCleanup(t *testing.T) {
 	writer := logarchive.Repository{DB: runtimeDB}
 	adminDB := queryAdminConnection(t, db)
 	reader := logarchive.Repository{DB: adminDB}
+	locator := LogLocatorRepository{DB: adminDB}
+	if actual, e := locator.Resolve(ctx, tenant, run, 1); e != nil || actual.JobUID != jobUID || actual.RevisionID != revision {
+		t.Fatalf("ScheduledJob attempt locator: %+v %v", actual, e)
+	}
 	if e := writer.Sync(ctx, m); e != nil {
 		t.Fatal(e)
 	}

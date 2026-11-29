@@ -9,6 +9,7 @@ import (
 func TestListJobsRequest_ToListInput(t *testing.T) {
 	req := ListJobsRequest{
 		TenantID: requestFixtureIdentityTenantID,
+		Schedule: "with",
 		Limit:    20,
 		Offset:   40,
 	}
@@ -20,6 +21,9 @@ func TestListJobsRequest_ToListInput(t *testing.T) {
 	}
 	if got.Limit != req.Limit {
 		t.Fatalf("expected limit=%d, got %d", req.Limit, got.Limit)
+	}
+	if got.Schedule != req.Schedule {
+		t.Fatalf("expected schedule=%q, got %q", req.Schedule, got.Schedule)
 	}
 	if got.Offset != req.Offset {
 		t.Fatalf("expected offset=%d, got %d", req.Offset, got.Offset)

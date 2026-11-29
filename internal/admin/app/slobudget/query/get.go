@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"errors"
+	"time"
 
 	"orbitjob/internal/core/domain/slo"
 	"orbitjob/internal/domain/resource"
@@ -31,14 +32,23 @@ type GetInput struct {
 
 // GetItem is the read model for a budget.
 type GetItem struct {
-	WindowStart     string  `json:"window_start"`
-	WindowEnd       string  `json:"window_end"`
-	BudgetTotal     float64 `json:"budget_total"`
-	BudgetConsumed  float64 `json:"budget_consumed"`
-	BudgetRemaining float64 `json:"budget_remaining"`
-	BurnRate        float64 `json:"burn_rate"`
-	Status          string  `json:"status"`
-	Version         int     `json:"version"`
+	WindowStart      string  `json:"window_start"`
+	WindowEnd        string  `json:"window_end"`
+	BudgetTotal      float64 `json:"budget_total"`
+	BudgetConsumed   float64 `json:"budget_consumed"`
+	BudgetRemaining  float64 `json:"budget_remaining"`
+	BurnRate         float64 `json:"burn_rate"`
+	Status           string  `json:"status"`
+	Version          int     `json:"version"`
+	EvaluatedAt      string  `json:"evaluated_at,omitempty"`
+	EvaluationReason string  `json:"evaluation_reason,omitempty"`
+}
+
+func evaluationTime(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	return at.UTC().Format(time.RFC3339Nano)
 }
 
 // Get retrieves the current budget for an SLO.
@@ -64,13 +74,15 @@ func (uc *GetBudgetUseCase) Get(ctx context.Context, tenantID, resourceGroupID s
 	}
 
 	return GetItem{
-		WindowStart:     budget.WindowStart.Format("2006-01-02T15:04:05Z"),
-		WindowEnd:       budget.WindowEnd.Format("2006-01-02T15:04:05Z"),
-		BudgetTotal:     budget.BudgetTotal,
-		BudgetConsumed:  budget.BudgetConsumed,
-		BudgetRemaining: budget.BudgetRemaining,
-		BurnRate:        budget.BurnRate,
-		Status:          budget.Status,
-		Version:         budget.Version,
+		WindowStart:      budget.WindowStart.Format("2006-01-02T15:04:05Z"),
+		WindowEnd:        budget.WindowEnd.Format("2006-01-02T15:04:05Z"),
+		BudgetTotal:      budget.BudgetTotal,
+		BudgetConsumed:   budget.BudgetConsumed,
+		BudgetRemaining:  budget.BudgetRemaining,
+		BurnRate:         budget.BurnRate,
+		Status:           budget.Status,
+		Version:          budget.Version,
+		EvaluatedAt:      evaluationTime(budget.EvaluatedAt),
+		EvaluationReason: budget.EvaluationReason,
 	}, nil
 }

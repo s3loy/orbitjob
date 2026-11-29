@@ -12,11 +12,11 @@ import (
 	"orbitjob/internal/domain/resource"
 )
 
-// Get reads the active revision of one job definition.
+// Get reads a ScheduledJob definition from its projected revision.
 //
 // A job is a ScheduledJob Custom Resource; the API serves the revision the
-// operator projected from it. Only the active revision is served, because that
-// is the definition new runs use — an inactive revision is history, not the job.
+// operator projected from it. Active lookup is the default. Run evidence can
+// read an exact retained revision when it also provides the recorded source.
 func (r *JobRepository) Get(ctx context.Context, in query.GetInput) (query.GetItem, error) {
 	tx, err := WithTenant(ctx, r.db, in.TenantID)
 	if err != nil {
@@ -24,12 +24,18 @@ func (r *JobRepository) Get(ctx context.Context, in query.GetInput) (query.GetIt
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	row := tx.QueryRowContext(ctx, `
+	const definitionSQL = `
 		SELECT id, tenant_id, source_mode, source_uid, source_namespace, source_name,
 		       generation, rtrim(spec_hash), normalized_spec::text, actor, created_at
 		FROM job_definition_revisions
-		WHERE tenant_id = $1 AND id = $2 AND source_mode = 'kubernetes' AND is_active
-	`, in.TenantID, in.ID)
+		WHERE tenant_id = $1 AND id = $2 AND source_mode = 'kubernetes'
+	`
+	var row *sql.Row
+	if in.RecordedSourceUID == "" {
+		row = tx.QueryRowContext(ctx, definitionSQL+" AND is_active", in.TenantID, in.ID)
+	} else {
+		row = tx.QueryRowContext(ctx, definitionSQL+" AND source_uid = $3", in.TenantID, in.ID, in.RecordedSourceUID)
+	}
 
 	item, err := scanDefinitionDetail(row)
 	if err != nil {
@@ -80,6 +86,7 @@ func scanDefinitionDetail(scanner rowScanner) (query.GetItem, error) {
 		Command:      spec.JobTemplate.Command,
 		Args:         spec.JobTemplate.Args,
 		BackoffLimit: spec.JobTemplate.BackoffLimit,
+		Resources:    spec.JobTemplate.Resources,
 	}
 	out.ScheduleSummary = query.BuildScheduleSummary(out.Schedule, out.Suspend)
 	return out, nil

@@ -192,6 +192,11 @@
             },
             "allowInsecureLocalhost": {
               "type": "boolean"
+            },
+            "recoveryContact": {
+              "type": "string",
+              "maxLength": 2048,
+              "description": "Public HTTPS support page or mailto: address for Console password recovery."
             }
           }
         },

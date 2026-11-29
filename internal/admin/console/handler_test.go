@@ -20,7 +20,9 @@ func TestConsoleBoundary(t *testing.T) {
 	}{
 		{"GET", "/console/", "", 200, true},
 		{"HEAD", "/console/", "", 200, false},
+		{"GET", "/console/index.html", "", 200, true},
 		{"GET", "/console/runs/123", "text/html", 200, true},
+		{"HEAD", "/console/runs/123", "text/html", 200, false},
 		{"GET", "/console/assets/app-12345678.js", "", 200, false},
 		{"GET", "/console/assets/missing.js", "text/html", 404, false},
 		{"GET", "/console/assets/missing", "text/html", 404, false},
@@ -42,8 +44,20 @@ func TestConsoleBoundary(t *testing.T) {
 			if resp.Header().Get("Content-Security-Policy") == "" {
 				t.Fatal("missing CSP")
 			}
-			if strings.Contains(tc.url, "app-") && !strings.Contains(resp.Header().Get("Cache-Control"), "immutable") {
-				t.Fatal("hashed asset is not cached")
+			cache := resp.Header().Get("Cache-Control")
+			switch {
+			case tc.html || (tc.method == http.MethodHead && tc.status == http.StatusOK):
+				if cache != "no-store" {
+					t.Fatalf("Console document cache policy = %q", cache)
+				}
+			case strings.Contains(tc.url, "app-"):
+				if cache != "public, max-age=31536000, immutable" {
+					t.Fatalf("hashed asset cache policy = %q", cache)
+				}
+			case tc.status == http.StatusNotFound:
+				if cache != "no-cache" {
+					t.Fatalf("missing resource cache policy = %q", cache)
+				}
 			}
 		})
 	}

@@ -2,7 +2,9 @@ package kube
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -92,6 +94,30 @@ func (p WorkflowRunPublisher) Get(ctx context.Context, namespace, name string) (
 		return v1alpha1.WorkflowRun{}, fmt.Errorf("get workflow run %s/%s: %w", namespace, name, err)
 	}
 	return decodeWorkflowRun(object)
+}
+
+// FindRequest reads the current or legacy name for one verified manual request.
+func (p WorkflowRunPublisher) FindRequest(ctx context.Context, namespace, definitionName string, identity v1alpha1.RunIdentity) (v1alpha1.WorkflowRun, bool, error) {
+	if p.Client == nil || namespace == "" || definitionName == "" {
+		return v1alpha1.WorkflowRun{}, false, fmt.Errorf("workflow request reader is not configured")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	object, found, err := resolveRun(ctx, p.Client.Resource(workflowRunGVR).Namespace(namespace),
+		v1alpha1.RunNameCandidates(definitionName, identity.OccurrenceKey), identity)
+	var conflict *resource.ConflictError
+	if errors.As(err, &conflict) {
+		// A resource with another immutable identity does not belong to this request.
+		return v1alpha1.WorkflowRun{}, false, nil
+	}
+	if err != nil || !found || object.GetDeletionTimestamp() != nil {
+		return v1alpha1.WorkflowRun{}, false, err
+	}
+	run, err := decodeWorkflowRun(object)
+	if err != nil || run.Namespace != namespace || run.Spec.WorkflowRef.Name != definitionName {
+		return v1alpha1.WorkflowRun{}, false, err
+	}
+	return run, true, nil
 }
 
 // RequestCancel patches spec.cancelRequested to true on one WorkflowRun. The

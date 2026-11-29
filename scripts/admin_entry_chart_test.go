@@ -160,16 +160,25 @@ func TestAdminEntryChartRejectsInvalidConfiguration(t *testing.T) {
 }
 
 func TestAdminEntryChartInstallNotes(t *testing.T) {
+	const context = `"${KUBE_CONTEXT:?Set KUBE_CONTEXT to the installation context}"`
+	const kubectl = "kubectl --context " + context + " "
 	for _, tc := range []struct {
 		name     string
 		values   string
 		contains []string
+		omits    []string
 	}{
-		{"internal", `{}`, []string{"Service is internal to the cluster", "kubectl -n entry-install port-forward service/orbitjob-admin-api 8080:8080", "Collector state:", "Execution networking:"}},
-		{"hostname TLS", `{"service":{"port":9080},"ingress":{"enabled":true,"host":"orbitjob.example.com","tls":{"enabled":true,"secretName":"orbitjob-tls"}}}`, []string{"Console URL: https://orbitjob.example.com/console/", "existing Secret orbitjob-tls in namespace entry-install", "8080:9080", "/metrics and /healthz are excluded"}},
-		{"hostless gateway", `{"ingress":{"enabled":true}}`, []string{"get ingress orbitjob-admin-api", ".status.loadBalancer.ingress[*]", "http://<gateway-address>/console/", "does not configure TLS"}},
-		{"load balancer", `{"service":{"type":"LoadBalancer","port":9080}}`, []string{"get service orbitjob-admin-api", ".status.loadBalancer.ingress[*]", "http://<load-balancer-address>:9080/console/", "including /metrics and /healthz", "no address is available from Kubernetes yet"}},
-		{"node port", `{"service":{"type":"NodePort"}}`, []string{"allocated node port", ".nodePort}", "http://<reachable-node-address>:<node-port>/console/", "does not assign a public node address", "including /metrics and /healthz"}},
+		{"internal", `{}`, []string{"Service is internal to the cluster", "Set adminapi.console.publicOrigin to the HTTPS address users will open", "Collector state:", "Execution networking:"}, []string{"port-forward", "-action recovery", "-action setup"}},
+		{"loopback", `{"console":{"allowInsecureLocalhost":true}}`, []string{kubectl + "-n entry-install port-forward --address localhost service/orbitjob-admin-api 8080:8080", `-action recovery -username admin -origin "http://localhost:8080"`, `-action setup -origin "http://localhost:8080"`}, nil},
+		{"custom loopback", `{"console":{"allowInsecureLocalhost":true,"publicOrigin":"http://127.0.0.1:18011"},"service":{"port":9080}}`, []string{"port-forward --address 127.0.0.1 service/orbitjob-admin-api 18011:9080", "http://127.0.0.1:18011/console/", `-action recovery -username admin -origin "http://127.0.0.1:18011"`}, nil},
+		{"IPv6 loopback", `{"console":{"allowInsecureLocalhost":true,"publicOrigin":"http://[::1]:18012"}}`, []string{"port-forward --address ::1 service/orbitjob-admin-api 18012:8080", "http://[::1]:18012/console/"}, nil},
+		{"hostname TLS with a nondefault port", `{"console":{"publicOrigin":"https://orbitjob.example.com:18443"},"service":{"port":9080},"ingress":{"enabled":true,"host":"orbitjob.example.com","tls":{"enabled":true,"secretName":"orbitjob-tls"}}}`,
+			[]string{"https://orbitjob.example.com:18443/console/", "Ingress routing hostname: orbitjob.example.com", "existing Secret orbitjob-tls in namespace entry-install", "/metrics and /healthz are excluded", `-action recovery -username admin -origin "https://orbitjob.example.com:18443"`},
+			[]string{"https://orbitjob.example.com/console/", "port-forward"}},
+		{"private IP HTTPS gateway", `{"console":{"publicOrigin":"https://10.20.30.40"},"ingress":{"enabled":false}}`, []string{"https://10.20.30.40/console/", `-action recovery -username admin -origin "https://10.20.30.40"`}, []string{"port-forward"}},
+		{"hostless gateway", `{"ingress":{"enabled":true}}`, []string{"get ingress orbitjob-admin-api", ".status.loadBalancer.ingress[*]", "does not configure TLS"}, []string{"http://<gateway-address>/console/"}},
+		{"load balancer", `{"service":{"type":"LoadBalancer","port":9080}}`, []string{"get service orbitjob-admin-api", ".status.loadBalancer.ingress[*]", "Load balancer Service port: 9080", "including /metrics and /healthz", "no address is available from Kubernetes yet"}, []string{"http://<load-balancer-address>"}},
+		{"node port", `{"service":{"type":"NodePort"}}`, []string{"allocated node port", ".nodePort}", "node address for gateway routing", "does not assign a public node address", "including /metrics and /healthz"}, []string{"http://<reachable-node-address>"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := adminEntryHelm(t, "install", tc.values)
@@ -180,9 +189,27 @@ func TestAdminEntryChartInstallNotes(t *testing.T) {
 			if !found {
 				t.Fatalf("installation did not print notes: %s", out)
 			}
-			for _, want := range tc.contains {
+			for _, line := range strings.Split(notes, "\n") {
+				line = strings.TrimSpace(line)
+				if strings.HasPrefix(line, "kubectl ") && !strings.HasPrefix(line, kubectl) {
+					t.Errorf("kubectl command does not require the installation context: %s", line)
+				}
+			}
+			for _, want := range append([]string{
+				"First sign-in",
+				kubectl + "-n entry-install get secret orbitjob-initial-admin -o 'go-template={{with .data.password}}{{. | base64decode}}",
+				kubectl + "-n entry-install delete secret orbitjob-initial-admin",
+				"helm get metadata entry-test -n entry-install --kube-context " + context,
+				"confirm the intended Helm revision is deployed",
+				"helm get notes entry-test -n entry-install --kube-context " + context + ` --revision "${RELEASE_REVISION:?Set the confirmed deployed revision}"`,
+			}, tc.contains...) {
 				if !strings.Contains(notes, want) {
 					t.Errorf("installation notes missing %q:\n%s", want, notes)
+				}
+			}
+			for _, omit := range append([]string{"orbitjob account "}, tc.omits...) {
+				if strings.Contains(notes, omit) {
+					t.Errorf("installation notes unexpectedly include %q:\n%s", omit, notes)
 				}
 			}
 		})

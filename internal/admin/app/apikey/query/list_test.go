@@ -57,6 +57,34 @@ func TestLister_List_Success(t *testing.T) {
 	if !out[0].CreatedAt.Equal(createdAt) {
 		t.Fatalf("expected createdAt=%v, got %v", createdAt, out[0].CreatedAt)
 	}
+	if out[0].Access == nil || out[0].Access.PolicyIDs == nil || len(out[0].Access.PolicyIDs) != 0 {
+		t.Fatalf("expected explicit empty binding list: %+v", out[0].Access)
+	}
+}
+
+func TestLister_List_BindingsStayWithinCredentialGroup(t *testing.T) {
+	groupID, otherGroupID, policyID, boundaryID := scan.GenerateID(), scan.GenerateID(), scan.GenerateID(), scan.GenerateID()
+	repo := &stubAPIKeyLister{out: []apikey.APIKey{
+		{ID: scan.GenerateID(), ResourceGroupID: groupID, PolicyIDs: []string{policyID}, BoundaryPolicyID: boundaryID},
+		{ID: scan.GenerateID(), ResourceGroupID: otherGroupID, PolicyIDs: []string{policyID}},
+		{ID: scan.GenerateID(), PolicyIDs: []string{policyID}},
+	}}
+	uc := NewLister(repo)
+	out, err := uc.List(context.Background(), ListInput{
+		TenantID:              listFixtureTenantID,
+		ViewerResourceGroupID: groupID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 3 || out[1].Access != nil || out[2].Access != nil {
+		t.Fatalf("unexpected inventory or binding disclosure: %+v", out)
+	}
+	want := out[0].Access
+	if want == nil || want.ResourceGroupID != groupID || want.BoundaryPolicyID != boundaryID ||
+		len(want.PolicyIDs) != 1 || want.PolicyIDs[0] != policyID {
+		t.Fatalf("wrong same-group bindings: %+v", want)
+	}
 }
 
 func TestLister_List_Empty(t *testing.T) {

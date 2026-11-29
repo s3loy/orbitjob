@@ -2,18 +2,25 @@ package http
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"orbitjob/internal/admin/definition"
 	"orbitjob/internal/admin/http/middleware"
 	"orbitjob/internal/admin/logs"
 	"orbitjob/internal/core/domain/policy"
 )
 
-type fakeDefinitions struct{ called bool }
+type fakeDefinitions struct {
+	called bool
+	result *definition.Result
+}
 
 func (d *fakeDefinitions) Tenant(ns string) (string, bool) { return usecaseTestTenant, ns == "own" }
 func (d *fakeDefinitions) Get(context.Context, string, string, string) (definition.Result, error) {
@@ -22,7 +29,61 @@ func (d *fakeDefinitions) Get(context.Context, string, string, string) (definiti
 }
 func (d *fakeDefinitions) Apply(context.Context, string, string, string, definition.ApplyRequest) (definition.Result, error) {
 	d.called = true
+	if d.result != nil {
+		return *d.result, nil
+	}
 	return definition.Result{State: "validated"}, nil
+}
+
+func TestCheckedJobSchedulePreviewUsesCheckedSpec(t *testing.T) {
+	for _, tc := range []struct {
+		kind, state        string
+		dryRun, hasPreview bool
+	}{
+		{"jobs", "validated", true, true},
+		{"jobs", "accepted", false, false},
+		{"workflows", "validated", true, false},
+	} {
+		t.Run(tc.kind+"/"+tc.state, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			h := NewHandler(nil, nil, nil)
+			h.SetDefinitionBackend(&fakeDefinitions{result: &definition.Result{
+				SpecJSON: `{"schedule":"CRON_TZ=America/New_York 30 8 * * 1"}`,
+				State:    tc.state,
+			}})
+			r := gin.New()
+			r.Use(testPrincipalMiddleware(usecaseTestTenant, "key", ""))
+			r.Use(func(c *gin.Context) {
+				middleware.SetDocuments(c, []policy.Document{{Statement: []policy.Statement{{Effect: policy.EffectAllow, Action: []string{"job:Apply", "workflow:Apply"}, Resource: []string{"orbitjob:*:*:*/*"}}}}})
+			})
+			h.Register(r)
+			body := fmt.Sprintf(`{"spec_json":%q,"request_id":%q,"dry_run":%t}`, `{"schedule":"0 2 * * *"}`, uuid.NewString(), tc.dryRun)
+			req := httptest.NewRequest("PUT", "/api/v1/definitions/"+tc.kind+"/own/task", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			var result definition.Result
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+				t.Fatalf("definition response: HTTP %d", w.Code)
+			}
+			if (result.SchedulePreview != nil) != tc.hasPreview {
+				t.Fatalf("unexpected preview presence for %s", tc.state)
+			}
+			if !tc.hasPreview {
+				return
+			}
+			preview := result.SchedulePreview
+			loc, err := time.LoadLocation(preview.TimeZone)
+			if preview.TimeZone != "America/New_York" || err != nil || len(preview.Upcoming) != 3 {
+				t.Fatalf("unexpected checked calendar: %+v", preview)
+			}
+			for _, at := range preview.Upcoming {
+				if !at.After(preview.CalculatedAt) || at.In(loc).Weekday() != time.Monday || at.In(loc).Format("15:04") != "08:30" {
+					t.Fatalf("preview did not use the checked calendar: %v", at)
+				}
+			}
+		})
+	}
 }
 
 type fakeLogReader struct {
@@ -121,6 +182,49 @@ func TestLogRoutesAuthorizeActualFunctionParent(t *testing.T) {
 			}
 			if backend.called != (test.status == 200) {
 				t.Fatal("denied or invalid query reached logs")
+			}
+		})
+	}
+}
+
+func TestLogResourceResolversCanonicalizeNumericIDs(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := NewHandler(nil, nil, nil)
+	h.SetLogBackend(&fakeLogReader{group: "group"}, &fakeLogBackend{})
+	archive := &archiveFixture{}
+	h.SetArchiveBackend(archive, archive)
+	const id = 73
+	wireID := fmt.Sprintf("%04d", id)
+	for _, tc := range []struct {
+		name, action, group, kind string
+		resolve                   middleware.ResourceResolver
+		params                    gin.Params
+	}{
+		{"instance snapshot", "instance:ReadLogs", "*", "instance", instanceLogARN, gin.Params{{Key: "run_id", Value: wireID}}},
+		{"instance archive", "instance:DeleteLogs", "*", "instance", h.archiveResource(false), gin.Params{{Key: "run_id", Value: wireID}}},
+		{"function snapshot", "function:ReadLogs", "group", "function", h.functionLogResource, gin.Params{
+			{Key: "id", Value: wireID}, {Key: "run_id", Value: uuid.NewString()}, {Key: "attempt", Value: "1"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("GET", "/", nil)
+			c.Params = tc.params
+			middleware.SetPrincipal(c, middleware.Principal{Kind: middleware.KindTenant, TenantID: usecaseTestTenant})
+			target, err := tc.resolve(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := policy.ARN{Tenant: usecaseTestTenant, Group: tc.group, Type: tc.kind, ID: fmt.Sprint(id)}
+			if target != want {
+				t.Fatalf("target = %+v, want %+v", target, want)
+			}
+			docs := []policy.Document{{Statement: []policy.Statement{
+				{Effect: policy.EffectAllow, Action: []string{tc.action}, Resource: []string{"orbitjob:*:*:*/*"}},
+				{Effect: policy.EffectDeny, Action: []string{tc.action}, Resource: []string{want.String()}},
+			}}}
+			if decision := policy.Evaluate(docs, policy.Request{Action: tc.action, Resource: target}); decision != policy.DecisionDeny {
+				t.Fatalf("exact deny for resolved resource returned %v", decision)
 			}
 		})
 	}

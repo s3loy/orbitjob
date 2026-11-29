@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	domainfunction "orbitjob/internal/core/domain/function"
 	"orbitjob/internal/domain/validation"
@@ -167,6 +168,65 @@ func TestFunctionRunReads_VerifyFunctionFirst(t *testing.T) {
 	if _, err := (&ListFunctionRunsUseCase{runs: runs, reader: store}).List(context.Background(),
 		FunctionRunListInput{FunctionID: 99, TenantID: usecaseTestTenant}); err == nil {
 		t.Fatal("expected not-found listing runs of a missing function")
+	}
+}
+
+func TestFunctionReceiptHistoryRequiresCompleteOccurrenceInItsScope(t *testing.T) {
+	const runID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	key := strings.Repeat("a", 64)
+	group := functionUseCaseIdentityForeignGroupID
+	instant := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	defs := &fakeFunctionStore{}
+	defs.seed(
+		domainfunction.Definition{ID: 3, TenantID: usecaseTestTenant, ResourceGroupID: group},
+		domainfunction.Definition{ID: 4, TenantID: usecaseTestTenant, ResourceGroupID: group},
+		domainfunction.Definition{ID: 5, TenantID: usecaseTestTenantB, ResourceGroupID: group},
+	)
+	projected := domainfunction.FunctionRun{
+		ID: 1, RunID: runID, TenantID: usecaseTestTenant, FunctionID: 3, Status: "canceled",
+		OccurrenceKey: &key, TriggeredAt: instant, CreatedAt: instant.Add(time.Hour),
+	}
+	runs := &fakeFunctionRuns{byRunID: map[string]domainfunction.FunctionRun{runID: projected}}
+	reader := NewListFunctionRunsUseCase(runs, defs)
+	input := FunctionRunListInput{
+		FunctionID: 3, TenantID: usecaseTestTenant, ResourceGroupID: group, OccurrenceKey: key,
+	}
+	result, err := reader.List(t.Context(), input)
+	if err != nil || len(result) != 1 || result[0].RunID != runID || result[0].Status != "canceled" {
+		t.Fatalf("exact receipt = %+v, %v", result, err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		alter func(*FunctionRunListInput)
+	}{
+		{"same derived UUID with different full key", func(in *FunctionRunListInput) { in.OccurrenceKey = key[:32] + strings.Repeat("b", 32) }},
+		{"other Function", func(in *FunctionRunListInput) { in.FunctionID = 4 }},
+		{"other tenant", func(in *FunctionRunListInput) { in.FunctionID, in.TenantID = 5, usecaseTestTenantB }},
+		{"offset excludes match", func(in *FunctionRunListInput) { in.Offset = 1 }},
+		{"exclusive invocation time", func(in *FunctionRunListInput) { in.CreatedBefore = instant.Format(time.RFC3339Nano) }},
+		{"lower bound after invocation", func(in *FunctionRunListInput) { in.CreatedFrom = instant.Add(time.Nanosecond).Format(time.RFC3339Nano) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe := input
+			tc.alter(&probe)
+			result, err := reader.List(t.Context(), probe)
+			if err != nil || len(result) != 0 {
+				t.Fatalf("unexpected receipt match: %+v, %v", result, err)
+			}
+		})
+	}
+	if result, err := reader.List(t.Context(), FunctionRunListInput{
+		FunctionID: 3, TenantID: usecaseTestTenant,
+		ResourceGroupID: scan.GenerateID(), OccurrenceKey: key,
+	}); err == nil || len(result) > 0 {
+		t.Fatalf("foreign group could read the invocation: %+v, %v", result, err)
+	}
+
+	projected.OccurrenceKey = nil
+	runs.byRunID[runID] = projected
+	if result, err := reader.List(t.Context(), input); err != nil || len(result) != 0 {
+		t.Fatalf("ambiguous or missing ledger mapping was followed: %+v, %v", result, err)
 	}
 }
 

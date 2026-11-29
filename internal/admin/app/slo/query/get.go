@@ -64,7 +64,7 @@ type BudgetItem struct {
 }
 
 // Get retrieves a single SLO with its current budget.
-func (uc *GetSLOUseCase) Get(ctx context.Context, tenantID, resourceGroupID string, id int64) (GetItem, error) {
+func (uc *GetSLOUseCase) Get(ctx context.Context, tenantID, resourceGroupID string, id int64, includeBudget bool) (GetItem, error) {
 	snap, err := uc.sloRepo.Get(ctx, tenantID, resourceGroupID, id)
 	if err != nil {
 		return GetItem{}, err
@@ -86,9 +86,8 @@ func (uc *GetSLOUseCase) Get(ctx context.Context, tenantID, resourceGroupID stri
 		UpdatedAt:         snap.UpdatedAt.Format("2006-01-02T15:04:05Z"),
 	}
 
-	// Definition responses keep this optional evidence limited to ungrouped
-	// credentials; dedicated budget routes enforce parent scope separately.
-	if resourceGroupID != "" {
+	// Only the HTTP authorization decision can request embedded evidence.
+	if !includeBudget {
 		return item, nil
 	}
 

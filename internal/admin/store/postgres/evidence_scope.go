@@ -15,6 +15,14 @@ func NewEvidenceScopeRepository(db *sql.DB) *EvidenceScopeRepository {
 	return &EvidenceScopeRepository{db: db}
 }
 
+func (r *EvidenceScopeRepository) CheckGroup(ctx context.Context, tenant string, id int64) (string, error) {
+	return r.group(ctx, tenant, id, "check", `SELECT COALESCE(resource_group_id::text,'') FROM checks WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL`)
+}
+
+func (r *EvidenceScopeRepository) SLIGroup(ctx context.Context, tenant string, id int64) (string, error) {
+	return r.group(ctx, tenant, id, "sli", `SELECT COALESCE(resource_group_id::text,'') FROM slis WHERE tenant_id=$1 AND id=$2 AND deleted_at IS NULL`)
+}
+
 func (r *EvidenceScopeRepository) CheckRunGroup(ctx context.Context, tenant string, id int64) (string, error) {
 	return r.group(ctx, tenant, id, "checkrun", `SELECT COALESCE(c.resource_group_id::text,'')
  FROM check_runs r JOIN checks c ON c.tenant_id=r.tenant_id AND c.id=r.check_id

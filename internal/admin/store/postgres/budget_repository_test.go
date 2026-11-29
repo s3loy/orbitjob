@@ -126,10 +126,10 @@ func TestBudgetReadRepository_ListHistory(t *testing.T) {
 	windowStart := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	expectTenantTx(t, mock, budgetReadFixtureTenantID)
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM budgets`).
-		WithArgs(budgetReadFixtureTenantID, int64(7), nil).
+		WithArgs(budgetReadFixtureTenantID, int64(7), nil, nil).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
-	mock.ExpectQuery(`SELECT (.+) FROM budgets WHERE tenant_id = \$1 AND slo_id = \$2 (.+) ORDER BY window_start DESC LIMIT \$4 OFFSET \$5`).
-		WithArgs(budgetReadFixtureTenantID, int64(7), nil, 20, 0).
+	mock.ExpectQuery(`SELECT (.+) FROM budgets WHERE tenant_id = \$1 AND slo_id = \$2 (.+) ORDER BY window_start DESC LIMIT \$5 OFFSET \$6`).
+		WithArgs(budgetReadFixtureTenantID, int64(7), nil, nil, 20, 0).
 		WillReturnRows(sqlmock.NewRows(budgetRowColumns).
 			AddRow(42, budgetReadFixtureTenantID, 7, windowStart, windowStart.Add(24*time.Hour),
 				0, 0, 0, 0, slo.BudgetUnevaluated, 3, windowStart.Add(time.Hour), nil, nil, sli.EventTime, slo.ReasonNoSamples).
@@ -137,7 +137,7 @@ func TestBudgetReadRepository_ListHistory(t *testing.T) {
 				100.0, 0, 100.0, 0, "healthy", 2, nil, nil, nil, sli.LegacyProcessing, ""))
 	mock.ExpectCommit()
 
-	budgets, total, err := NewBudgetReadRepository(db).ListHistory(context.Background(), budgetReadFixtureTenantID, "", 7, 20, 0)
+	budgets, total, err := NewBudgetReadRepository(db).ListHistory(context.Background(), budgetReadFixtureTenantID, "", 7, 20, 0, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -172,16 +172,18 @@ func TestBudgetReadRepository_ListHistory_Empty(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 
+	budgetID := int64(42)
+	group := scan.GenerateID()
 	expectTenantTx(t, mock, budgetReadFixtureTenantID)
-	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM budgets`).
-		WithArgs(budgetReadFixtureTenantID, int64(7), nil).
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM budgets WHERE tenant_id = \$1 AND slo_id = \$2 .*resource_group_id = \$3.*id = \$4`).
+		WithArgs(budgetReadFixtureTenantID, int64(7), group, budgetID).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery(`SELECT (.+) FROM budgets`).
-		WithArgs(budgetReadFixtureTenantID, int64(7), nil, 20, 0).
+	mock.ExpectQuery(`SELECT (.+) FROM budgets WHERE tenant_id = \$1 AND slo_id = \$2 .*resource_group_id = \$3.*id = \$4`).
+		WithArgs(budgetReadFixtureTenantID, int64(7), group, budgetID, 20, 0).
 		WillReturnRows(sqlmock.NewRows(budgetRowColumns))
 	mock.ExpectCommit()
 
-	budgets, total, err := NewBudgetReadRepository(db).ListHistory(context.Background(), budgetReadFixtureTenantID, "", 7, 20, 0)
+	budgets, total, err := NewBudgetReadRepository(db).ListHistory(context.Background(), budgetReadFixtureTenantID, group, 7, 20, 0, &budgetID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -199,11 +201,11 @@ func TestBudgetReadRepository_ListHistory_CountError(t *testing.T) {
 
 	expectTenantTx(t, mock, budgetReadFixtureTenantID)
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM budgets`).
-		WithArgs(budgetReadFixtureTenantID, int64(7), nil).
+		WithArgs(budgetReadFixtureTenantID, int64(7), nil, nil).
 		WillReturnError(errors.New("count failed"))
 	mock.ExpectRollback()
 
-	if _, _, err := NewBudgetReadRepository(db).ListHistory(context.Background(), budgetReadFixtureTenantID, "", 7, 20, 0); err == nil {
+	if _, _, err := NewBudgetReadRepository(db).ListHistory(context.Background(), budgetReadFixtureTenantID, "", 7, 20, 0, nil); err == nil {
 		t.Fatal("expected error, got nil")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -221,17 +223,17 @@ func TestBudgetReadRepository_ListHistory_RowsError(t *testing.T) {
 	windowStart := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	expectTenantTx(t, mock, budgetReadFixtureTenantID)
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM budgets`).
-		WithArgs(budgetReadFixtureTenantID, int64(7), nil).
+		WithArgs(budgetReadFixtureTenantID, int64(7), nil, nil).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	mock.ExpectQuery(`SELECT (.+) FROM budgets`).
-		WithArgs(budgetReadFixtureTenantID, int64(7), nil, 20, 0).
+		WithArgs(budgetReadFixtureTenantID, int64(7), nil, nil, 20, 0).
 		WillReturnRows(sqlmock.NewRows(budgetRowColumns).
 			AddRow(42, budgetReadFixtureTenantID, 7, windowStart, windowStart.Add(24*time.Hour),
 				100.0, 12.5, 87.5, 1.4, "healthy", 3, nil, nil, nil, sli.LegacyProcessing, "").
 			RowError(0, errors.New("iteration failure")))
 	mock.ExpectRollback()
 
-	if _, _, err := NewBudgetReadRepository(db).ListHistory(context.Background(), budgetReadFixtureTenantID, "", 7, 20, 0); err == nil {
+	if _, _, err := NewBudgetReadRepository(db).ListHistory(context.Background(), budgetReadFixtureTenantID, "", 7, 20, 0, nil); err == nil {
 		t.Fatal("expected iteration error, got nil")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

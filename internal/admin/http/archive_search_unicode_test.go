@@ -63,7 +63,11 @@ func TestArchiveRoutesAcceptUnicodeSearchAtCharacterBoundary(t *testing.T) {
 			identity := logarchive.Identity{
 				TenantID: usecaseTestTenant, SourceUID: uuid.NewString(), OccurrenceKey: uuid.NewString(),
 				Namespace: "test-execution", RunName: "unicode-search", RunUID: uuid.NewString(), RevisionID: 1, RunID: 11,
-				FunctionID: 9, FunctionRunID: functionRunID,
+			}
+			if strings.HasPrefix(path, "/api/v1/functions/") {
+				identity.FunctionID = 9
+				identity.FunctionRunID = functionRunID
+				identity.SourceUID = function.SourceUID(identity.FunctionID)
 			}
 			if err := store.Register(identity); err != nil {
 				t.Fatal(err)

@@ -404,15 +404,18 @@ const defaultRunPage = 50
 // The projection UUID identifies a terminal row, not its ledger occurrence.
 // Resolve the real key under the same tenant and Function parent. A retained
 // orphan or ambiguous digest prefix returns NULL instead of inventing a link.
-const functionRunReadColumns = `fr.id, fr.run_id, fr.tenant_id, fr.function_id, fr.status,
-	fr.triggered_at, fr.started_at, fr.finished_at, fr.duration_ms, fr.version, fr.created_at,
-	(SELECT CASE WHEN count(*)=1 THEN min(rtrim(r.occurrence_key)) END
-	 FROM job_run_control_plane r JOIN job_definition_revisions d
+const functionRunColumns = `fr.id, fr.run_id, fr.tenant_id, fr.function_id, fr.status,
+	fr.triggered_at, fr.started_at, fr.finished_at, fr.duration_ms, fr.version, fr.created_at`
+
+const functionRunLedgerMatch = `FROM job_run_control_plane r JOIN job_definition_revisions d
 	 ON d.id=r.revision_id AND d.tenant_id=r.tenant_id
 	 WHERE r.tenant_id=fr.tenant_id AND r.source_uid='function-' || fr.function_id::text
 	 AND d.source_mode='function' AND d.source_uid=r.source_uid
 	 AND replace(fr.run_id::text,'-','')=substr(CASE WHEN length(rtrim(r.occurrence_key))=64
-	 THEN rtrim(r.occurrence_key) ELSE encode(digest(rtrim(r.occurrence_key),'sha256'),'hex') END,1,32))`
+	 THEN rtrim(r.occurrence_key) ELSE encode(digest(rtrim(r.occurrence_key),'sha256'),'hex') END,1,32)`
+
+const functionRunReadColumns = functionRunColumns + `,
+	(SELECT CASE WHEN count(*)=1 THEN min(rtrim(r.occurrence_key)) END ` + functionRunLedgerMatch + `)`
 
 const recordCompletedFunctionRunSQL = `
 INSERT INTO function_runs
@@ -516,14 +519,26 @@ func (r *FunctionRunRepository) RunByRunID(ctx context.Context, tenantID string,
 		run                   function.FunctionRun
 		startedAt, finishedAt sql.NullTime
 		durationMs            sql.NullInt64
+		recordedInputs        sql.NullString
 	)
 	scanErr := tx.QueryRowContext(ctx, `
-		SELECT `+functionRunReadColumns+`
+		SELECT `+functionRunColumns+`, ledger.occurrence_key, ledger.revision_id, ledger.definition_version, ledger.recorded_inputs
 		FROM function_runs fr
+		LEFT JOIN LATERAL (
+		  SELECT CASE WHEN count(*)=1 THEN min(rtrim(r.occurrence_key)) END AS occurrence_key,
+		         CASE WHEN count(*)=1 THEN min(d.id) END AS revision_id,
+		         CASE WHEN count(*)=1 THEN NULLIF(min(d.generation), 0) END AS definition_version,
+		         CASE WHEN count(*)=1 THEN min(jsonb_build_object(
+		           'image', d.normalized_spec #> '{jobTemplate,image}',
+		           'command', d.normalized_spec #> '{jobTemplate,command}',
+		           'args', d.normalized_spec #> '{jobTemplate,args}')::text) END AS recorded_inputs
+		  `+functionRunLedgerMatch+`
+		) ledger ON true
 		WHERE fr.tenant_id = $1 AND fr.function_id = $2 AND fr.run_id = $3
 	`, tenantID, functionID, runID).Scan(
 		&run.ID, &run.RunID, &run.TenantID, &run.FunctionID, &run.Status, &run.TriggeredAt,
 		&startedAt, &finishedAt, &durationMs, &run.Version, &run.CreatedAt, &run.OccurrenceKey,
+		&run.RevisionID, &run.DefinitionVersion, &recordedInputs,
 	)
 	if scanErr == sql.ErrNoRows {
 		// Deleted, foreign-function and other-tenant rows are alike not found:
@@ -544,6 +559,18 @@ func (r *FunctionRunRepository) RunByRunID(ctx context.Context, tenantID string,
 	if durationMs.Valid {
 		ms := int(durationMs.Int64)
 		run.DurationMs = &ms
+	}
+	if recordedInputs.Valid {
+		var inputs function.RecordedInputs
+		if json.Unmarshal([]byte(recordedInputs.String), &inputs) == nil && inputs.Image != "" {
+			if inputs.Command == nil {
+				inputs.Command = []string{}
+			}
+			if inputs.Args == nil {
+				inputs.Args = []string{}
+			}
+			run.RecordedInputs = &inputs
+		}
 	}
 
 	if err = tx.Commit(); err != nil {

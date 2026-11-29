@@ -4,12 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 
 	checkrunquery "orbitjob/internal/admin/app/checkrun/query"
+	"orbitjob/internal/core/app/projection"
+	"orbitjob/internal/core/domain/check"
+	"orbitjob/internal/core/domain/checkrun"
+	"orbitjob/internal/core/domain/coordination"
 
 	"orbitjob/internal/platform/scan"
 )
@@ -26,6 +31,16 @@ func TestCheckRunRepository_Get(t *testing.T) {
 	finished := scheduled.Add(5 * time.Second)
 	severity := "critical"
 	duration := 3000
+	const source, revisionID = "check-3", int64(24)
+	occurrence := coordination.OccurrenceKey(source, revisionID, scheduled)
+	runID := checkrun.OccurrenceRunID(occurrence)
+	probe, err := projection.CheckSpecJSON(check.Snapshot{
+		ID: 3, TimeoutSec: 5,
+		CheckConfig: map[string]any{"url": "https://service.invalid/health", "expected_status": 204},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	expectTenantTx(t, mock, checkrunStoreFixtureTenantID)
 	// run_id is read through ::text and output/evaluation_result arrive as
@@ -37,17 +52,21 @@ func TestCheckRunRepository_Get(t *testing.T) {
 			"output", "evaluation_result", "scheduled_at", "started_at",
 			"finished_at", "duration_ms", "version", "created_at",
 		}).AddRow(
-			9, "run-abc", checkrunStoreFixtureTenantID, 3, "failed", &severity,
+			9, runID, checkrunStoreFixtureTenantID, 3, "failed", &severity,
 			[]byte(`{"status_code":503}`), []byte(`{"overall_severity":"critical"}`),
 			scheduled, started, finished, &duration, 1, finished,
 		))
+	mock.ExpectQuery(`SELECT r.id, r.occurrence_key, d.id, d.generation, d.normalized_spec::text FROM job_run_control_plane`).
+		WithArgs(checkrunStoreFixtureTenantID, source, strings.ReplaceAll(runID, "-", ""), scheduled, "failed").
+		WillReturnRows(sqlmock.NewRows([]string{"run_id", "occurrence_key", "id", "generation", "normalized_spec"}).
+			AddRow(28, occurrence, revisionID, 2, probe))
 	mock.ExpectCommit()
 
 	out, err := NewCheckRunRepository(db).Get(context.Background(), checkrunStoreFixtureTenantID, "", 9)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if out.ID != 9 || out.RunID != "run-abc" || out.TenantID != checkrunStoreFixtureTenantID || out.CheckID != 3 {
+	if out.ID != 9 || out.RunID != runID || out.TenantID != checkrunStoreFixtureTenantID || out.CheckID != 3 {
 		t.Fatalf("identity did not survive the scan: %+v", out)
 	}
 	if out.Status != "failed" || out.Severity == nil || *out.Severity != "critical" {
@@ -58,6 +77,15 @@ func TestCheckRunRepository_Get(t *testing.T) {
 	}
 	if out.EvaluationResult["overall_severity"] != "critical" {
 		t.Errorf("evaluation_result = %v", out.EvaluationResult)
+	}
+	wantProbe := checkrunquery.RecordedProbe{
+		RevisionID: revisionID, CheckVersion: 2, Method: "GET", ExpectedStatus: 204, TimeoutSeconds: 5,
+	}
+	if out.RecordedProbe == nil || *out.RecordedProbe != wantProbe {
+		t.Fatalf("recorded probe = %+v, want %+v", out.RecordedProbe, wantProbe)
+	}
+	if out.ExecutionRunID == nil || *out.ExecutionRunID != 28 {
+		t.Fatalf("missing exact execution Run: %+v", out.ExecutionRunID)
 	}
 	if out.StartedAt == nil || out.FinishedAt == nil || out.DurationMs == nil || *out.DurationMs != 3000 {
 		t.Fatalf("timing fields did not survive the scan: %+v", out)
@@ -154,24 +182,31 @@ func TestCheckRunRepository_List(t *testing.T) {
 	duration := 120
 	checkID := int64(3)
 	status := "success"
+	from := "2026-09-01T07:50:00Z"
+	before := "2026-09-01T08:10:00Z"
+	group := "read-check-group"
+	const window = `created_at >= NULLIF\(\$5, ''\)::timestamptz.*created_at < NULLIF\(\$6, ''\)::timestamptz`
 
 	expectTenantTx(t, mock, checkrunStoreFixtureTenantID)
-	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM check_runs`).
-		WithArgs(checkrunStoreFixtureTenantID, &checkID, &status, nil).
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM check_runs .*`+window).
+		WithArgs(checkrunStoreFixtureTenantID, &checkID, &status, group, from, before).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	mock.ExpectQuery(`SELECT (.+) FROM check_runs WHERE tenant_id = \$1 (.+) ORDER BY created_at DESC LIMIT \$5 OFFSET \$6`).
-		WithArgs(checkrunStoreFixtureTenantID, &checkID, &status, nil, 20, 0).
+	mock.ExpectQuery(`SELECT (.+) FROM check_runs WHERE tenant_id = \$1 .*`+window+`.* ORDER BY created_at DESC, id DESC LIMIT \$7 OFFSET \$8`).
+		WithArgs(checkrunStoreFixtureTenantID, &checkID, &status, group, from, before, 20, 20).
 		WillReturnRows(sqlmock.NewRows([]string{
 			"id", "run_id", "check_id", "status", "severity", "duration_ms", "created_at",
 		}).AddRow(9, "run-abc", 3, "success", &severity, &duration, created))
 	mock.ExpectCommit()
 
 	items, total, err := NewCheckRunRepository(db).List(context.Background(), checkrunquery.ListCheckRunsInput{
-		TenantID: checkrunStoreFixtureTenantID,
-		CheckID:  &checkID,
-		Status:   &status,
-		Limit:    20,
-		Offset:   0,
+		TenantID:        checkrunStoreFixtureTenantID,
+		ResourceGroupID: group,
+		CheckID:         &checkID,
+		Status:          &status,
+		CreatedFrom:     from,
+		CreatedBefore:   before,
+		Limit:           20,
+		Offset:          20,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -202,11 +237,11 @@ func TestCheckRunRepository_ListClampsLimit(t *testing.T) {
 
 	expectTenantTx(t, mock, checkrunStoreFixtureTenantID)
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM check_runs`).
-		WithArgs(checkrunStoreFixtureTenantID, nil, nil, nil).
+		WithArgs(checkrunStoreFixtureTenantID, nil, nil, nil, "", "").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	// A caller-supplied limit of 500 is clamped to 100 before it is bound.
 	mock.ExpectQuery(`SELECT (.+) FROM check_runs`).
-		WithArgs(checkrunStoreFixtureTenantID, nil, nil, nil, 100, 0).
+		WithArgs(checkrunStoreFixtureTenantID, nil, nil, nil, "", "", 100, 0).
 		WillReturnRows(sqlmock.NewRows([]string{
 			"id", "run_id", "check_id", "status", "severity", "duration_ms", "created_at",
 		}))
@@ -231,11 +266,11 @@ func TestCheckRunRepository_List_DefaultLimit(t *testing.T) {
 
 	expectTenantTx(t, mock, checkrunStoreFixtureTenantID)
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM check_runs`).
-		WithArgs(checkrunStoreFixtureTenantID, nil, nil, nil).
+		WithArgs(checkrunStoreFixtureTenantID, nil, nil, nil, "", "").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	// Zero or negative limits fall back to the default page of 20.
 	mock.ExpectQuery(`SELECT (.+) FROM check_runs`).
-		WithArgs(checkrunStoreFixtureTenantID, nil, nil, nil, 20, 0).
+		WithArgs(checkrunStoreFixtureTenantID, nil, nil, nil, "", "", 20, 0).
 		WillReturnRows(sqlmock.NewRows([]string{
 			"id", "run_id", "check_id", "status", "severity", "duration_ms", "created_at",
 		}))
@@ -260,7 +295,7 @@ func TestCheckRunRepository_List_CountError(t *testing.T) {
 
 	expectTenantTx(t, mock, checkrunStoreFixtureTenantID)
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM check_runs`).
-		WithArgs(checkrunStoreFixtureTenantID, nil, nil, nil).
+		WithArgs(checkrunStoreFixtureTenantID, nil, nil, nil, "", "").
 		WillReturnError(errors.New("count failed"))
 	mock.ExpectRollback()
 

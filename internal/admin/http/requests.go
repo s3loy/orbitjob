@@ -31,6 +31,7 @@ type ListJobsRequest struct {
 	Search    string `form:"search" binding:"omitempty,max=128"`
 	Namespace string `form:"namespace" binding:"omitempty,max=63"`
 	SourceUID string `form:"source_uid" binding:"omitempty,max=128"`
+	Schedule  string `form:"schedule" binding:"omitempty,oneof=with without"`
 	TenantID  string `form:"tenant_id" binding:"omitempty,len=26"`
 	Limit     int    `form:"limit" binding:"omitempty,min=1,max=100"`
 	Offset    int    `form:"offset" binding:"omitempty,min=0"`
@@ -43,6 +44,7 @@ func (r ListJobsRequest) ToListInput() jobquery.ListInput {
 		Search:    r.Search,
 		Namespace: r.Namespace,
 		SourceUID: r.SourceUID,
+		Schedule:  r.Schedule,
 		Limit:     r.Limit,
 		Offset:    r.Offset,
 	}
@@ -51,12 +53,17 @@ func (r ListJobsRequest) ToListInput() jobquery.ListInput {
 // GetJobRequest defines the route and query parameters for reading one job. The
 // id is the active revision id, which is the identity the read model exposes.
 type GetJobRequest struct {
-	ID       int64  `uri:"id" form:"-" json:"-" binding:"required,min=1"`
-	TenantID string `form:"tenant_id" binding:"omitempty,len=26"`
+	ID              int64  `uri:"id" form:"-" json:"-" binding:"required,min=1"`
+	TenantID        string `form:"tenant_id" binding:"omitempty,len=26"`
+	SchedulePreview bool   `form:"schedule_preview"`
 }
 
 type jobIDURI struct {
 	ID int64 `uri:"id" form:"-" json:"-" binding:"required,min=1"`
+}
+
+type jobTriggerLookupQuery struct {
+	SourceUID string `form:"source_uid" binding:"required,max=256"`
 }
 
 type tenantQueryRequest struct {
@@ -75,6 +82,10 @@ type instanceRunIDURI struct {
 	RunID int64 `uri:"run_id" form:"-" json:"-" binding:"required,min=1"`
 }
 
+type getInstanceQuery struct {
+	RecordedJob bool `form:"recorded_job"`
+}
+
 // ListInstancesRequest filters the run ledger. phase is the ledger's own
 // vocabulary: a run is Pending, Running or Succeeded, and renaming that to a
 // client-side synonym would make the API disagree with the table it reads.
@@ -84,6 +95,7 @@ type ListInstancesRequest struct {
 	SourceUID     string `form:"source_uid" binding:"omitempty,max=128"`
 	OccurrenceKey string `form:"occurrence_key" binding:"omitempty,max=64"`
 	Phase         string `form:"phase" binding:"omitempty,oneof=Pending CreatingAttempt Running RetryWaiting Succeeded Failed CancelRequested Canceled CancelUnknown ExecutionUnknown"`
+	Trigger       string `form:"trigger" binding:"omitempty,oneof=Schedule Manual Retry Check Workflow Function"`
 	Limit         int    `form:"limit" binding:"omitempty,min=1,max=100"`
 	Offset        int    `form:"offset" binding:"omitempty,min=0"`
 }
@@ -93,6 +105,7 @@ type SummarizeInstancesRequest struct {
 	SourceUID     string `form:"source_uid" binding:"omitempty,max=128"`
 	OccurrenceKey string `form:"occurrence_key" binding:"omitempty,max=64"`
 	Phase         string `form:"phase" binding:"omitempty,oneof=Pending CreatingAttempt Running RetryWaiting Succeeded Failed CancelRequested Canceled CancelUnknown ExecutionUnknown"`
+	Trigger       string `form:"trigger" binding:"omitempty,oneof=Schedule Manual Retry Check Workflow Function"`
 	CreatedFrom   string `form:"created_from"`
 	CreatedBefore string `form:"created_before"`
 }
@@ -148,11 +161,12 @@ func (r CreateCheckRequest) ToCreateInput() checkcommand.CreateInput {
 
 // ListChecksRequest defines the query parameters for listing checks.
 type ListChecksRequest struct {
-	Search   string `form:"search" binding:"omitempty,max=128"`
-	TenantID string `form:"tenant_id" binding:"omitempty,len=26"`
-	Status   string `form:"status" binding:"omitempty,oneof=active paused"`
-	Limit    int    `form:"limit" binding:"omitempty,min=1,max=100"`
-	Offset   int    `form:"offset" binding:"omitempty,min=0"`
+	Search          string `form:"search" binding:"omitempty,max=128"`
+	TenantID        string `form:"tenant_id" binding:"omitempty,len=26"`
+	ResourceGroupID string `form:"resource_group_id" binding:"omitempty,len=26"`
+	Status          string `form:"status" binding:"omitempty,oneof=active paused"`
+	Limit           int    `form:"limit" binding:"omitempty,min=1,max=100"`
+	Offset          int    `form:"offset" binding:"omitempty,min=0"`
 }
 
 func (r ListChecksRequest) ToListInput() checkquery.ListChecksInput {
@@ -200,11 +214,13 @@ func (r ChangeCheckStatusRequest) ToChangeStatusInput() checkcommand.ChangeStatu
 
 // ListCheckRunsRequest defines the query parameters for listing check runs.
 type ListCheckRunsRequest struct {
-	TenantID string `form:"tenant_id" binding:"omitempty,len=26"`
-	CheckID  int64  `form:"check_id" binding:"omitempty,min=1"`
-	Status   string `form:"status" binding:"omitempty,oneof=pending running success failed"`
-	Limit    int    `form:"limit" binding:"omitempty,min=1,max=100"`
-	Offset   int    `form:"offset" binding:"omitempty,min=0"`
+	TenantID      string `form:"tenant_id" binding:"omitempty,len=26"`
+	CheckID       int64  `form:"check_id" binding:"omitempty,min=1"`
+	Status        string `form:"status" binding:"omitempty,oneof=pending running success failed"`
+	CreatedFrom   string `form:"created_from"`
+	CreatedBefore string `form:"created_before"`
+	Limit         int    `form:"limit" binding:"omitempty,min=1,max=100"`
+	Offset        int    `form:"offset" binding:"omitempty,min=0"`
 }
 
 func (r ListCheckRunsRequest) ToListInput() checkrunquery.ListCheckRunsInput {
@@ -217,11 +233,13 @@ func (r ListCheckRunsRequest) ToListInput() checkrunquery.ListCheckRunsInput {
 		checkID = &r.CheckID
 	}
 	return checkrunquery.ListCheckRunsInput{
-		TenantID: r.TenantID,
-		CheckID:  checkID,
-		Status:   status,
-		Limit:    r.Limit,
-		Offset:   r.Offset,
+		TenantID:      r.TenantID,
+		CheckID:       checkID,
+		Status:        status,
+		CreatedFrom:   r.CreatedFrom,
+		CreatedBefore: r.CreatedBefore,
+		Limit:         r.Limit,
+		Offset:        r.Offset,
 	}
 }
 
@@ -352,15 +370,17 @@ type GetSLOBudgetRequest struct {
 
 type ListSLOBudgetsRequest struct {
 	TenantID string `form:"tenant_id"`
+	BudgetID *int64 `form:"budget_id" binding:"omitempty,min=1"`
 	Limit    int    `form:"limit,default=50" binding:"min=1,max=100"`
 	Offset   int    `form:"offset,default=0" binding:"min=0"`
 }
 
 func (r ListSLOBudgetsRequest) ToListInput() slobudgetquery.ListInput {
 	return slobudgetquery.ListInput{
-		SLOID:  0, // will be set from URL
-		Limit:  r.Limit,
-		Offset: r.Offset,
+		SLOID:    0, // will be set from URL
+		BudgetID: r.BudgetID,
+		Limit:    r.Limit,
+		Offset:   r.Offset,
 	}
 }
 
@@ -548,6 +568,7 @@ type ListFunctionRunsRequest struct {
 	Offset        int    `form:"offset" binding:"omitempty,min=0"`
 	CreatedFrom   string `form:"created_from"`
 	CreatedBefore string `form:"created_before"`
+	OccurrenceKey string `form:"occurrence_key" binding:"omitempty,max=64"`
 	ID            int64  `uri:"id" form:"-" json:"-" binding:"required,min=1"`
 	TenantID      string `form:"tenant_id" binding:"omitempty,len=26"`
 	Limit         int    `form:"limit" binding:"omitempty,min=1,max=100"`
@@ -584,6 +605,7 @@ type GetWorkflowRequest struct {
 type ListWorkflowRunsRequest struct {
 	CreatedFrom   string `form:"created_from"`
 	CreatedBefore string `form:"created_before"`
+	OccurrenceKey string `form:"occurrence_key" binding:"omitempty,max=64"`
 	ID            int64  `uri:"id" form:"-" json:"-" binding:"required,min=1"`
 	TenantID      string `form:"tenant_id" binding:"omitempty,len=26"`
 	Limit         int    `form:"limit" binding:"omitempty,min=1,max=100"`

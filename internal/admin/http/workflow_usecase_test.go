@@ -3,7 +3,9 @@ package http
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	v1alpha1 "orbitjob/api/kubernetes/workloads/v1alpha1"
 	domainworkflow "orbitjob/internal/core/domain/workflow"
@@ -57,6 +59,15 @@ func (f *fakeWorkflowRuns) RunByID(ctx context.Context, tenantID string, id int6
 		return domainworkflow.Run{}, false, nil
 	}
 	return run, true, nil
+}
+
+func (f *fakeWorkflowRuns) RunByOccurrence(_ context.Context, tenantID, sourceUID, occurrenceKey string) (domainworkflow.Run, bool, error) {
+	for _, run := range f.bySource[sourceUID] {
+		if run.TenantID == tenantID && run.OccurrenceKey == occurrenceKey {
+			return run, true, nil
+		}
+	}
+	return domainworkflow.Run{}, false, nil
 }
 
 func (f *fakeWorkflowRuns) Steps(ctx context.Context, tenantID string, workflowRunID int64) ([]domainworkflow.StepRun, error) {
@@ -250,7 +261,7 @@ func TestWorkflowRunRoutes_VerifyDefinitionOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list runs: %v", err)
 	}
-	if len(items) != 1 || items[0].ID != 12 {
+	if len(items.Items) != 1 || items.Items[0].ID != 12 {
 		t.Fatalf("unexpected run list: %+v", items)
 	}
 
@@ -274,6 +285,51 @@ func TestWorkflowRunRoutes_VerifyDefinitionOwnership(t *testing.T) {
 	if _, err := (&GetWorkflowRunUseCase{definitions: defs, runs: runs}).Get(context.Background(),
 		WorkflowRunGetInput{WorkflowID: 5, RunID: 13, TenantID: usecaseTestTenant}); !errors.As(err, &notFound) {
 		t.Fatalf("expected a NotFoundError, got %v", err)
+	}
+}
+
+func TestListWorkflowRunsUseCase_LooksUpAnExactOccurrenceInItsTenant(t *testing.T) {
+	def := workflowTestDef()
+	defs := &fakeWorkflowDefinitions{}
+	defs.seed(def)
+	otherTenant := scan.GenerateID()
+	key := strings.Repeat("a", 64)
+	at := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+	runs := &fakeWorkflowRuns{
+		bySource: map[string][]domainworkflow.Run{
+			"another-workflow": {{ID: 11, TenantID: usecaseTestTenant, OccurrenceKey: key}},
+			def.SourceUID: {
+				{ID: 12, TenantID: otherTenant, OccurrenceKey: "other-key"},
+				{ID: 13, TenantID: usecaseTestTenant, OccurrenceKey: key, CreatedAt: at},
+			},
+		},
+	}
+	uc := NewListWorkflowRunsUseCase(defs, runs, nil)
+	for _, test := range []struct {
+		name, tenant, key, from, before string
+		offset                          int
+		wantID                          int64
+	}{
+		{"matching occurrence", usecaseTestTenant, key, "", "", 0, 13},
+		{"missing occurrence", usecaseTestTenant, "absent", "", "", 0, 0},
+		{"other tenant", otherTenant, key, "", "", 0, 0},
+		{"after unique match", usecaseTestTenant, key, "", "", 1, 0},
+		{"inclusive lower bound", usecaseTestTenant, key, at.Format(time.RFC3339Nano), "", 0, 13},
+		{"exclusive upper bound", usecaseTestTenant, key, "", at.Format(time.RFC3339Nano), 0, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			items, err := uc.List(t.Context(), WorkflowRunListInput{
+				WorkflowID: def.ID, TenantID: test.tenant, OccurrenceKey: test.key,
+				CreatedFrom: test.from, CreatedBefore: test.before, Offset: test.offset,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.wantID == 0 && len(items.Items) != 0 ||
+				test.wantID != 0 && (len(items.Items) != 1 || items.Items[0].ID != test.wantID) {
+				t.Fatalf("unexpected lookup result: %+v", items)
+			}
+		})
 	}
 }
 

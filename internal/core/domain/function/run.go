@@ -51,13 +51,24 @@ type FunctionRun struct {
 	// OccurrenceKey is read from the uniquely matched real ledger row. A
 	// missing or ambiguous retained mapping remains unknown, never guessed.
 	OccurrenceKey *string
-	Status        string
-	TriggeredAt   time.Time
-	StartedAt     *time.Time
-	FinishedAt    *time.Time
-	DurationMs    *int
-	Version       int
-	CreatedAt     time.Time
+	// Revision fields are available only from the uniquely matched ledger row.
+	RevisionID        *int64
+	DefinitionVersion *int64
+	RecordedInputs    *RecordedInputs
+	Status            string
+	TriggeredAt       time.Time
+	StartedAt         *time.Time
+	FinishedAt        *time.Time
+	DurationMs        *int
+	Version           int
+	CreatedAt         time.Time
+}
+
+// RecordedInputs holds the container inputs from a uniquely matched pinned revision.
+type RecordedInputs struct {
+	Image   string   `json:"image"`
+	Command []string `json:"command"`
+	Args    []string `json:"args"`
 }
 
 // ReadModelStatus maps a run's terminal phase to the read-model status. It is

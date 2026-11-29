@@ -39,10 +39,6 @@ type functionRunLister interface {
 }
 
 // functionRunGetter reads one terminal invocation by its deterministic run id.
-// The function_runs read model keys history by run_id, so a single invocation
-// is addressable without its function's list. No contract declares this yet --
-// the FunctionRunStore carries the list only -- so the storage workstream owes
-// this method an implementation beside RunsByFunction.
 type functionRunGetter interface {
 	RunByRunID(ctx context.Context, tenantID string, functionID int64, runID string) (domainfunction.FunctionRun, bool, error)
 }
@@ -270,6 +266,7 @@ type FunctionRunListInput struct {
 	Offset          int
 	CreatedFrom     string
 	CreatedBefore   string
+	OccurrenceKey   string
 	FunctionID      int64
 	TenantID        string
 	ResourceGroupID string
@@ -280,34 +277,39 @@ type FunctionRunListInput struct {
 // are nullable at the boundary: a canceled invocation may have been stopped
 // before its first attempt began.
 type FunctionRunItem struct {
-	ID            int64                    `json:"id"`
-	RunID         string                   `json:"run_id"`
-	OccurrenceKey *string                  `json:"occurrence_key"`
-	FunctionID    int64                    `json:"function_id"`
-	Status        string                   `json:"status"`
-	TriggeredAt   time.Time                `json:"triggered_at"`
-	StartedAt     *time.Time               `json:"started_at"`
-	FinishedAt    *time.Time               `json:"finished_at"`
-	DurationMs    *int                     `json:"duration_ms"`
-	Version       int                      `json:"version"`
-	CreatedAt     time.Time                `json:"created_at"`
-	Attempts      []domainfunction.Attempt `json:"attempts" nullable:"true"`
-	LastAttempt   *int                     `json:"last_attempt"`
+	ID                int64                          `json:"id"`
+	RunID             string                         `json:"run_id"`
+	OccurrenceKey     *string                        `json:"occurrence_key"`
+	FunctionID        int64                          `json:"function_id"`
+	RevisionID        *int64                         `json:"revision_id,omitempty"`
+	DefinitionVersion *int64                         `json:"definition_version,omitempty"`
+	RecordedInputs    *domainfunction.RecordedInputs `json:"recorded_inputs,omitempty"`
+	Status            string                         `json:"status"`
+	TriggeredAt       time.Time                      `json:"triggered_at"`
+	StartedAt         *time.Time                     `json:"started_at"`
+	FinishedAt        *time.Time                     `json:"finished_at"`
+	DurationMs        *int                           `json:"duration_ms"`
+	Version           int                            `json:"version"`
+	CreatedAt         time.Time                      `json:"created_at"`
+	Attempts          []domainfunction.Attempt       `json:"attempts" nullable:"true"`
+	LastAttempt       *int                           `json:"last_attempt"`
 }
 
 func newFunctionRunItem(row domainfunction.FunctionRun) FunctionRunItem {
 	return FunctionRunItem{
-		ID:            row.ID,
-		RunID:         row.RunID,
-		OccurrenceKey: row.OccurrenceKey,
-		FunctionID:    row.FunctionID,
-		Status:        row.Status,
-		TriggeredAt:   row.TriggeredAt,
-		StartedAt:     row.StartedAt,
-		FinishedAt:    row.FinishedAt,
-		DurationMs:    row.DurationMs,
-		Version:       row.Version,
-		CreatedAt:     row.CreatedAt,
+		ID:                row.ID,
+		RunID:             row.RunID,
+		OccurrenceKey:     row.OccurrenceKey,
+		FunctionID:        row.FunctionID,
+		RevisionID:        row.RevisionID,
+		DefinitionVersion: row.DefinitionVersion,
+		Status:            row.Status,
+		TriggeredAt:       row.TriggeredAt,
+		StartedAt:         row.StartedAt,
+		FinishedAt:        row.FinishedAt,
+		DurationMs:        row.DurationMs,
+		Version:           row.Version,
+		CreatedAt:         row.CreatedAt,
 	}
 }
 
@@ -336,6 +338,9 @@ func (uc *ListFunctionRunsUseCase) List(ctx context.Context, in FunctionRunListI
 	if in.Offset < 0 {
 		return nil, validation.New("offset", "must be >= 0")
 	}
+	if in.OccurrenceKey != "" {
+		return uc.listOccurrence(ctx, tenantID, in, from, before)
+	}
 	var rows []domainfunction.FunctionRun
 	if reader, ok := uc.runs.(interface {
 		RunsByFunctionPage(context.Context, string, int64, int, int, string, string) ([]domainfunction.FunctionRun, error)
@@ -354,6 +359,40 @@ func (uc *ListFunctionRunsUseCase) List(ctx context.Context, in FunctionRunListI
 		out = append(out, newFunctionRunItem(row))
 	}
 	return out, nil
+}
+
+func (uc *ListFunctionRunsUseCase) listOccurrence(ctx context.Context, tenantID string, in FunctionRunListInput, from, before string) ([]FunctionRunItem, error) {
+	if strings.ContainsRune(in.OccurrenceKey, 0) {
+		return nil, validation.New("occurrence_key", "must not contain a NUL character")
+	}
+	candidate, err := uuid.Parse(domainfunction.HistoryRunID(in.OccurrenceKey))
+	if err != nil {
+		return nil, validation.New("occurrence_key", "does not identify a valid history candidate")
+	}
+	empty := []FunctionRunItem{}
+	if in.Offset > 0 {
+		return empty, nil
+	}
+	reader, ok := uc.runs.(functionRunGetter)
+	if !ok {
+		return nil, fmt.Errorf("exact function history reader is required")
+	}
+	row, found, err := reader.RunByRunID(ctx, tenantID, in.FunctionID, candidate.String())
+	if err != nil {
+		return nil, err
+	}
+	// The derived UUID locates a candidate. The repository only returns an
+	// occurrence when the tenant, Function and pinned ledger revision agree.
+	if !found || row.RunID != candidate.String() || row.FunctionID != in.FunctionID || row.TenantID != tenantID ||
+		row.OccurrenceKey == nil || *row.OccurrenceKey != in.OccurrenceKey {
+		return empty, nil
+	}
+	lower, _ := time.Parse(time.RFC3339Nano, from)
+	upper, _ := time.Parse(time.RFC3339Nano, before)
+	if (from != "" && row.TriggeredAt.Before(lower)) || (before != "" && !row.TriggeredAt.Before(upper)) {
+		return empty, nil
+	}
+	return []FunctionRunItem{newFunctionRunItem(row)}, nil
 }
 
 // GetFunctionRunUseCase reads one terminal invocation by its deterministic run
@@ -402,6 +441,7 @@ func (uc *GetFunctionRunUseCase) Get(ctx context.Context, in FunctionRunGetInput
 		return FunctionRunItem{}, &resource.NotFoundError{Resource: "function run", ID: in.RunID}
 	}
 	out := newFunctionRunItem(row)
+	out.RecordedInputs = row.RecordedInputs
 	if reader, ok := uc.runs.(interface {
 		AttemptsByRunID(context.Context, string, int64, string) ([]domainfunction.Attempt, bool, error)
 	}); ok {

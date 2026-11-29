@@ -5,13 +5,15 @@ import "time"
 
 // APIKey is the read-only domain representation of an API key record.
 type APIKey struct {
-	ID              string
-	Name            string
-	TenantID        string
-	ResourceGroupID string
-	KeyPrefix       string
-	CreatedAt       time.Time
-	RevokedAt       *time.Time
+	ID               string
+	Name             string
+	TenantID         string
+	ResourceGroupID  string
+	KeyPrefix        string
+	CreatedAt        time.Time
+	RevokedAt        *time.Time
+	PolicyIDs        []string
+	BoundaryPolicyID string
 }
 
 // PersistInput is everything needed to write one key together with its grants.

@@ -19,9 +19,24 @@ type GetItem struct {
 	Phase         string        `json:"phase"`
 	Attempt       int           `json:"attempt"`
 	MaxAttempts   int           `json:"max_attempts"`
+	ScheduledFor  *time.Time    `json:"scheduled_for,omitempty"`
 	CreatedAt     time.Time     `json:"created_at"`
 	UpdatedAt     time.Time     `json:"updated_at"`
 	Attempts      []AttemptItem `json:"attempts"`
+	// ParentWorkflow is disclosed only after the HTTP layer checks Workflow read access.
+	ParentWorkflow *WorkflowRunReference `json:"-"`
+	// CheckResult is disclosed only after the HTTP layer checks Check result read access.
+	CheckResult *CheckResultReference `json:"-"`
+}
+
+type CheckResultReference struct {
+	ID              int64
+	ResourceGroupID string
+}
+
+type WorkflowRunReference struct {
+	RunID      int64 `json:"run_id"`
+	RevisionID int64 `json:"revision_id"`
 }
 
 type runGetter interface {

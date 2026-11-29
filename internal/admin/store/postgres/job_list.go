@@ -27,9 +27,10 @@ func (r *JobRepository) List(ctx context.Context, in query.ListInput) ([]query.L
  AND ($4 = '' OR strpos(lower(source_name),lower($4)) > 0 OR strpos(lower(source_namespace),lower($4)) > 0)
  AND ($5 = '' OR source_namespace=$5)
  AND ($6 = '' OR source_uid=$6)
+ AND ($7 = '' OR (COALESCE(normalized_spec ->> 'schedule', '') <> '') = ($7 = 'with'))
 		ORDER BY created_at DESC, id DESC
 		LIMIT $2 OFFSET $3
-	`, in.TenantID, in.Limit, in.Offset, in.Search, in.Namespace, in.SourceUID)
+	`, in.TenantID, in.Limit, in.Offset, in.Search, in.Namespace, in.SourceUID, in.Schedule)
 	if err != nil {
 		return nil, fmt.Errorf("query job definitions: %w", err)
 	}

@@ -6,11 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"net/url"
-	"orbitjob/internal/platform/scan"
 	"testing"
 
 	runquery "orbitjob/internal/admin/app/run/query"
 	"orbitjob/internal/platform/postgrestest"
+	"orbitjob/internal/platform/scan"
 )
 
 func TestRunFiltersExactAndTenantBound(t *testing.T) {
@@ -35,9 +35,13 @@ func TestRunFiltersExactAndTenantBound(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, occurrence := range []string{"same-key", "other-key"} {
+			trigger := "Manual"
+			if occurrence == "other-key" {
+				trigger = "Schedule"
+			}
 			if _, err = db.ExecContext(ctx, `INSERT INTO job_run_control_plane
 				(tenant_id,source_uid,revision_id,occurrence_key,trigger,actor,phase)
-				VALUES ($1,$2,$3,$4,'Manual','test','Pending')`, tenant, source, revision, occurrence); err != nil {
+				VALUES ($1,$2,$3,$4,$5,'test','Pending')`, tenant, source, revision, occurrence, trigger); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -92,5 +96,14 @@ func TestRunFiltersExactAndTenantBound(t *testing.T) {
 				t.Fatalf("inexact or foreign row: %+v", row)
 			}
 		}
+	}
+	filter := runquery.ListInput{TenantID: tenantA, Phase: "Pending", Trigger: "Schedule", Limit: 1}
+	rows, err := repo.List(ctx, filter)
+	if err != nil || len(rows) != 1 || rows[0].TenantID != tenantA || rows[0].Trigger != "Schedule" {
+		t.Fatalf("scheduled page: %+v, %v", rows, err)
+	}
+	summary, err := repo.Summary(ctx, filter)
+	if err != nil || summary.Total != 2 || summary.Phases["Pending"] != 2 {
+		t.Fatalf("scheduled summary: %+v, %v", summary, err)
 	}
 }

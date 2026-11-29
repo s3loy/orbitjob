@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lib/pq"
+
 	"orbitjob/internal/core/domain/apikey"
 	"orbitjob/internal/core/domain/audit"
 	"orbitjob/internal/domain/resource"
@@ -78,10 +80,13 @@ func (r *APIKeyRepository) ListByTenant(ctx context.Context, tenantID string) ([
 	defer func() { _ = tx.Rollback() }()
 
 	rows, err := tx.QueryContext(ctx, `
-			SELECT id, key_prefix, created_at, revoked_at, name
-			FROM api_keys
-			WHERE tenant_id = $1
-			ORDER BY created_at DESC
+		SELECT k.id, k.key_prefix, k.created_at, k.revoked_at, k.name,
+		       COALESCE(k.boundary_policy_id::text, ''), COALESCE(k.resource_group_id::text, ''),
+		       ARRAY(SELECT b.policy_id::text FROM key_policies b
+		             WHERE b.key_id = k.id ORDER BY b.policy_id)
+		FROM api_keys k
+		WHERE k.tenant_id = $1
+		ORDER BY k.created_at DESC
 		`, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("list api keys: %w", err)
@@ -91,7 +96,8 @@ func (r *APIKeyRepository) ListByTenant(ctx context.Context, tenantID string) ([
 	var out []apikey.APIKey
 	for rows.Next() {
 		var item apikey.APIKey
-		if err := rows.Scan(&item.ID, &item.KeyPrefix, &item.CreatedAt, &item.RevokedAt, &item.Name); err != nil {
+		if err := rows.Scan(&item.ID, &item.KeyPrefix, &item.CreatedAt, &item.RevokedAt, &item.Name,
+			&item.BoundaryPolicyID, &item.ResourceGroupID, pq.Array(&item.PolicyIDs)); err != nil {
 			return nil, fmt.Errorf("scan api key: %w", err)
 		}
 		out = append(out, item)

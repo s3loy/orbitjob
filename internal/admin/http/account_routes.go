@@ -31,11 +31,15 @@ func accountRoutes() []routeDefinition {
 		{http.MethodGet, "/sessions", "listConsoleSessions", "List the current account sessions", (*AccountHTTP).sessions, nil, SessionListResponse{}, 200, false},
 		{http.MethodDelete, "/sessions/:id", "revokeConsoleSession", "Revoke one of the current account sessions", (*AccountHTTP).revokeSession, nil, nil, 204, false},
 		{http.MethodGet, "/members", "listConsoleMembers", "List workspace members", (*AccountHTTP).members, nil, MemberListResponse{}, 200, false},
+		{http.MethodGet, "/members/:user_id/access-history", "listConsoleMemberAccessHistory", "List a member's recent workspace access updates", (*AccountHTTP).memberAccessHistory, nil, account.MemberAccessHistory{}, 200, false},
+		{http.MethodPost, "/members", "addConsoleMember", "Grant workspace access to an existing account", (*AccountHTTP).addMember, AddMemberRequest{}, account.Membership{}, 201, false},
 		{http.MethodPost, "/invitations", "inviteConsoleMember", "Issue a single-use workspace invitation", (*AccountHTTP).invite, account.Grant{}, account.Capability{}, 201, false},
 		{http.MethodPatch, "/members/:user_id", "updateConsoleMember", "Change a workspace membership", (*AccountHTTP).updateMember, MemberChangeRequest{}, nil, 204, false},
-		{http.MethodPost, "/members/:user_id/password-reset", "issueConsolePasswordReset", "Issue a single-use account password reset", (*AccountHTTP).issuePasswordReset, PasswordResetRequest{}, account.Capability{}, 201, false},
+		{http.MethodPost, "/members/:user_id/password-reset", "issueConsolePasswordReset", "Replace the account's single-use password link", (*AccountHTTP).issuePasswordReset, PasswordResetRequest{}, account.PasswordResetLink{}, 201, false},
 		{http.MethodGet, "/users", "listConsoleUsers", "List installation accounts", (*AccountHTTP).users, nil, UserListResponse{}, 200, false},
+		{http.MethodPost, "/users", "provisionConsoleUser", "Create an account and issue its password setup link", (*AccountHTTP).provisionUser, ProvisionAccountRequest{}, account.ProvisionedAccount{}, 201, false},
 		{http.MethodPatch, "/users/:id", "updateConsoleUser", "Change an installation account", (*AccountHTTP).updateUser, account.UserChange{}, nil, 204, false},
+		{http.MethodPost, "/users/:id/password-reset", "issueConsoleUserPasswordReset", "Replace the account's single-use password link", (*AccountHTTP).issueUserPasswordReset, nil, account.PasswordResetLink{}, 201, false},
 	}
 	out := make([]routeDefinition, 0, len(endpoints))
 	for _, e := range endpoints {
@@ -50,10 +54,24 @@ func accountRoutes() []routeDefinition {
 				ID string `uri:"id" binding:"required"`
 			}{})
 		}
-		if ep.path == "/members" {
+		if ep.id == "listConsoleMembers" || ep.id == "listConsoleMemberAccessHistory" {
 			parameters = append(parameters, struct {
 				TenantID string `form:"tenant_id" binding:"required"`
 			}{})
+		}
+		responses := []responseDefinition{
+			{statusCode: ep.status, description: "Account operation completed", model: ep.response},
+			{statusCode: 403, description: "Operation forbidden, CSRF rejected, or recent_auth_required where required", model: apperror.ErrorResponse{}},
+			{statusCode: 409, description: "Conflicting state, including last administrator protection", model: apperror.ErrorResponse{}},
+		}
+		if ep.id == "addConsoleMember" {
+			responses = append(responses, responseDefinition{statusCode: 404, description: "No active account with the requested username", model: apperror.ErrorResponse{}})
+		}
+		if ep.id == "listConsoleMemberAccessHistory" {
+			responses = append(responses, responseDefinition{statusCode: 404, description: "No member with the requested ID in the selected workspace", model: apperror.ErrorResponse{}})
+		}
+		if ep.id == "provisionConsoleUser" {
+			responses = append(responses, responseDefinition{statusCode: 429, description: "Credential operation capacity or rate limit reached", model: apperror.ErrorResponse{}})
 		}
 		out = append(out, routeDefinition{method: ep.method, path: "/auth" + ep.path, enabled: func(h *Handler) bool { return h != nil && h.accounts != nil }, register: func(r gin.IRouter, h *Handler) {
 			r.Handle(ep.method, "/auth"+ep.path, func(c *gin.Context) {
@@ -69,7 +87,7 @@ func accountRoutes() []routeDefinition {
 				}
 				ep.handle(h.accounts, c)
 			})
-		}, spec: operationDefinition{id: ep.id, summary: ep.summary, description: accountOperationDescription(ep.id), tags: []string{"Authentication"}, parameterModels: parameters, requestBodyModel: ep.request, requestBodyRequired: ep.request != nil, responses: []responseDefinition{{statusCode: ep.status, description: "Account operation completed", model: ep.response}, {statusCode: 403, description: "Operation forbidden, CSRF rejected, or recent_auth_required where required", model: apperror.ErrorResponse{}}, {statusCode: 409, description: "Conflicting state, including last administrator protection", model: apperror.ErrorResponse{}}}}})
+		}, spec: operationDefinition{id: ep.id, summary: ep.summary, description: accountOperationDescription(ep.id), tags: []string{"Authentication"}, parameterModels: parameters, requestBodyModel: ep.request, requestBodyRequired: ep.request != nil, responses: responses}})
 	}
 	return out
 }
@@ -92,21 +110,29 @@ func accountOperationDescription(id string) string {
 	case "changeConsolePassword":
 		authority = "Change the caller's password using its active session and current password. The operation verifies the supplied current password without requiring a previous recent-authentication window, revokes all of that account's sessions and outstanding reset capabilities, and clears the current cookie. Sign in again after success."
 	case "resetConsolePassword":
-		authority = "Consume a valid, unexpired single-use reset capability and set a new account password. No session is required. Success revokes all of that account's sessions and outstanding reset capabilities and clears the current cookie."
+		authority = "Consume a valid, unexpired single-use reset capability and set a new account password. No session is required. Success revokes all of that account's sessions and outstanding reset capabilities and clears the current cookie. An unavailable capability returns HTTP 400 with code password_link_unavailable."
 	case "listConsoleSessions":
 		authority = "List unexpired sessions belonging to the caller's account. Requires an active session; no recent password confirmation is required."
 	case "revokeConsoleSession":
 		authority = "Revoke a session belonging to the caller's account, including the current session. Requires an active session with password confirmation within 15 minutes. Other accounts' sessions cannot be revoked through this operation."
 	case "listConsoleMembers":
 		authority = "List members of the workspace selected by tenant_id. Requires an active administrator membership in that active workspace and password confirmation within 15 minutes. Installation administrator status alone does not grant workspace membership access."
+	case "listConsoleMemberAccessHistory":
+		authority = "Read up to 20 committed access updates for one member in the workspace selected by tenant_id, newest first. has_more indicates that older updates were omitted. Includes recorded changes to access settings or membership status. Initial membership grants and raw audit payloads are excluded. Requires an active administrator membership in that active workspace and password confirmation within 15 minutes. Installation administrator status alone does not grant workspace membership access."
+	case "addConsoleMember":
+		authority = "Add an existing active account to the selected workspace by its exact username. Requires an active administrator membership in that workspace and password confirmation within 15 minutes. The grant must stay within the caller's effective permissions and boundary. Installation administrator status alone does not grant this authority. Existing memberships must be changed through the membership endpoint."
 	case "inviteConsoleMember":
 		authority = "Issue a single-use workspace invitation valid for 24 hours. Requires an active administrator membership in the selected active workspace and password confirmation within 15 minutes. Granted permissions must remain within the caller's effective grants and boundary. Installation administrator status alone does not grant this authority."
 	case "updateConsoleMember":
-		authority = "Change a member's status, role, policies or boundary in the selected workspace. Requires an active administrator membership in that active workspace and password confirmation within 15 minutes. Changed grants and reactivation must remain within the caller's effective grants and boundary. Installation administrator status alone does not grant this authority."
+		authority = "Change a member's status, role, policies or boundary in the selected workspace. Supply expected_access from the member list to receive HTTP 409 member_access_changed when its access differs at save time. Downgrading or disabling the last active workspace administrator returns HTTP 409 last_workspace_admin. The comparison, administrator check and update share one transaction. Requires an active administrator membership in that active workspace and password confirmation within 15 minutes. Changed grants and reactivation must remain within the caller's effective grants and boundary. Installation administrator status alone does not grant this authority."
 	case "issueConsolePasswordReset":
-		authority = "Issue a single-use password reset capability valid for one hour for the selected installation account. Requires installation administrator status and password confirmation within 15 minutes. Workspace administrator membership alone is insufficient; tenant_id does not narrow this installation-scoped authority. Issuing a new reset capability invalidates earlier outstanding reset capabilities for that account."
+		authority = "Issue a single-use password reset capability valid for one hour for the selected installation account. Requires installation administrator status and password confirmation within 15 minutes. Workspace administrator membership alone is insufficient; tenant_id does not narrow this installation-scoped authority. Issuing a new reset capability invalidates earlier outstanding reset capabilities for that account. The password_setup_pending response field indicates whether the account still needs its first password."
+	case "issueConsoleUserPasswordReset":
+		authority = "Issue a single-use password reset capability valid for one hour for the selected installation account. Requires installation administrator status and password confirmation within 15 minutes. Issuing a new reset capability invalidates earlier outstanding reset capabilities for that account. The password_setup_pending response field indicates whether the account still needs its first password."
 	case "listConsoleUsers":
-		authority = "List installation accounts. Requires installation administrator status and password confirmation within 15 minutes; workspace administrator membership alone is insufficient."
+		authority = "List installation accounts, including whether each account still needs its first password. Requires installation administrator status and password confirmation within 15 minutes; workspace administrator membership alone is insufficient."
+	case "provisionConsoleUser":
+		authority = "Create an ordinary installation account without workspace memberships. The response contains a single-use capability valid for one hour, which the account holder submits to the password reset endpoint to set their password. Requires installation administrator status and password confirmation within 15 minutes."
 	case "updateConsoleUser":
 		authority = "Change an installation account's status, installation administrator flag or display name. Requires installation administrator status and password confirmation within 15 minutes. Disabling an account revokes its sessions. The last active installation administrator cannot be disabled or demoted."
 	}
@@ -152,14 +178,27 @@ func applyAccountSchemaMetadata(t reflect.Type, mode schemaMode, schema *Schema)
 		describeProperty(schema, "status", "Set status to active or disabled. Omit or use null to keep the current status.", nil)
 		describeProperty(schema, "role", "Set role to admin, operator or viewer. Omit or use null to keep the current role.", nil)
 		describeProperty(schema, "policy_ids", "Explicit IDs replace the current policy bindings. An empty array resets bindings to the selected role's preset. Omit or use null to retain current bindings unless role changes, which selects the new role's preset. The resulting grant must fit the administrator's effective permissions and boundary.", nil)
+		describeProperty(schema, "expected_access", "Optional member snapshot from the time the editor opened. The role, status, policy set and boundary must match the current membership.", nil)
+	case reflect.TypeFor[account.MemberAccessSnapshot]():
+		schema.Required = []string{"role", "status", "policy_ids"}
+		setPropertyEnum(schema, "role", []string{account.RoleAdmin, account.RoleOperator, account.RoleViewer})
+		setPropertyEnum(schema, "status", []string{"active", "disabled"})
 	case reflect.TypeFor[PasswordResetRequest]():
 		describeProperty(schema, "tenant_id", "Optional compatibility field. Password reset issuance requires installation administrator authority regardless of this value.", nil)
-	case reflect.TypeFor[account.Grant]():
+	case reflect.TypeFor[ProvisionAccountRequest]():
+		schema.Required = []string{"username"}
+		describeProperty(schema, "username", username, nil)
+	case reflect.TypeFor[account.Grant](), reflect.TypeFor[AddMemberRequest]():
 		schema.Required = []string{"tenant_id", "role"}
+		if t == reflect.TypeFor[AddMemberRequest]() {
+			schema.Required = append(schema.Required, "username")
+			describeProperty(schema, "username", username+" Use the username of an existing active account.", nil)
+		} else {
+			describeProperty(schema, "username", username+" Omit to allow any eligible account to accept the invitation.", nil)
+		}
 		setPropertyEnum(schema, "role", []string{account.RoleAdmin, account.RoleOperator, account.RoleViewer})
-		describeProperty(schema, "username", username+" Omit to allow any eligible account to accept the invitation.", nil)
 		describeProperty(schema, "policy_ids", "Optional explicit policy IDs. Omitted or empty uses the selected role's preset; the resulting grant must be contained within the caller's effective permissions.", nil)
-		describeProperty(schema, "boundary_policy_id", "Optional boundary policy ID. An empty value inherits the inviting administrator's membership boundary; delegated grants must preserve that boundary.", nil)
+		describeProperty(schema, "boundary_policy_id", "Optional boundary policy ID. An empty value inherits the caller's membership boundary; delegated grants must preserve that boundary.", nil)
 	case reflect.TypeFor[account.UserChange]():
 		describeProperty(schema, "status", "Set status to active or disabled. Omit or use null to keep the current status.", nil)
 	default:

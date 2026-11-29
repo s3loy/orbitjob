@@ -148,14 +148,23 @@ func (r *PolicyRepository) Delete(ctx context.Context, tenantID, id string, ev a
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM policies WHERE id = $1 AND tenant_id = $2`, id, tenantID); err != nil {
-		// Boundary references in api_keys do not cascade. Keep their FK refusal
-		// mapped to the same conflict as an ordinary key binding.
+		// Use the foreign key that enforced the refusal. The Admin role does not
+		// need to read account tables or disclose the names of affected members.
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && pqErr.Code == "23503" {
+			message := "policy still has a reference"
+			switch pqErr.Constraint {
+			case "api_keys_boundary_policy_id_fkey":
+				message = "policy is still bound to one or more keys"
+			case "account_membership_policies_policy_id_fkey":
+				message = "This policy is still assigned to a workspace member. A workspace administrator can replace it under Accounts using Change access."
+			case "account_memberships_boundary_policy_id_fkey":
+				message = "This policy is a workspace member's permission boundary. An authorized workspace administrator can replace the boundary through the member access API."
+			}
 			return &resource.ConflictError{
 				Resource: "policy",
 				Field:    "id",
-				Message:  "policy is still bound to one or more keys",
+				Message:  message,
 			}
 		}
 		return fmt.Errorf("delete policy %s: %w", id, err)

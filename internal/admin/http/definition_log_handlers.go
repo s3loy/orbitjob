@@ -15,6 +15,7 @@ import (
 	"orbitjob/internal/admin/http/middleware"
 	"orbitjob/internal/admin/logs"
 	"orbitjob/internal/core/domain/policy"
+	"orbitjob/internal/domain/jobschedule"
 	"orbitjob/internal/domain/resource"
 	"orbitjob/internal/domain/validation"
 	"orbitjob/internal/platform/strictjson"
@@ -130,6 +131,14 @@ func (h *Handler) applyDefinition(kind string) gin.HandlerFunc {
 			writeAPIError(c, err)
 			return
 		}
+		if in.DryRun && kind == "jobs" && out.State == "validated" {
+			var spec struct {
+				Schedule string `json:"schedule"`
+			}
+			if json.Unmarshal([]byte(out.SpecJSON), &spec) == nil {
+				out.SchedulePreview = jobschedule.PreviewDetails(spec.Schedule, time.Now())
+			}
+		}
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, out)
 	}
@@ -196,20 +205,21 @@ func (h *Handler) readLogs(function bool) gin.HandlerFunc {
 			return
 		}
 		var loc logs.Locator
+		var functionID int64
 		if function {
-			id, e := strconv.ParseInt(c.Param("id"), 10, 64)
-			if e != nil || id < 1 {
+			functionID, err = strconv.ParseInt(c.Param("id"), 10, 64)
+			if err != nil || functionID < 1 {
 				writeAPIError(c, validation.New("id", "positive function ID required"))
 				return
 			}
-			if _, e = uuid.Parse(c.Param("run_id")); e != nil {
+			if _, err = uuid.Parse(c.Param("run_id")); err != nil {
 				writeAPIError(c, validation.New("run_id", "function history UUID required"))
 				return
 			}
 			if cached, ok := c.Get("authorized_log_locator"); ok {
 				loc = cached.(logs.Locator)
 			} else {
-				loc, err = h.logLocators.ResolveFunction(c.Request.Context(), tenant, id, c.Param("run_id"), attempt)
+				loc, err = h.logLocators.ResolveFunction(c.Request.Context(), tenant, functionID, c.Param("run_id"), attempt)
 			}
 		} else {
 			if err = resource.RequireUnscoped(groupFrom(c), "instances"); err != nil {
@@ -243,7 +253,7 @@ func (h *Handler) readLogs(function bool) gin.HandlerFunc {
 			if group == "" {
 				group = "*"
 			}
-			if policy.Evaluate(docs, policy.Request{Action: "function:ReadLogs", Resource: policy.ARN{Tenant: tenant, Group: group, Type: "function", ID: c.Param("id")}}) != policy.DecisionAllow {
+			if policy.Evaluate(docs, policy.Request{Action: "function:ReadLogs", Resource: policy.ARN{Tenant: tenant, Group: group, Type: "function", ID: strconv.FormatInt(functionID, 10)}}) != policy.DecisionAllow {
 				writeForbidden(c, "function log access denied")
 				return
 			}
@@ -288,7 +298,7 @@ func (h *Handler) functionLogResource(c *gin.Context) (policy.ARN, error) {
 		group = "*"
 	}
 	c.Set("authorized_log_locator", loc)
-	return policy.ARN{Tenant: tenant, Group: group, Type: "function", ID: c.Param("id")}, nil
+	return policy.ARN{Tenant: tenant, Group: group, Type: "function", ID: strconv.FormatInt(id, 10)}, nil
 }
 
 // The deadline includes policy parent lookup and ledger reads, not just the
@@ -310,5 +320,9 @@ func instanceLogARN(c *gin.Context) (policy.ARN, error) {
 	if groupFrom(c) != "" {
 		return policy.ARN{}, middleware.ErrResourceUnavailable
 	}
-	return policy.ARN{Tenant: tenant, Group: "*", Type: "instance", ID: c.Param("run_id")}, nil
+	id, err := strconv.ParseInt(c.Param("run_id"), 10, 64)
+	if err != nil || id < 1 {
+		return policy.ARN{}, validation.New("run_id", "positive ledger run ID required")
+	}
+	return policy.ARN{Tenant: tenant, Group: "*", Type: "instance", ID: strconv.FormatInt(id, 10)}, nil
 }

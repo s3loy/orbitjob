@@ -29,7 +29,16 @@ func (r *AccountRepository) Call(ctx context.Context, operation string, input an
 	if r.tx != nil {
 		query = r.tx.QueryRowContext
 	}
-	if err = query(ctx, `SELECT orbitjob_identity($1,$2::jsonb)`, operation, string(raw)).Scan(&result); err != nil {
+	statement := `SELECT orbitjob_identity($1,$2::jsonb)`
+	switch operation {
+	case "provision_account", "add_workspace_member":
+		statement = `SELECT orbitjob_identity_account_access($1,$2::jsonb)`
+	case "member_access_history":
+		statement = `SELECT orbitjob_identity_member_access_history($1,$2::jsonb)`
+	case "users", "issue_reset":
+		statement = `SELECT orbitjob_identity_password_handoff($1,$2::jsonb)`
+	}
+	if err = query(ctx, statement, operation, string(raw)).Scan(&result); err != nil {
 		var pgerr *pq.Error
 		if errors.As(err, &pgerr) {
 			switch pgerr.Code {
@@ -37,12 +46,16 @@ func (r *AccountRepository) Call(ctx context.Context, operation string, input an
 				return account.ErrUnauthenticated
 			case "OJ403":
 				return account.ErrForbidden
+			case "OJ404":
+				return account.ErrAccountUnavailable
 			case "OJ400", "23514", "22001":
 				return account.ErrInvalid
 			case "OJ409", "23505", "23503":
 				return account.ErrConflict
 			case "OJ412":
 				return account.ErrLastAdmin
+			case "OJ413":
+				return account.ErrLastWorkspaceAdmin
 			case "OJ428":
 				return account.ErrRecentAuth
 			}

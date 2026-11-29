@@ -15,7 +15,7 @@ func (r *RunRepository) Summary(ctx context.Context, in runquery.ListInput) (run
 		return runquery.Summary{}, fmt.Errorf("begin run summary: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT phase, count(*) FROM job_run_control_plane r `+runFilterSQL+` GROUP BY phase`, in.TenantID, in.Phase, in.SourceUID, in.OccurrenceKey, queryfilter.MicrosecondBound(in.CreatedFrom), queryfilter.MicrosecondBound(in.CreatedBefore))
+	rows, err := tx.QueryContext(ctx, `SELECT phase, count(*) FROM job_run_control_plane r `+runFilterSQL+` GROUP BY phase`, runFilterArgs(in)...)
 	if err != nil {
 		return runquery.Summary{}, fmt.Errorf("query run summary: %w", err)
 	}
@@ -39,9 +39,17 @@ func (r *RunRepository) Summary(ctx context.Context, in runquery.ListInput) (run
 	return out, nil
 }
 
-// runFilterSQL is shared by list and summary; pagination never changes the
-// identity, tenant or time predicates counted by the aggregate.
+// runFilterSQL and runFilterArgs keep the list and summary predicates aligned.
 const runFilterSQL = `WHERE r.tenant_id=$1 AND ($2='' OR r.phase=$2)
  AND ($3='' OR r.source_uid=$3) AND ($4='' OR r.occurrence_key=$4)
  AND (NULLIF($5,'')::timestamptz IS NULL OR r.created_at >= NULLIF($5,'')::timestamptz)
- AND (NULLIF($6,'')::timestamptz IS NULL OR r.created_at < NULLIF($6,'')::timestamptz)`
+ AND (NULLIF($6,'')::timestamptz IS NULL OR r.created_at < NULLIF($6,'')::timestamptz)
+ AND ($7='' OR r.trigger=$7)`
+
+func runFilterArgs(in runquery.ListInput) []any {
+	return []any{
+		in.TenantID, in.Phase, in.SourceUID, in.OccurrenceKey,
+		queryfilter.MicrosecondBound(in.CreatedFrom), queryfilter.MicrosecondBound(in.CreatedBefore),
+		in.Trigger,
+	}
+}

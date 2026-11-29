@@ -17,6 +17,7 @@ type AttemptItem struct {
 	KubernetesJobName       string     `json:"kubernetes_job_name"`
 	KubernetesJobUID        *string    `json:"kubernetes_job_uid"`
 	ObservedResourceVersion *string    `json:"observed_resource_version"`
+	WorkerNodes             []string   `json:"worker_nodes,omitempty"`
 	StartedAt               *time.Time `json:"started_at"`
 	CompletedAt             *time.Time `json:"completed_at"`
 	CreatedAt               time.Time  `json:"created_at"`

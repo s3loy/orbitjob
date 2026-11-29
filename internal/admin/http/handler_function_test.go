@@ -239,12 +239,12 @@ func TestHandler_ListFunctionRuns_DelegatesToReadModel(t *testing.T) {
 	_, router := newFunctionHandler(nil, nil, nil, listRuns, nil, "")
 
 	resp := httptest.NewRecorder()
-	router.ServeHTTP(resp, httptest.NewRequest(stdhttp.MethodGet, "/api/v1/functions/3/runs?limit=10", nil))
+	router.ServeHTTP(resp, httptest.NewRequest(stdhttp.MethodGet, "/api/v1/functions/3/runs?limit=10&occurrence_key=accepted", nil))
 
 	if resp.Code != stdhttp.StatusOK {
 		t.Fatalf("expected status=%d, got %d, body=%s", stdhttp.StatusOK, resp.Code, resp.Body.String())
 	}
-	if listRuns.in.FunctionID != 3 || listRuns.in.Limit != 10 {
+	if listRuns.in.FunctionID != 3 || listRuns.in.Limit != 10 || listRuns.in.OccurrenceKey != "accepted" {
 		t.Fatalf("unexpected input: %+v", listRuns.in)
 	}
 	if listRuns.in.TenantID != "tenant-a" {

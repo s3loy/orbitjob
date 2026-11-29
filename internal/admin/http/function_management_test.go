@@ -123,6 +123,47 @@ func TestCreateFunctionReplayDoesNotCallAnEditedOrPausedSnapshotReady(t *testing
 	}
 }
 
+func TestFunctionRunRecordedInputsRequireExactFunctionRead(t *testing.T) {
+	const runID = "a109a28c-0000-0000-0000-0000006ae205"
+	read := policy.Statement{Effect: policy.EffectAllow, Action: []string{"function:Get"}, Resource: []string{"orbitjob:" + usecaseTestTenant + ":*:function/9"}}
+	deny := policy.Statement{Effect: policy.EffectDeny, Action: []string{"function:Get"}, Resource: []string{"orbitjob:" + usecaseTestTenant + ":group-a:function/9"}}
+	for _, tc := range []struct {
+		name, callerGroup string
+		exact             bool
+		statements        []policy.Statement
+		status            int
+		wantInputs        bool
+	}{
+		{"exact Function read", "group-a", true, []policy.Statement{read}, 200, true},
+		{"wrong Function group", "group-b", true, []policy.Statement{read}, 403, false},
+		{"actual group deny", "", true, []policy.Statement{read, deny}, 403, false},
+		{"ledger and logs access alone", "", true, []policy.Statement{{Effect: policy.EffectAllow, Action: []string{"instance:Get", "function:ReadLogs"}, Resource: []string{"orbitjob:" + usecaseTestTenant + ":*:*/*"}}}, 403, false},
+		{"fallback resource cannot disclose inputs", "", false, []policy.Statement{read}, 200, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHandler(nil, nil, nil)
+			retained := &stubGetFunctionRun{out: FunctionRunItem{FunctionID: 9, RunID: runID, RecordedInputs: &function.RecordedInputs{
+				Image: "app:v1", Command: []string{"echo"}, Args: []string{"old-input"},
+			}}}
+			h.SetGetFunctionRunUseCase(retained)
+			if tc.exact {
+				reader := &fakeFunctionStore{}
+				reader.seed(function.Definition{ID: 9, TenantID: usecaseTestTenant, ResourceGroupID: "group-a"})
+				h.SetFunctionManagementUseCase(nil, reader, nil)
+			}
+			r := gin.New()
+			r.Use(testPrincipalMiddleware(usecaseTestTenant, "key-123", tc.callerGroup))
+			r.Use(func(c *gin.Context) { middleware.SetDocuments(c, []policy.Document{{Statement: tc.statements}}) })
+			h.Register(r)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/functions/9/runs/"+runID, nil))
+			if w.Code != tc.status || retained.called != (tc.status == 200) || bytes.Contains(w.Body.Bytes(), []byte(`"recorded_inputs"`)) != tc.wantInputs {
+				t.Fatalf("status=%d, history read=%t, body=%s", w.Code, retained.called, w.Body.String())
+			}
+		})
+	}
+}
+
 func TestFunctionWritesNeedIndependentPermissionsAndExactPersistedGroup(t *testing.T) {
 	allow := policy.Statement{Effect: policy.EffectAllow, Action: []string{"function:Create", "function:Update"}, Resource: []string{"orbitjob:self:*:function/*"}}
 	readOnly := policy.Statement{Effect: policy.EffectAllow, Action: []string{"function:Get", "function:Invoke"}, Resource: []string{"orbitjob:self:*:function/*"}}

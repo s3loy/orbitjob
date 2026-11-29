@@ -25,6 +25,18 @@ type archiveDirectory interface {
 	RequestCleanup(context.Context, logarchive.Identity, string) error
 }
 
+type archiveAuthorization struct {
+	identity logarchive.Identity
+	resource policy.ARN
+}
+
+type archivePageResponse struct {
+	logarchive.Page
+	CanDelete bool `json:"can_delete,omitempty"`
+}
+
+const archiveAuthorizationKey = "authorized_archive"
+
 func (h *Handler) SetArchiveBackend(directory archiveDirectory, reader archiveReader) {
 	h.archiveDirectory = directory
 	h.archiveReader = reader
@@ -38,16 +50,18 @@ func (h *Handler) archiveResource(function bool) middleware.ResourceResolver {
 		}
 		var run, fn int64
 		var functionRun string
+		var functionRunID uuid.UUID
 		var arn policy.ARN
 		if function {
 			fn, e = strconv.ParseInt(c.Param("id"), 10, 64)
 			if e != nil || fn < 1 {
 				return arn, validation.New("id", "positive Function id required")
 			}
-			functionRun = c.Param("run_id")
-			if _, e = uuid.Parse(functionRun); e != nil {
+			functionRunID, e = uuid.Parse(c.Param("run_id"))
+			if e != nil {
 				return arn, validation.New("run_id", "Function history UUID required")
 			}
+			functionRun = functionRunID.String()
 			arn, e = h.functionResource(c)
 			if e != nil {
 				return arn, e
@@ -60,7 +74,7 @@ func (h *Handler) archiveResource(function bool) middleware.ResourceResolver {
 			if e != nil || run < 1 {
 				return arn, validation.New("run_id", "positive execution id required")
 			}
-			arn = policy.ARN{Tenant: tenant, Group: "*", Type: "instance", ID: c.Param("run_id")}
+			arn = policy.ARN{Tenant: tenant, Group: "*", Type: "instance", ID: strconv.FormatInt(run, 10)}
 		}
 		id, e := h.archiveDirectory.Resolve(c.Request.Context(), tenant, run, fn, functionRun)
 		if errors.Is(e, logarchive.ErrMissing) {
@@ -69,10 +83,15 @@ func (h *Handler) archiveResource(function bool) middleware.ResourceResolver {
 		if e != nil {
 			return arn, e
 		}
-		if function && (id.FunctionID != fn || id.FunctionRunID != functionRun) {
-			return arn, &resource.NotFoundError{Resource: "function execution archive"}
+		if function {
+			storedRunID, err := uuid.Parse(id.FunctionRunID)
+			if err != nil || id.FunctionID != fn || storedRunID != functionRunID {
+				return arn, &resource.NotFoundError{Resource: "function execution archive"}
+			}
+		} else if id.RunID != run || id.FunctionID != 0 || id.FunctionRunID != "" {
+			return arn, &resource.NotFoundError{Resource: "execution log archive"}
 		}
-		c.Set("authorized_archive_identity", id)
+		c.Set(archiveAuthorizationKey, archiveAuthorization{identity: id, resource: arn})
 		return arn, nil
 	}
 }
@@ -90,12 +109,13 @@ func (h *Handler) readArchive(download bool) gin.HandlerFunc {
 			apperror.Write(c, http.StatusBadRequest, toBindAPIError(e))
 			return
 		}
-		value, ok := c.Get("authorized_archive_identity")
+		value, ok := c.Get(archiveAuthorizationKey)
 		if !ok {
 			writeForbidden(c, "archive authorization context missing")
 			return
 		}
-		id := value.(logarchive.Identity)
+		authorized := value.(archiveAuthorization)
+		id := authorized.identity
 		page, e := h.archiveReader.Read(c.Request.Context(), id, q)
 		if e != nil {
 			apperror.Write(c, http.StatusServiceUnavailable, apperror.APIError{Code: apperror.CodeServiceUnavailable, Message: "execution archive temporarily unavailable"})
@@ -103,7 +123,11 @@ func (h *Handler) readArchive(download bool) gin.HandlerFunc {
 		}
 		c.Header("Cache-Control", "no-store")
 		if !download {
-			c.JSON(http.StatusOK, page)
+			docs, _ := middleware.Documents(c)
+			allowDelete := policy.Evaluate(docs, policy.Request{
+				Action: authorized.resource.Type + ":DeleteLogs", Resource: authorized.resource,
+			}) == policy.DecisionAllow
+			c.JSON(http.StatusOK, archivePageResponse{Page: page, CanDelete: allowDelete})
 			return
 		}
 		c.Header("Content-Type", "text/plain; charset=utf-8")
@@ -176,12 +200,12 @@ func (h *Handler) readArchive(download bool) gin.HandlerFunc {
 }
 
 func (h *Handler) requestArchiveCleanup(c *gin.Context) {
-	value, ok := c.Get("authorized_archive_identity")
+	value, ok := c.Get(archiveAuthorizationKey)
 	if !ok {
 		writeForbidden(c, "archive authorization context missing")
 		return
 	}
-	if e := h.archiveDirectory.RequestCleanup(c.Request.Context(), value.(logarchive.Identity), actorID(c)); e != nil {
+	if e := h.archiveDirectory.RequestCleanup(c.Request.Context(), value.(archiveAuthorization).identity, actorID(c)); e != nil {
 		writeAPIError(c, e)
 		return
 	}

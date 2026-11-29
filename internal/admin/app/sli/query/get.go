@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"time"
 
 	"orbitjob/internal/core/domain/sli"
 )
@@ -39,6 +40,8 @@ type GetItem struct {
 	Version           int            `json:"version"`
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
+	ActiveFrom        string         `json:"active_from,omitempty"`
+	CanDelete         bool           `json:"can_delete,omitempty"`
 }
 
 // Get retrieves a single SLI.
@@ -46,6 +49,10 @@ func (uc *GetSLIUseCase) Get(ctx context.Context, tenantID, resourceGroupID stri
 	snap, err := uc.repo.Get(ctx, tenantID, resourceGroupID, id)
 	if err != nil {
 		return GetItem{}, err
+	}
+	var activeFrom string
+	if !snap.ActiveFrom.IsZero() {
+		activeFrom = snap.ActiveFrom.UTC().Format(time.RFC3339Nano)
 	}
 
 	return GetItem{
@@ -60,5 +67,6 @@ func (uc *GetSLIUseCase) Get(ctx context.Context, tenantID, resourceGroupID stri
 		Version:           snap.Version,
 		CreatedAt:         snap.CreatedAt.Format("2006-01-02T15:04:05Z"),
 		UpdatedAt:         snap.UpdatedAt.Format("2006-01-02T15:04:05Z"),
+		ActiveFrom:        activeFrom,
 	}, nil
 }

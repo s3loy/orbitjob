@@ -35,7 +35,7 @@ func TestInactiveWorkflowParentHistoryPreservesSourceAndMutationBoundary(t *test
 	if err != nil || !out.PinnedRevisionAvailable || out.Tasks == nil {
 		t.Fatalf("old history unavailable: %+v %v", out, err)
 	}
-	if rows, err := NewListWorkflowRunsUseCase(defs, runs).List(context.Background(), WorkflowRunListInput{WorkflowID: 5, TenantID: usecaseTestTenant}); err != nil || len(rows) != 1 {
+	if rows, err := NewListWorkflowRunsUseCase(defs, runs, nil).List(context.Background(), WorkflowRunListInput{WorkflowID: 5, TenantID: usecaseTestTenant}); err != nil || len(rows.Items) != 1 {
 		t.Fatalf("old parent list: %+v %v", rows, err)
 	}
 	pub := &fakeWorkflowPublisher{}

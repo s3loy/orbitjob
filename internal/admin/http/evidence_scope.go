@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/oklog/ulid/v2"
 	"orbitjob/internal/admin/http/middleware"
 	"orbitjob/internal/core/domain/policy"
 	"orbitjob/internal/domain/resource"
@@ -12,6 +13,8 @@ import (
 )
 
 type evidenceScopeReader interface {
+	CheckGroup(context.Context, string, int64) (string, error)
+	SLIGroup(context.Context, string, int64) (string, error)
 	CheckRunGroup(context.Context, string, int64) (string, error)
 	SLOGroup(context.Context, string, int64) (string, error)
 	AlertGroup(context.Context, string, int64) (string, error)
@@ -21,13 +24,20 @@ func (h *Handler) SetEvidenceScopeReader(reader evidenceScopeReader) { h.evidenc
 
 type evidenceScopeContextKey struct{}
 
-// Preserve the authorized parent's group in the following query too. Direct
-// handler tests and collection reads retain the credential's independent scope.
+const readCheckResultAction = "checkrun:Get"
+
+// Preserve the authorized resource or collection group in the following query.
+// Direct handler tests and unqualified reads retain the credential's scope.
 func evidenceQueryGroup(c *gin.Context) string {
-	if group, ok := c.Request.Context().Value(evidenceScopeContextKey{}).(string); ok {
-		return group
+	if arn, ok := resolvedEvidenceScope(c); ok && arn.Group != "*" {
+		return arn.Group
 	}
 	return groupFrom(c)
+}
+
+func resolvedEvidenceScope(c *gin.Context) (policy.ARN, bool) {
+	arn, ok := c.Request.Context().Value(evidenceScopeContextKey{}).(policy.ARN)
+	return arn, ok
 }
 
 func evidenceResource(kind string) func(*Handler) middleware.ResourceResolver {
@@ -45,15 +55,19 @@ func (h *Handler) resolveEvidenceResource(c *gin.Context, kind string) (policy.A
 	if err != nil {
 		return policy.ARN{}, err
 	}
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || id < 1 {
-		return policy.ARN{}, validation.New("id", "must be >= 1")
+	id, err := numericPathID(c, "id")
+	if err != nil {
+		return policy.ARN{}, err
 	}
 	if h == nil || h.evidenceScopes == nil {
 		return policy.ARN{}, middleware.ErrAuthorizationLookup
 	}
 	var group string
 	switch kind {
+	case "check":
+		group, err = h.evidenceScopes.CheckGroup(c.Request.Context(), tenant, id)
+	case "sli":
+		group, err = h.evidenceScopes.SLIGroup(c.Request.Context(), tenant, id)
 	case "checkrun":
 		group, err = h.evidenceScopes.CheckRunGroup(c.Request.Context(), tenant, id)
 	case "slo":
@@ -66,10 +80,18 @@ func (h *Handler) resolveEvidenceResource(c *gin.Context, kind string) (policy.A
 	if err != nil {
 		return policy.ARN{}, err
 	}
-	if principal.ResourceGroupID != "" && principal.ResourceGroupID != group {
+	arn, err := evidenceARN(tenant, principal.ResourceGroupID, kind, id, group)
+	if err != nil {
+		return policy.ARN{}, err
+	}
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), evidenceScopeContextKey{}, arn))
+	return arn, nil
+}
+
+func evidenceARN(tenant, credentialGroup, kind string, id int64, group string) (policy.ARN, error) {
+	if credentialGroup != "" && credentialGroup != group {
 		return policy.ARN{}, &resource.NotFoundError{Resource: kind, ID: id}
 	}
-	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), evidenceScopeContextKey{}, group))
 	if group == "" {
 		group = "*"
 	}
@@ -86,16 +108,50 @@ func evidenceCollection(kind, action string) middleware.ResourceResolver {
 		if err != nil {
 			return policy.ARN{}, err
 		}
-		docs, ok := middleware.Documents(c)
-		if !ok {
-			return policy.ARN{}, middleware.ErrAuthorizationLookup
-		}
-		requested := []policy.Document{{Statement: []policy.Statement{{
-			Effect: policy.EffectAllow, Action: []string{action}, Resource: []string{arn.String()},
-		}}}}
-		if !policy.Permits(requested, docs) {
-			return policy.ARN{}, middleware.ErrResourceUnavailable
+		if err := requireCollectionScope(c, action, arn); err != nil {
+			return policy.ARN{}, err
 		}
 		return arn, nil
 	}
+}
+
+func checkCollectionResource(c *gin.Context) (policy.ARN, error) {
+	arn, err := tenantScoped("check")(c)
+	if err != nil {
+		return arn, err
+	}
+	groups, supplied := c.GetQueryArray("resource_group_id")
+	if !supplied {
+		return arn, nil
+	}
+	if len(groups) != 1 {
+		return arn, validation.New("resource_group_id", "select one resource group")
+	}
+	group := groups[0]
+	if id, err := ulid.ParseStrict(group); err != nil || id.String() != group {
+		return arn, validation.New("resource_group_id", "must be a valid resource group ID")
+	}
+	if arn.Group != "*" && arn.Group != group {
+		return arn, middleware.ErrResourceUnavailable
+	}
+	arn.Group = group
+	if err := requireCollectionScope(c, "check:List", arn); err != nil {
+		return arn, err
+	}
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), evidenceScopeContextKey{}, arn))
+	return arn, nil
+}
+
+func requireCollectionScope(c *gin.Context, action string, arn policy.ARN) error {
+	docs, ok := middleware.Documents(c)
+	if !ok {
+		return middleware.ErrAuthorizationLookup
+	}
+	requested := []policy.Document{{Statement: []policy.Statement{{
+		Effect: policy.EffectAllow, Action: []string{action}, Resource: []string{arn.String()},
+	}}}}
+	if !policy.Permits(requested, docs) {
+		return middleware.ErrResourceUnavailable
+	}
+	return nil
 }

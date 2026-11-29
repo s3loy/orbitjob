@@ -74,7 +74,8 @@ func TestSessionSnapshotDistinguishesAnonymousRevokedAndUnavailable(t *testing.T
 				}
 				return nil
 			}}
-			r, _ := accountRouter(t, repo)
+			r, handler := accountRouter(t, repo)
+			handler.Security.RecoveryContact = "https://support.example/accounts"
 			req := consoleRequest("GET", "/session", "")
 			if tc.cookie {
 				req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: strings.Repeat("a", 43)})
@@ -100,6 +101,13 @@ func TestSessionSnapshotDistinguishesAnonymousRevokedAndUnavailable(t *testing.T
 				}
 				if tc.authenticated && (out.CSRFToken == "" || out.User.ID != "u1") {
 					t.Fatal("restored session binding missing")
+				}
+				if tc.authenticated {
+					if out.RecoveryContact != "" {
+						t.Fatal("recovery contact should be limited to signed-out sessions")
+					}
+				} else if out.RecoveryContact != handler.Security.RecoveryContact || out.User != nil || out.CSRFToken != "" {
+					t.Fatal("signed-out snapshot must expose only public account entry information")
 				}
 			}
 		})

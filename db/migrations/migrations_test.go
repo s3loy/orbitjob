@@ -73,6 +73,11 @@ func TestMigrationFileSet(t *testing.T) {
 		"0026_private_authoring_drafts.up.sql",
 		"0027_personal_accounts.up.sql",
 		"0028_audit_resource_identity.up.sql",
+		"0029_workspace_access_presets.up.sql",
+		"0030_direct_account_access.up.sql",
+		"0031_workspace_member_access_history.up.sql",
+		"0032_password_setup_handoff.up.sql",
+		"0033_workspace_administrator_handoff.up.sql",
 	}
 	if !reflect.DeepEqual(files, want) {
 		t.Fatalf("migration files = %v, want %v", files, want)

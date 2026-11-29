@@ -31,7 +31,12 @@ func (h *Handler) SummarizeInstances(c *gin.Context) {
 		writeAPIError(c, fmt.Errorf("run summary use case is required"))
 		return
 	}
-	out, err := uc.Summary(c.Request.Context(), runquery.ListInput{TenantID: tenantID, ResourceGroupID: groupFrom(c), Phase: req.Phase, SourceUID: req.SourceUID, OccurrenceKey: req.OccurrenceKey, CreatedFrom: req.CreatedFrom, CreatedBefore: req.CreatedBefore})
+	out, err := uc.Summary(c.Request.Context(), runquery.ListInput{
+		TenantID: tenantID, ResourceGroupID: groupFrom(c),
+		Phase: req.Phase, Trigger: req.Trigger,
+		SourceUID: req.SourceUID, OccurrenceKey: req.OccurrenceKey,
+		CreatedFrom: req.CreatedFrom, CreatedBefore: req.CreatedBefore,
+	})
 	if err != nil {
 		writeAPIError(c, err)
 		return

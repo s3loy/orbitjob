@@ -96,22 +96,27 @@ func (l LogClient) Read(ctx context.Context, loc logs.Locator, in logs.Request) 
 	}
 
 	withJobFailure := func(result logs.Result, readErr error) (logs.Result, error) {
-		if readErr != nil || result.State != "absent" {
+		if readErr != nil {
 			return result, readErr
 		}
-		// A deadline can delete the Pod before this read. The verified Job
-		// still carries a failure fact even though its output is unavailable.
+		// Pod output, including output from a successful container, can coexist
+		// with a final failure on the verified Job.
 		for _, condition := range job.Status.Conditions {
 			if condition.Type != batchv1.JobFailed || condition.Status != corev1.ConditionTrue {
 				continue
 			}
-			result.Reason += ". Kubernetes Job failed"
+			if result.Reason != "" {
+				result.Reason += ". "
+			}
+			result.Reason += "Kubernetes Job failed"
 			for _, detail := range []string{condition.Reason, condition.Message} {
 				if detail = strings.TrimSpace(detail); detail != "" {
-					result.Reason += ": " + detail
+					result.Reason += ": " + execution.RedactDiagnostic(detail)
 				}
 			}
-			slog.InfoContext(ctx, "execution log source absent for failed Job", "tenant_id", loc.TenantID, "attempt", loc.Attempt, "job_reason", condition.Reason)
+			if result.State == "absent" {
+				slog.InfoContext(ctx, "execution log source absent for failed Job", "tenant_id", loc.TenantID, "attempt", loc.Attempt, "job_reason", condition.Reason)
+			}
 			break
 		}
 		return result, nil
@@ -151,6 +156,7 @@ func (l LogClient) Read(ctx context.Context, loc logs.Locator, in logs.Request) 
 	})
 	pod := owned[0]
 	if pod.Status.Phase == corev1.PodPending {
+		out.Scheduling = schedulingBlock(pod)
 		return finish("starting", "task container has not started")
 	}
 	// Request one extra byte to make truncation explicit while keeping the
@@ -183,8 +189,31 @@ func (l LogClient) Read(ctx context.Context, loc logs.Locator, in logs.Request) 
 	out.Text = string(bytes.ToValidUTF8(data, nil))
 	out.State = "ready"
 	slog.InfoContext(ctx, "execution log snapshot", "tenant_id", loc.TenantID, "attempt", loc.Attempt, "bytes", len(out.Text), "truncated", out.Truncated)
-	return out, nil
+	return withJobFailure(out, nil)
 }
+
+func schedulingBlock(pod corev1.Pod) *logs.PodScheduling {
+	if pod.UID == "" || pod.Spec.NodeName != "" || pod.DeletionTimestamp != nil {
+		return nil
+	}
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type != corev1.PodScheduled || condition.Status != corev1.ConditionFalse ||
+			(condition.Reason == "" && condition.Message == "") {
+			continue
+		}
+		block := &logs.PodScheduling{
+			PodName: pod.Name,
+			Reason:  execution.RedactDiagnostic(condition.Reason),
+			Message: execution.RedactDiagnostic(condition.Message),
+		}
+		if !condition.LastTransitionTime.IsZero() {
+			block.LastTransition = &condition.LastTransitionTime.Time
+		}
+		return block
+	}
+	return nil
+}
+
 func logReadFailure(out logs.Result, err error) (logs.Result, error) {
 	if apierrors.IsForbidden(err) {
 		return out, &resource.ScopeError{Resource: "logs", Scope: "Kubernetes access"}

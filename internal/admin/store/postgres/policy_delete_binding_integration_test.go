@@ -6,13 +6,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"orbitjob/internal/platform/scan"
+	"strings"
 	"testing"
 	"time"
 
 	"orbitjob/internal/core/domain/audit"
 	"orbitjob/internal/core/domain/policy"
 	"orbitjob/internal/platform/postgrestest"
+	"orbitjob/internal/platform/scan"
 )
 
 const deleteGrantDoc = `{"version":"1","statement":[{"effect":"Allow","action":["job:Get"],"resource":["orbitjob:self:*:job/*"]}]}`
@@ -107,6 +108,49 @@ func TestPolicyDeleteUnboundBoundaryPresetAndForeign(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNotFound(t, repo.Delete(ctx, tenant, foreign, policyDeleteEvent(tenant, key, foreign)), "policy")
+}
+
+func TestPolicyDeleteRefusesMemberAssignmentsAndBoundaries(t *testing.T) {
+	db, admin, tenant, key, id := seedDeletePolicy(t)
+	ctx := context.Background()
+	repo := NewPolicyRepository(admin)
+	member := scan.GenerateID()
+	if _, err := db.Exec(`INSERT INTO account_users(id,username,password_hash)
+		VALUES($1,'policy-retirement-reviewer',repeat('x',64))`, member); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO account_memberships(tenant_id,user_id,role)
+		VALUES($1,$2,'viewer')`, tenant, member); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO account_membership_policies(tenant_id,user_id,policy_id)
+		VALUES($1,$2,$3)`, tenant, member, id); err != nil {
+		t.Fatal(err)
+	}
+	refuse := func(message string) {
+		t.Helper()
+		err := repo.Delete(ctx, tenant, id, policyDeleteEvent(tenant, key, id))
+		assertConflict(t, err, "policy", "id")
+		if !strings.Contains(err.Error(), message) || strings.Contains(err.Error(), member) || strings.Contains(err.Error(), "policy-retirement-reviewer") {
+			t.Fatalf("unexpected member reference conflict: %v", err)
+		}
+	}
+	refuse("assigned to a workspace member")
+	if _, err := db.Exec(`UPDATE account_memberships SET status='disabled' WHERE tenant_id=$1 AND user_id=$2`, tenant, member); err != nil {
+		t.Fatal(err)
+	}
+	refuse("assigned to a workspace member")
+	if _, err := db.Exec(`UPDATE account_memberships SET boundary_policy_id=$1 WHERE tenant_id=$2 AND user_id=$3`, id, tenant, member); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM account_membership_policies WHERE tenant_id=$1 AND user_id=$2 AND policy_id=$3`, tenant, member, id); err != nil {
+		t.Fatal(err)
+	}
+	refuse("workspace member's permission boundary")
+	var audits int
+	if err := db.QueryRow(`SELECT count(*) FROM audit_events WHERE resource_id=$1 AND event_type='delete'`, id).Scan(&audits); err != nil || audits != 0 {
+		t.Fatalf("refused deletion audited: %d %v", audits, err)
+	}
 }
 
 func TestPolicyDeleteWaitsForConcurrentBindingThenRefuses(t *testing.T) {

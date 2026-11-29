@@ -110,6 +110,7 @@ func (a *Auth) Middleware() gin.HandlerFunc {
 			if err := a.loadDocuments(authCtx, c, principal); err != nil {
 				cancel()
 				<-a.slots
+				c.Header("Retry-After", "1")
 				apperror.Write(c, http.StatusServiceUnavailable, apperror.APIError{
 					Code:    apperror.CodeServiceUnavailable,
 					Message: "permissions are temporarily unavailable",

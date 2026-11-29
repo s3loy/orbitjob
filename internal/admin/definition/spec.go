@@ -10,6 +10,7 @@ import (
 	"io"
 
 	v1 "orbitjob/api/kubernetes/workloads/v1alpha1"
+	"orbitjob/internal/domain/jobschedule"
 	"orbitjob/internal/domain/validation"
 	"orbitjob/internal/platform/strictjson"
 )
@@ -82,4 +83,6 @@ type Result struct {
 	LastManifestDigest string `json:"last_manifest_digest"`
 	RequestID          string `json:"request_id,omitempty"`
 	State              string `json:"state,omitempty"`
+	// SchedulePreview describes the calendar from the checked Job spec.
+	SchedulePreview *jobschedule.SchedulePreview `json:"schedule_preview,omitempty"`
 }

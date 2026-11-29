@@ -31,7 +31,7 @@ type triggerWorkflowUseCase interface {
 }
 
 type listWorkflowRunsUseCase interface {
-	List(ctx context.Context, in WorkflowRunListInput) ([]WorkflowRunItem, error)
+	List(ctx context.Context, in WorkflowRunListInput) (workflowRunListResponse, error)
 }
 
 type getWorkflowRunUseCase interface {
@@ -50,7 +50,8 @@ type workflowListResponse struct {
 }
 
 type workflowRunListResponse struct {
-	Items []WorkflowRunItem `json:"items"`
+	Items         []WorkflowRunItem      `json:"items"`
+	RequestStatus *WorkflowRequestStatus `json:"request_status,omitempty"`
 }
 
 func (h *Handler) SetListWorkflowsUseCase(uc listWorkflowsUseCase)     { h.listWorkflowsUC = uc }
@@ -185,6 +186,7 @@ func (h *Handler) ListWorkflowRuns(c *gin.Context) {
 	}
 	out, err := h.listWorkflowRunsUC.List(c.Request.Context(), WorkflowRunListInput{
 		CreatedFrom: req.CreatedFrom, CreatedBefore: req.CreatedBefore,
+		OccurrenceKey:   req.OccurrenceKey,
 		WorkflowID:      req.ID,
 		TenantID:        tenantID,
 		ResourceGroupID: groupFrom(c),
@@ -196,7 +198,7 @@ func (h *Handler) ListWorkflowRuns(c *gin.Context) {
 		return
 	}
 
-	c.JSON(stdhttp.StatusOK, workflowRunListResponse{Items: out})
+	c.JSON(stdhttp.StatusOK, out)
 }
 
 // GetWorkflowRun reads one workflow run together with its step runs.

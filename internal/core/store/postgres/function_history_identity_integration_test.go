@@ -27,7 +27,14 @@ func TestFunctionHistoryOccurrenceUsesUniqueRealLedgerParent(t *testing.T) {
 	var revision int64
 	source := function.SourceUID(id)
 	if err := owner.QueryRowContext(ctx, `INSERT INTO job_definition_revisions(tenant_id,source_mode,source_uid,source_namespace,source_name,generation,spec_hash,normalized_spec,is_active,actor)
-	 VALUES($1,'function',$2,'own',$2,1,'hash','{}',true,'test') RETURNING id`, tenant, source).Scan(&revision); err != nil {
+	 VALUES($1,'function',$2,'own',$2,1,'hash','{"jobTemplate":{"image":"app:v1","command":["echo"],"args":["old-input"],"env":["excluded"]}}',true,'test') RETURNING id`, tenant, source).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.ExecContext(ctx, `UPDATE job_definition_revisions SET is_active=false WHERE id=$1`, revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.ExecContext(ctx, `INSERT INTO job_definition_revisions(tenant_id,source_mode,source_uid,source_namespace,source_name,generation,spec_hash,normalized_spec,is_active,actor)
+	 VALUES($1,'function',$2,'own',$2,2,'next-hash','{"jobTemplate":{"image":"app:v2","command":["echo"],"args":["current-input"]}}',true,'test')`, tenant, source); err != nil {
 		t.Fatal(err)
 	}
 	reader := NewFunctionRunRepository(openRoleDB(t, owner, "orbitjob_admin"))
@@ -50,6 +57,12 @@ func TestFunctionHistoryOccurrenceUsesUniqueRealLedgerParent(t *testing.T) {
 		if err != nil || !found || row.OccurrenceKey == nil || *row.OccurrenceKey != key {
 			t.Fatalf("mapping = %+v, found=%t, error=%v", row, found, err)
 		}
+		if row.RevisionID == nil || *row.RevisionID != revision || row.DefinitionVersion == nil || *row.DefinitionVersion != 1 {
+			t.Fatalf("historical execution must retain the original revision: %+v", row)
+		}
+		if inputs := row.RecordedInputs; inputs == nil || inputs.Image != "app:v1" || len(inputs.Command) != 1 || inputs.Command[0] != "echo" || len(inputs.Args) != 1 || inputs.Args[0] != "old-input" {
+			t.Fatalf("unexpected inputs of the retained revision: %+v", inputs)
+		}
 		if _, found, err := reader.RunByRunID(ctx, foreign, id, uuid); err != nil || found {
 			t.Fatalf("foreign tenant found=%t, error=%v", found, err)
 		}
@@ -65,7 +78,7 @@ func TestFunctionHistoryOccurrenceUsesUniqueRealLedgerParent(t *testing.T) {
 				t.Fatal(err)
 			}
 			row, found, err = reader.RunByRunID(ctx, tenant, id, uuid)
-			if err != nil || !found || row.OccurrenceKey != nil {
+			if err != nil || !found || row.OccurrenceKey != nil || row.RevisionID != nil || row.DefinitionVersion != nil || row.RecordedInputs != nil {
 				t.Fatalf("ambiguous mapping = %+v, found=%t, error=%v", row, found, err)
 			}
 		}
@@ -82,5 +95,14 @@ func TestFunctionHistoryOccurrenceUsesUniqueRealLedgerParent(t *testing.T) {
 	}
 	if mapped != 1 {
 		t.Fatalf("list must retain only unique real occurrence mappings: %+v", rows)
+	}
+	const orphan = "7ee438bb-2653-4962-b1d3-77b2004bd104"
+	if _, err := owner.ExecContext(ctx, `INSERT INTO function_runs(tenant_id,function_id,run_id,status,triggered_at,started_at,finished_at)
+	 VALUES($1,$2,$3,'success',now(),now(),now())`, tenant, id, orphan); err != nil {
+		t.Fatal(err)
+	}
+	row, found, err := reader.RunByRunID(ctx, tenant, id, orphan)
+	if err != nil || !found || row.OccurrenceKey != nil || row.RevisionID != nil || row.DefinitionVersion != nil || row.RecordedInputs != nil {
+		t.Fatalf("missing retained mapping = %+v, found=%t, error=%v", row, found, err)
 	}
 }

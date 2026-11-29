@@ -20,10 +20,9 @@ func TestRunRepositoryPreservesUnknownEvidence(t *testing.T) {
 			values := []any{int64(1), int64(7), 1, "ExecutionUnknown", "owned-job", "owned-job-uid", "17", now, nil, now, ownerUID, now, "JobNotFound"}
 			var items []runquery.AttemptItem
 			if detail {
-				columns := append(append([]string{}, runListColumns...), runAttemptColumns...)
-				rows := sqlmock.NewRows(columns)
-				rows.AddRow(7, runStoreFixtureTenantID, "source", 11, "occurrence", "Manual", "operator", "ExecutionUnknown", 1, 2, now, now,
-					values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11], values[12])
+				rows := sqlmock.NewRows(runDetailColumns)
+				rows.AddRow(7, runStoreFixtureTenantID, "source", 11, "occurrence", "Manual", "operator", "ExecutionUnknown", 1, 2, nil, now, now, nil, nil,
+					values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11], values[12], nil)
 				mock.ExpectQuery("LEFT JOIN job_run_attempts_control_plane").WithArgs(runStoreFixtureTenantID, int64(7)).WillReturnRows(rows)
 				mock.ExpectCommit()
 				got, err := repo.Get(context.Background(), runquery.GetInput{TenantID: runStoreFixtureTenantID, ID: 7})
@@ -33,7 +32,7 @@ func TestRunRepositoryPreservesUnknownEvidence(t *testing.T) {
 				items = got.Attempts
 			} else {
 				rows := sqlmock.NewRows(runAttemptColumns)
-				rows.AddRow(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11], values[12])
+				rows.AddRow(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11], values[12], nil)
 				mock.ExpectQuery("JOIN job_run_control_plane r").WithArgs(runStoreFixtureTenantID, int64(7)).WillReturnRows(rows)
 				mock.ExpectCommit()
 				var err error

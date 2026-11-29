@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	checkquery "orbitjob/internal/admin/app/check/query"
 	checkrunquery "orbitjob/internal/admin/app/checkrun/query"
+	sliquery "orbitjob/internal/admin/app/sli/query"
 	alertquery "orbitjob/internal/admin/app/sloalert/query"
 	budgetquery "orbitjob/internal/admin/app/slobudget/query"
 	"orbitjob/internal/admin/http/middleware"
@@ -37,9 +39,59 @@ func TestSLODefinitionDoesNotEmbedBudgetDeniedOnItsActualGroup(t *testing.T) {
 	}
 }
 
+func TestSLIDetailReportsDeleteOnlyForItsExactResolvedScope(t *testing.T) {
+	tenant, group, anotherGroup := scan.GenerateID(), scan.GenerateID(), scan.GenerateID()
+	read := evidenceGrant(tenant, group, "sli", "7", "sli:Get", policy.EffectAllow)
+	exactDelete := evidenceGrant(tenant, group, "sli", "7", "sli:Delete", policy.EffectAllow)
+	for _, tc := range []struct {
+		name      string
+		grants    []policy.Document
+		canDelete bool
+	}{
+		{name: "read only"},
+		{name: "exact delete", grants: []policy.Document{exactDelete}, canDelete: true},
+		{name: "different group", grants: []policy.Document{
+			evidenceGrant(tenant, anotherGroup, "sli", "7", "sli:Delete", policy.EffectAllow),
+		}},
+		{name: "different record", grants: []policy.Document{
+			evidenceGrant(tenant, group, "sli", "8", "sli:Delete", policy.EffectAllow),
+		}},
+		{name: "explicit denial", grants: []policy.Document{
+			exactDelete,
+			evidenceGrant(tenant, group, "sli", "7", "sli:Delete", policy.EffectDeny),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHandler(nil, nil, nil)
+			h.SetEvidenceScopeReader(stubEvidenceScopes{group: group})
+			h.SetGetSLIUseCase(scopedMonitoringGet[sliquery.GetItem](func(_ context.Context, _ string, readGroup string, id int64) (sliquery.GetItem, error) {
+				if readGroup != group || id != 7 {
+					t.Fatalf("wrong SLI read scope: group=%q id=%d", readGroup, id)
+				}
+				return sliquery.GetItem{ID: id}, nil
+			}))
+			response := httptest.NewRecorder()
+			router := evidenceTestRouter(h, tenant, "", append([]policy.Document{read}, tc.grants...))
+			router.ServeHTTP(response, httptest.NewRequest("GET", "/api/v1/slis/7", nil))
+			var out sliquery.GetItem
+			if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &out) != nil || out.CanDelete != tc.canDelete {
+				t.Fatalf("SLI response=%d %s want can_delete=%t", response.Code, response.Body.String(), tc.canDelete)
+			}
+		})
+	}
+}
+
 type stubEvidenceScopes struct {
 	group string
 	err   error
+}
+
+func (s stubEvidenceScopes) CheckGroup(context.Context, string, int64) (string, error) {
+	return s.group, s.err
+}
+
+func (s stubEvidenceScopes) SLIGroup(context.Context, string, int64) (string, error) {
+	return s.group, s.err
 }
 
 func (s stubEvidenceScopes) CheckRunGroup(context.Context, string, int64) (string, error) {
@@ -68,17 +120,82 @@ func evidenceGrant(tenant, group, kind, id, action string, effect policy.Effect)
 	return policy.Document{Statement: []policy.Statement{{Effect: effect, Action: []string{action}, Resource: []string{(policy.ARN{Tenant: tenant, Group: group, Type: kind, ID: id}).String()}}}}
 }
 
+func TestCheckCollectionKeepsTheAuthorizedGroupThroughTheRead(t *testing.T) {
+	tenant, east, west := scan.GenerateID(), scan.GenerateID(), scan.GenerateID()
+	allowEast := evidenceGrant(tenant, east, "check", "*", "check:List", policy.EffectAllow)
+	allowAll := evidenceGrant(tenant, "*", "check", "*", "check:List", policy.EffectAllow)
+	denyOne := evidenceGrant(tenant, east, "check", "7", "check:List", policy.EffectDeny)
+	for _, tc := range []struct {
+		name, query, keyGroup, readGroup, reportedGroup string
+		docs                                            []policy.Document
+		status                                          int
+	}{
+		{name: "authorized named group", query: "&resource_group_id=" + east, docs: []policy.Document{allowEast}, readGroup: east, reportedGroup: east, status: 200},
+		{name: "unmodified group-bound key", keyGroup: east, docs: []policy.Document{allowEast}, readGroup: east, status: 200},
+		{name: "unmodified workspace list", docs: []policy.Document{allowAll}, status: 200},
+		{name: "different group", query: "&resource_group_id=" + west, docs: []policy.Document{allowEast}, status: 403},
+		{name: "workspace list exceeds group grant", docs: []policy.Document{allowEast}, status: 403},
+		{name: "credential group cannot be overridden", query: "&resource_group_id=" + west, keyGroup: east, docs: []policy.Document{allowAll}, status: 403},
+		{name: "deny one row in the requested group", query: "&resource_group_id=" + east, docs: []policy.Document{allowAll, denyOne}, status: 403},
+		{name: "foreign workspace selector", query: "&tenant_id=" + scan.GenerateID() + "&resource_group_id=" + east, docs: []policy.Document{allowAll}, status: 403},
+		{name: "empty explicit group", query: "&resource_group_id=", docs: []policy.Document{allowAll}, status: 400},
+		{name: "malformed group", query: "&resource_group_id=all", docs: []policy.Document{allowAll}, status: 400},
+		{name: "repeated group", query: "&resource_group_id=" + east + "&resource_group_id=" + east, docs: []policy.Document{allowAll}, status: 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHandler(nil, nil, nil)
+			list := &stubListChecksUseCase{}
+			h.SetListChecksUseCase(list)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest("GET", "/api/v1/checks?limit=2&offset=1"+tc.query, nil)
+			evidenceTestRouter(h, tenant, tc.keyGroup, tc.docs).ServeHTTP(rec, req)
+			if rec.Code != tc.status || list.called != (tc.status == 200) {
+				t.Fatalf("status=%d read called=%t want status=%d", rec.Code, list.called, tc.status)
+			}
+			if !list.called {
+				return
+			}
+			if list.in.TenantID != tenant || list.in.ResourceGroupID != tc.readGroup || list.in.Limit != 2 || list.in.Offset != 1 {
+				t.Fatalf("read did not retain the authorized scope and page: %+v", list.in)
+			}
+			var page checkListResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.ResourceGroupID != tc.reportedGroup {
+				t.Fatalf("group readback=%q want=%q err=%v", page.ResourceGroupID, tc.reportedGroup, err)
+			}
+		})
+	}
+}
+
 func TestEvidenceDetailsAuthorizeStoredParentGroup(t *testing.T) {
-	for _, kind := range []string{"checkrun", "budget", "history", "alert"} {
-		for _, scenario := range []string{"allow", "deny_actual_group", "other_group", "missing_reader", "lookup_error"} {
+	for _, kind := range []string{"check", "sli", "slo", "checkrun", "budget", "history", "alert"} {
+		for _, scenario := range []string{"allow", "allow_actual_group", "deny_actual_group", "other_group", "missing_reader", "lookup_error"} {
 			t.Run(kind+"/"+scenario, func(t *testing.T) {
 				tenant, prod := scan.GenerateID(), scan.GenerateID()
 				calls := 0
 				queryGroup := ""
+				var sloGetter *stubBudgetSLOGetter
 				h := NewHandler(nil, nil, nil)
 				h.SetEvidenceScopeReader(stubEvidenceScopes{group: prod})
 				path, resourceType, action := "/check-runs/7", "checkrun", "checkrun:Get"
 				switch kind {
+				case "check":
+					path, resourceType, action = "/checks/7", "check", "check:Get"
+					h.SetGetCheckUseCase(scopedMonitoringGet[checkquery.GetResult](func(_ context.Context, _ string, group string, _ int64) (checkquery.GetResult, error) {
+						calls++
+						queryGroup = group
+						return checkquery.GetResult{}, nil
+					}))
+				case "sli":
+					path, resourceType, action = "/slis/7", "sli", "sli:Get"
+					h.SetGetSLIUseCase(scopedMonitoringGet[sliquery.GetItem](func(_ context.Context, _ string, group string, _ int64) (sliquery.GetItem, error) {
+						calls++
+						queryGroup = group
+						return sliquery.GetItem{}, nil
+					}))
+				case "slo":
+					path, resourceType, action = "/slos/7", "slo", "slo:Get"
+					sloGetter = &stubBudgetSLOGetter{}
+					h.SetGetSLOUseCase(sloGetter)
 				case "checkrun":
 					h.SetGetCheckRunUseCase(scopedMonitoringGet[checkrunquery.GetResult](func(_ context.Context, _ string, group string, _ int64) (checkrunquery.GetResult, error) {
 						calls++
@@ -93,10 +210,13 @@ func TestEvidenceDetailsAuthorizeStoredParentGroup(t *testing.T) {
 						return budgetquery.GetItem{}, nil
 					}))
 				case "history":
-					path, resourceType, action = "/slos/7/budgets", "slo", "slo:ListBudgets"
+					path, resourceType, action = "/slos/7/budgets?budget_id=42", "slo", "slo:ListBudgets"
 					h.SetListBudgetHistoryUseCase(scopedMonitoringList[budgetquery.ListInput, budgetquery.ListResult](func(_ context.Context, in budgetquery.ListInput) (budgetquery.ListResult, error) {
 						calls++
 						queryGroup = in.ResourceGroupID
+						if in.BudgetID == nil || *in.BudgetID != 42 || in.SLOID != 7 || in.TenantID != tenant {
+							t.Fatalf("exact budget read lost authorized scope: %+v", in)
+						}
 						return budgetquery.ListResult{}, nil
 					}))
 				case "alert":
@@ -111,6 +231,8 @@ func TestEvidenceDetailsAuthorizeStoredParentGroup(t *testing.T) {
 				group := ""
 				want := 200
 				switch scenario {
+				case "allow_actual_group":
+					docs = []policy.Document{evidenceGrant(tenant, prod, resourceType, "7", action, policy.EffectAllow)}
 				case "deny_actual_group":
 					docs = append(docs, evidenceGrant(tenant, prod, resourceType, "7", action, policy.EffectDeny))
 					want = 403
@@ -126,6 +248,9 @@ func TestEvidenceDetailsAuthorizeStoredParentGroup(t *testing.T) {
 				}
 				response := httptest.NewRecorder()
 				evidenceTestRouter(h, tenant, group, docs).ServeHTTP(response, httptest.NewRequest("GET", "/api/v1"+path, nil))
+				if sloGetter != nil {
+					calls, queryGroup = sloGetter.calls, sloGetter.group
+				}
 				if response.Code != want || calls != map[bool]int{true: 1, false: 0}[want == 200] {
 					t.Fatalf("status=%d calls=%d want=%d body=%s", response.Code, calls, want, response.Body.String())
 				}

@@ -189,6 +189,7 @@ func newIntegrationServerWithIdentity(t *testing.T, humanIdentity bool) (*httpte
 
 	runRepo := adminpostgres.NewRunRepository(adminDB)
 	handler := NewHandler(listJobsUC, getJobUC, triggerJobUC)
+	handler.SetTriggerLookupUseCase(jobcommand.NewTriggerLookup(runRepo))
 	handler.SetListInstancesUseCase(runquery.NewListRunsUseCase(runRepo))
 	handler.SetGetInstanceUseCase(runquery.NewGetRunUseCase(runRepo))
 	handler.SetCancelRunUseCase(runcommand.NewCancelRunUseCase(runRepo, publisher))
@@ -283,7 +284,7 @@ func newIntegrationServerWithIdentity(t *testing.T, humanIdentity bool) (*httpte
 	handler.SetListWorkflowsUseCase(&ListWorkflowsUseCase{definitions: stores.workflowDefs})
 	handler.SetGetWorkflowUseCase(&GetWorkflowUseCase{definitions: stores.workflowDefs})
 	handler.SetTriggerWorkflowUseCase(&TriggerWorkflowUseCase{definitions: stores.workflowDefs, publisher: workflowPublisher})
-	handler.SetListWorkflowRunsUseCase(&ListWorkflowRunsUseCase{definitions: stores.workflowDefs, runs: stores.workflowRuns})
+	handler.SetListWorkflowRunsUseCase(NewListWorkflowRunsUseCase(stores.workflowDefs, stores.workflowRuns, workflowPublisher))
 	handler.SetGetWorkflowRunUseCase(&GetWorkflowRunUseCase{definitions: stores.workflowDefs, runs: stores.workflowRuns})
 	handler.SetCancelWorkflowRunUseCase(&CancelWorkflowRunUseCase{
 		definitions: stores.workflowDefs, runs: stores.workflowRuns, publisher: workflowPublisher,

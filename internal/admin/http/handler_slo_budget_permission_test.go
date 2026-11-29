@@ -19,13 +19,14 @@ type stubBudgetSLOGetter struct {
 	group string
 }
 
-func (s *stubBudgetSLOGetter) Get(_ context.Context, _ string, group string, _ int64) (sloquery.GetItem, error) {
+func (s *stubBudgetSLOGetter) Get(_ context.Context, _ string, group string, _ int64, includeBudget bool) (sloquery.GetItem, error) {
 	s.calls++
 	s.group = group
-	return sloquery.GetItem{
-		ID: 7, Name: "permitted-objective", SLIID: 2, Version: 3,
-		CurrentBudget: &sloquery.BudgetItem{BudgetTotal: 100, BudgetConsumed: 10, BudgetRemaining: 90},
-	}, nil
+	out := sloquery.GetItem{ID: 7, Name: "permitted-objective", SLIID: 2, Version: 3}
+	if includeBudget {
+		out.CurrentBudget = &sloquery.BudgetItem{BudgetTotal: 100, BudgetConsumed: 10, BudgetRemaining: 90}
+	}
+	return out, nil
 }
 
 func TestGetSLO_OptionalBudgetRequiresEvidenceGrant(t *testing.T) {
@@ -64,7 +65,7 @@ func TestGetSLO_OptionalBudgetRequiresEvidenceGrant(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			uc := &stubBudgetSLOGetter{}
 			h := NewHandler(nil, nil, nil)
-			h.SetEvidenceScopeReader(stubEvidenceScopes{})
+			h.SetEvidenceScopeReader(stubEvidenceScopes{group: tc.group})
 			h.SetGetSLOUseCase(uc)
 			router := gin.New()
 			router.Use(func(c *gin.Context) {
@@ -82,7 +83,10 @@ func TestGetSLO_OptionalBudgetRequiresEvidenceGrant(t *testing.T) {
 			})
 			// Route authorization has its own tests. Mount the handler directly to
 			// also prove its optional field fails closed without auth context.
-			router.GET("/api/v1/slos/:id", h.GetSLO)
+			router.GET("/api/v1/slos/:id", func(c *gin.Context) {
+				_, _ = h.resolveEvidenceResource(c, "slo")
+				h.GetSLO(c)
+			})
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/slos/7", nil))
 			if tc.noPrincipal {

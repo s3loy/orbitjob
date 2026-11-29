@@ -27,6 +27,10 @@ func NewHandler(assets fs.FS) http.Handler {
 	if entryErr != nil || len(index) == 0 {
 		slog.Warn("console bundle unavailable", "component", "console")
 	}
+	serveIndex := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", contentPolicy)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -47,7 +51,7 @@ func NewHandler(assets fs.FS) http.Handler {
 		}
 		name := strings.TrimPrefix(r.URL.Path, Prefix)
 		if name == "" || name == "index.html" {
-			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
+			serveIndex(w, r)
 			return
 		}
 		if !fs.ValidPath(name) {
@@ -64,7 +68,7 @@ func NewHandler(assets fs.FS) http.Handler {
 		}
 		// Never turn missing scripts/styles or directory requests into HTML.
 		if err != nil && name != "assets" && !strings.HasPrefix(name, "assets/") && path.Ext(name) == "" && strings.Contains(r.Header.Get("Accept"), "text/html") {
-			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
+			serveIndex(w, r)
 			return
 		}
 		http.NotFound(w, r)

@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -357,20 +359,58 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) err
 	if err != nil {
 		return err
 	}
-	return s.repository.Call(ctx, "reset_password", map[string]any{"token_hash": digest(token), "password_hash": hash}, nil)
+	err = s.repository.Call(ctx, "reset_password", map[string]any{"token_hash": digest(token), "password_hash": hash}, nil)
+	if errors.Is(err, ErrInvalid) {
+		return ErrPasswordLinkUnavailable
+	}
+	return err
 }
-func (s *Service) IssuePasswordReset(ctx context.Context, sessionID, targetID, tenantID string) (Capability, error) {
+func (s *Service) IssuePasswordReset(ctx context.Context, sessionID, targetID, tenantID string) (PasswordResetLink, error) {
 	token, err := secret()
 	if err != nil {
-		return Capability{}, err
+		return PasswordResetLink{}, err
 	}
-	out := Capability{Token: token, ID: identifier(), ExpiresAt: s.now().Add(time.Hour)}
+	out := PasswordResetLink{Capability: Capability{Token: token, ID: identifier(), ExpiresAt: s.now().Add(time.Hour)}}
 	err = s.repository.Call(ctx, "issue_reset", map[string]any{"session_id": sessionID, "target_id": targetID, "tenant_id": tenantID, "token_hash": digest(token), "id": out.ID}, &out)
 	return out, err
 }
 func (s *Service) Members(ctx context.Context, sessionID, tenantID string) ([]Membership, error) {
 	out := []Membership{}
 	err := s.repository.Call(ctx, "members", map[string]any{"session_id": sessionID, "tenant_id": tenantID}, &out)
+	return out, err
+}
+
+func (s *Service) MemberAccessHistory(ctx context.Context, sessionID, tenantID, memberID string) (MemberAccessHistory, error) {
+	if tenantID == "" || memberID == "" {
+		return MemberAccessHistory{}, ErrInvalid
+	}
+	var out MemberAccessHistory
+	err := s.repository.Call(ctx, "member_access_history", map[string]any{
+		"session_id": sessionID, "tenant_id": tenantID, "target_id": memberID,
+	}, &out)
+	if errors.Is(err, ErrAccountUnavailable) {
+		err = ErrMemberUnavailable
+	}
+	return out, err
+}
+
+func (s *Service) AddMember(ctx context.Context, sessionID string, grant Grant) (Membership, error) {
+	username, err := NormalizeUsername(grant.Username)
+	if err != nil {
+		return Membership{}, err
+	}
+	grant.Username = username
+	if _, err := rolePolicies(grant.Role); err != nil {
+		return Membership{}, err
+	}
+	var out Membership
+	err = s.repository.Transaction(ctx, func(repository Repository) error {
+		scoped := &Service{repository: repository, now: s.now}
+		if err := scoped.checkGrant(ctx, sessionID, &grant); err != nil {
+			return err
+		}
+		return repository.Call(ctx, "add_workspace_member", map[string]any{"session_id": sessionID, "grant": grant}, &out)
+	})
 	return out, err
 }
 func (s *Service) UpdateMember(ctx context.Context, sessionID, userID, tenantID string, change MemberChange) error {
@@ -384,7 +424,8 @@ func (s *Service) updateMember(ctx context.Context, sessionID, userID, tenantID 
 		return ErrInvalid
 	}
 	grantChanged := change.Role != nil || change.PolicyIDs != nil || change.BoundaryPolicyID != nil
-	if grantChanged || (change.Status != nil && *change.Status == "active") {
+	reactivating := change.Status != nil && *change.Status == "active"
+	if grantChanged || reactivating || change.ExpectedAccess != nil {
 		members, err := s.Members(ctx, sessionID, tenantID)
 		if err != nil {
 			return err
@@ -398,6 +439,9 @@ func (s *Service) updateMember(ctx context.Context, sessionID, userID, tenantID 
 		}
 		if member.User.ID == "" {
 			return ErrInvalid
+		}
+		if change.ExpectedAccess != nil && !change.ExpectedAccess.matches(member) {
+			return ErrMemberAccessChanged
 		}
 		grant := Grant{TenantID: tenantID, Role: member.Role, PolicyIDs: member.PolicyIDs, BoundaryPolicyID: member.BoundaryPolicyID}
 		if change.Role != nil {
@@ -419,7 +463,7 @@ func (s *Service) updateMember(ctx context.Context, sessionID, userID, tenantID 
 			}
 			change.PolicyIDs = grant.PolicyIDs
 			change.BoundaryPolicyID = &grant.BoundaryPolicyID
-		} else if member.Status == "disabled" {
+		} else if reactivating && member.Status == "disabled" {
 			actor, membership, err := s.grantAuthority(ctx, sessionID, tenantID)
 			if err != nil {
 				return err
@@ -431,10 +475,55 @@ func (s *Service) updateMember(ctx context.Context, sessionID, userID, tenantID 
 	}
 	return s.repository.Call(ctx, "update_member", map[string]any{"session_id": sessionID, "target_id": userID, "tenant_id": tenantID, "change": change}, nil)
 }
-func (s *Service) Users(ctx context.Context, sessionID string) ([]User, error) {
-	out := []User{}
+
+func (snapshot MemberAccessSnapshot) matches(member Membership) bool {
+	if snapshot.Role != member.Role || snapshot.Status != member.Status ||
+		snapshot.BoundaryPolicyID != member.BoundaryPolicyID {
+		return false
+	}
+	expected := slices.Sorted(slices.Values(snapshot.PolicyIDs))
+	current := slices.Sorted(slices.Values(member.PolicyIDs))
+	return slices.Equal(expected, current)
+}
+
+func (s *Service) Users(ctx context.Context, sessionID string) ([]DirectoryUser, error) {
+	out := []DirectoryUser{}
 	err := s.repository.Call(ctx, "users", map[string]any{"session_id": sessionID}, &out)
 	return out, err
+}
+
+// ProvisionAccount creates an ordinary account and one expiring password setup
+// capability together. Nobody receives the random initial password.
+func (s *Service) ProvisionAccount(ctx context.Context, sessionID, username, name string) (ProvisionedAccount, error) {
+	username, err := NormalizeUsername(username)
+	if err != nil {
+		return ProvisionedAccount{}, err
+	}
+	if err := displayName(name); err != nil {
+		return ProvisionedAccount{}, err
+	}
+	password, err := secret()
+	if err != nil {
+		return ProvisionedAccount{}, err
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return ProvisionedAccount{}, err
+	}
+	token, err := secret()
+	if err != nil {
+		return ProvisionedAccount{}, err
+	}
+	var out ProvisionedAccount
+	err = s.repository.Call(ctx, "provision_account", map[string]any{
+		"session_id": sessionID, "username": username, "display_name": name, "user_id": identifier(),
+		"password_hash": hash, "capability_id": identifier(), "token_hash": digest(token),
+	}, &out)
+	if err != nil {
+		return ProvisionedAccount{}, err
+	}
+	out.PasswordSetup.Token = token
+	return out, nil
 }
 func (s *Service) UpdateUser(ctx context.Context, sessionID, userID string, change UserChange) error {
 	if change.Status != nil && *change.Status != "active" && *change.Status != "disabled" {

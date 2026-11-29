@@ -3,6 +3,10 @@ package http
 import (
 	"reflect"
 
+	apikeyquery "orbitjob/internal/admin/app/apikey/query"
+	checkrunquery "orbitjob/internal/admin/app/checkrun/query"
+	jobcommand "orbitjob/internal/admin/app/job/command"
+	runquery "orbitjob/internal/admin/app/run/query"
 	"orbitjob/internal/admin/definition"
 	checkdomain "orbitjob/internal/core/domain/check"
 	functiondomain "orbitjob/internal/core/domain/function"
@@ -103,6 +107,60 @@ func applyInputSchemaMetadata(t reflect.Type, mode schemaMode, schema *Schema) {
 		describeProperty(schema, "policies", "Policy IDs to bind at creation. Omitted or empty grants no guarded operation; authentication alone provides no management access.", nil)
 		describeProperty(schema, "boundary_policy_id", "Optional policy ID capping all bound grants. The caller may not grant beyond its own effective permissions.", nil)
 		describeProperty(schema, "resource_group_id", "Optional resource group ID in the target tenant. Group scope independently limits row visibility.", nil)
+	}
+}
+
+func applyResponseSchemaMetadata(t reflect.Type, mode schemaMode, schema *Schema) {
+	if mode != schemaModeResponse {
+		return
+	}
+	switch t {
+	case reflect.TypeFor[apikeyquery.APIKeyListItem]():
+		describeProperty(schema, "access", "Saved bindings, when supported by the Admin API and visible within the caller's resource-group scope.", nil)
+	case reflect.TypeFor[apikeyquery.APIKeyAccess]():
+		describeProperty(schema, "policy_ids", "IDs of attached policies. An empty list confirms that the key has no attached policies.", nil)
+		describeProperty(schema, "boundary_policy_id", "ID of the permission boundary, when assigned.", nil)
+		describeProperty(schema, "resource_group_id", "ID of the resource-group restriction, when assigned.", nil)
+	case reflect.TypeFor[jobcommand.TriggerResult]():
+		schema.Description = "Receipt for a manual JobRun publication. Correlate it with the execution ledger after Operator admission."
+		describeProperty(schema, "namespace", "Kubernetes namespace of the JobRun.", nil)
+		describeProperty(schema, "name", "Kubernetes name of the JobRun in that namespace.", nil)
+		describeProperty(schema, "occurrence_key", "Match this value and the selected job's source_uid in GET /api/v1/instances to obtain the ledger ID.", nil)
+		describeProperty(schema, "trigger", "Execution origin. This endpoint returns Manual.", nil)
+		describeProperty(schema, "phase", "JobRun phase at response time. It can be empty before Operator observation.", nil)
+		describeProperty(schema, "created", "True for a new JobRun (201), false when an existing JobRun is reconciled (200).", nil)
+	case reflect.TypeFor[runquery.ListItem](), reflect.TypeFor[runquery.GetItem]():
+		schema.Description = "Run recorded in the execution ledger."
+		describeProperty(schema, "id", "Exact numeric ledger ID for run detail, cancellation and log queries.", nil)
+		describeProperty(schema, "source_uid", "Stable source identity across definition revisions.", nil)
+		describeProperty(schema, "revision_id", "Exact numeric ID of the definition revision pinned by the Run.", nil)
+		describeProperty(schema, "occurrence_key", "Execution occurrence identity. For manual JobRuns, this matches the trigger receipt.", nil)
+		describeProperty(schema, "actor", "Recorded initiating principal or controller identity.", nil)
+		describeProperty(schema, "phase", "Current ledger phase. Succeeded, Failed and Canceled are terminal.", nil)
+		describeProperty(schema, "attempt", "Current Attempt number. Zero means the Run has yet to allocate an Attempt.", nil)
+		describeProperty(schema, "max_attempts", "Maximum Attempts allowed for this Run, including the first.", nil)
+		describeProperty(schema, "scheduled_for", "Planned occurrence instant recorded in the execution ledger. Omitted when the ledger has no scheduled instant, including manual starts and older rows.", nil)
+		if t == reflect.TypeFor[runquery.GetItem]() {
+			describeProperty(schema, "attempts", "Attempt trail in attempt-number order. Empty when no Attempt has been recorded.", nil)
+		}
+	case reflect.TypeFor[RunGetItem]():
+		schema.Description = "Run recorded in the execution ledger."
+		describeProperty(schema, "parent_workflow", "Exact parent Workflow run and pinned revision, when recorded and independently readable by the caller.", nil)
+		describeProperty(schema, "check_result_id", "Exact retained Check result ID for this occurrence, when recorded and independently readable by the caller.", nil)
+		describeProperty(schema, "recorded_job", "Retained ScheduledJob definition pinned by the Run, when requested and independently readable by the caller.", nil)
+	case reflect.TypeFor[checkrunquery.GetResult]():
+		describeProperty(schema, "execution_run_id", "Ledger ID of the exact retained Run for this result, when independently readable by the caller.", nil)
+	case reflect.TypeFor[runquery.WorkflowRunReference]():
+		describeProperty(schema, "run_id", "Ledger ID of the original parent Workflow run.", nil)
+		describeProperty(schema, "revision_id", "Pinned Workflow revision ID for the parent run detail route.", nil)
+	case reflect.TypeFor[runquery.AttemptItem]():
+		schema.Description = "One recorded Attempt of a Run. Each Attempt owns at most one Kubernetes Job identity."
+		describeProperty(schema, "run_id", "Numeric ledger ID of the parent Run.", nil)
+		describeProperty(schema, "attempt_number", "Attempt ordinal within the parent Run, starting at one.", nil)
+		describeProperty(schema, "phase", "Attempt state. Consult the parent Run for the overall execution outcome.", nil)
+		describeProperty(schema, "kubernetes_job_name", "Kubernetes Job name assigned to the Attempt.", nil)
+		describeProperty(schema, "kubernetes_job_uid", "Observed Kubernetes Job UID when available. A replacement Job can reuse a name with a different UID.", nil)
+		describeProperty(schema, "worker_nodes", "Distinct Kubernetes nodes observed in retained Pod termination evidence for this Attempt. Omitted when placement was not recorded.", nil)
 	}
 }
 

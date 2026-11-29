@@ -47,8 +47,8 @@ func TestFunctionRunRepository_RunByRunIDReturnsTheRow(t *testing.T) {
 	gucExpectations(mock, tenantFixture())
 	mock.ExpectQuery(`FROM function_runs`).
 		WithArgs(tenantFixture(), int64(9), "uuid-2").
-		WillReturnRows(sqlmock.NewRows(functionRunRowColumns()).
-			AddRow(2, "uuid-2", tenantFixture(), 9, "failed", triggered, triggered.Add(5*time.Second), finished, 35000, 1, finished, "actual-occurrence"))
+		WillReturnRows(sqlmock.NewRows(append(functionRunRowColumns(), "revision_id", "definition_version", "recorded_inputs")).
+			AddRow(2, "uuid-2", tenantFixture(), 9, "failed", triggered, triggered.Add(5*time.Second), finished, 35000, 1, finished, "actual-occurrence", 7, 1, `{"image":"app:v1","command":null,"args":["batch-v1"]}`))
 	mock.ExpectCommit()
 
 	run, found, err := fnRuns.RunByRunID(context.Background(), tenantFixture(), 9, "uuid-2")
@@ -63,6 +63,9 @@ func TestFunctionRunRepository_RunByRunIDReturnsTheRow(t *testing.T) {
 	}
 	if run.DurationMs == nil || *run.DurationMs != 35000 {
 		t.Fatalf("duration = %v, want 35000", run.DurationMs)
+	}
+	if inputs := run.RecordedInputs; inputs == nil || inputs.Image != "app:v1" || inputs.Command == nil || len(inputs.Command) != 0 || len(inputs.Args) != 1 || inputs.Args[0] != "batch-v1" {
+		t.Fatalf("unexpected recorded container inputs: %+v", inputs)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet expectations: %v", err)

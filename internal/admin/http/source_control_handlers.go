@@ -40,16 +40,23 @@ type SourceControlUpdateRequest struct {
 	SchedulePaused  *bool  `json:"schedule_paused" binding:"required"`
 	ExecutionPaused *bool  `json:"execution_paused" binding:"required"`
 }
+
+type SourceControlPermission struct {
+	Action   string `json:"action"`
+	Resource string `json:"resource"`
+}
+
 type SourceControlResponse struct {
-	SourceMode      string     `json:"source_mode"`
-	SourceUID       string     `json:"source_uid"`
-	Version         int64      `json:"version"`
-	SchedulePaused  bool       `json:"schedule_paused"`
-	ExecutionPaused bool       `json:"execution_paused"`
-	Tombstoned      bool       `json:"tombstoned"`
-	CanManage       bool       `json:"can_manage"`
-	Actor           string     `json:"actor,omitempty"`
-	UpdatedAt       *time.Time `json:"updated_at,omitempty"`
+	SourceMode       string                   `json:"source_mode"`
+	SourceUID        string                   `json:"source_uid"`
+	Version          int64                    `json:"version"`
+	SchedulePaused   bool                     `json:"schedule_paused"`
+	ExecutionPaused  bool                     `json:"execution_paused"`
+	Tombstoned       bool                     `json:"tombstoned"`
+	CanManage        bool                     `json:"can_manage"`
+	ManagePermission *SourceControlPermission `json:"manage_permission,omitempty"`
+	Actor            string                   `json:"actor,omitempty"`
+	UpdatedAt        *time.Time               `json:"updated_at,omitempty"`
 }
 
 func sourceControlARN(target app.Target) policy.ARN {
@@ -94,8 +101,14 @@ func (h *Handler) sourceControlResource(kind string) middleware.ResourceResolver
 
 func (h *Handler) sourceControlResponse(c *gin.Context, target app.Target, state sourcecontrol.State) SourceControlResponse {
 	docs, _ := middleware.Documents(c)
-	canManage := policy.Evaluate(docs, policy.Request{Action: strings.TrimSuffix(target.Kind, "s") + ":ManageExecution", Resource: sourceControlARN(target)}) == policy.DecisionAllow
-	out := SourceControlResponse{SourceMode: state.Mode, SourceUID: state.SourceUID, Version: state.Version, SchedulePaused: state.SchedulePaused, ExecutionPaused: state.ExecutionPaused, Tombstoned: state.Tombstoned, CanManage: canManage, Actor: state.Actor}
+	request := policy.Request{Action: strings.TrimSuffix(target.Kind, "s") + ":ManageExecution", Resource: sourceControlARN(target)}
+	canManage := policy.Evaluate(docs, request) == policy.DecisionAllow
+	out := SourceControlResponse{
+		SourceMode: state.Mode, SourceUID: state.SourceUID, Version: state.Version,
+		SchedulePaused: state.SchedulePaused, ExecutionPaused: state.ExecutionPaused,
+		Tombstoned: state.Tombstoned, CanManage: canManage, Actor: state.Actor,
+		ManagePermission: &SourceControlPermission{Action: request.Action, Resource: request.Resource.String()},
+	}
 	if !state.UpdatedAt.IsZero() {
 		out.UpdatedAt = &state.UpdatedAt
 	}

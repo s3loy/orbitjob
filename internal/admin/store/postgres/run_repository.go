@@ -3,10 +3,15 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
+	jobcommand "orbitjob/internal/admin/app/job/command"
 	runquery "orbitjob/internal/admin/app/run/query"
-	"orbitjob/internal/domain/queryfilter"
+	"orbitjob/internal/core/domain/check"
+	"orbitjob/internal/core/domain/checkrun"
+	"orbitjob/internal/core/domain/jobrun"
 	"orbitjob/internal/domain/resource"
 	"orbitjob/internal/platform/scan"
 )
@@ -27,12 +32,39 @@ func NewRunRepository(db *sql.DB) *RunRepository {
 	return &RunRepository{db: db}
 }
 
+// HasJobTrigger confirms a retained manual trigger by its original immutable
+// revision and actor. Retired revisions remain valid for this read.
+func (r *RunRepository) HasJobTrigger(ctx context.Context, evidence jobcommand.JobTriggerEvidence) (bool, error) {
+	tx, err := WithTenant(ctx, r.db, evidence.TenantID)
+	if err != nil {
+		return false, fmt.Errorf("begin trigger lookup: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var found bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+		  SELECT 1 FROM job_run_control_plane r
+		  JOIN job_definition_revisions d
+		    ON d.id = r.revision_id AND d.tenant_id = r.tenant_id AND d.source_uid = r.source_uid
+		  WHERE r.tenant_id = $1 AND r.revision_id = $2 AND r.source_uid = $3
+		    AND r.occurrence_key = $4 AND r.actor = $5 AND r.trigger = 'Manual'
+		    AND d.source_mode = 'kubernetes'
+		)
+	`, evidence.TenantID, evidence.RevisionID, evidence.SourceUID, evidence.OccurrenceKey, evidence.ActorID).Scan(&found); err != nil {
+		return false, fmt.Errorf("look up retained trigger: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit trigger lookup: %w", err)
+	}
+	return found, nil
+}
+
 // runColumns is the run-level projection, aliased so it is unambiguous inside
 // the join used by Get. occurrence_key is CHAR(64); rtrim removes the padding a
 // shorter key would carry, so the caller sees the key that was written.
 const runColumns = `
 	r.id, r.tenant_id, r.source_uid, r.revision_id, rtrim(r.occurrence_key),
-	r.trigger, r.actor, r.phase, r.attempt, r.max_attempts, r.created_at, r.updated_at`
+	r.trigger, r.actor, r.phase, r.attempt, r.max_attempts, r.scheduled_for, r.created_at, r.updated_at`
 
 // List returns one page of runs for a tenant, newest first.
 //
@@ -53,8 +85,8 @@ func (r *RunRepository) List(ctx context.Context, in runquery.ListInput) ([]runq
 		 ON d.id=r.revision_id AND d.tenant_id=r.tenant_id AND d.source_uid=r.source_uid
  `+runFilterSQL+`
 		ORDER BY r.created_at DESC, r.id DESC
-		LIMIT $7 OFFSET $8
-	`, in.TenantID, in.Phase, in.SourceUID, in.OccurrenceKey, queryfilter.MicrosecondBound(in.CreatedFrom), queryfilter.MicrosecondBound(in.CreatedBefore), in.Limit, in.Offset)
+		LIMIT $8 OFFSET $9
+	`, append(runFilterArgs(in), in.Limit, in.Offset)...)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
 	}
@@ -74,6 +106,7 @@ func (r *RunRepository) List(ctx context.Context, in runquery.ListInput) ([]runq
 			&item.Phase,
 			&item.Attempt,
 			&item.MaxAttempts,
+			&item.ScheduledFor,
 			&item.CreatedAt,
 			&item.UpdatedAt,
 			&item.SourceName,
@@ -98,11 +131,19 @@ func (r *RunRepository) List(ctx context.Context, in runquery.ListInput) ([]runq
 // and "does not exist" stay distinguishable without a second query.
 const getRunSQL = `
 	SELECT ` + runColumns + `,
+	       w.id, w.revision_id,
 	       a.id, a.run_id, a.attempt_number, a.phase, a.kubernetes_job_name,
 	       a.kubernetes_job_uid, a.observed_resource_version,
 	       a.started_at, a.completed_at, a.created_at,
-	       a.owner_run_uid, a.execution_unknown_since, a.execution_unknown_reason
+	       a.owner_run_uid, a.execution_unknown_since, a.execution_unknown_reason,
+	       a.termination_evidence
 	FROM job_run_control_plane r
+	LEFT JOIN (
+	  workflow_run_control_plane w
+	  JOIN job_definition_revisions d
+	    ON d.id = w.revision_id AND d.tenant_id = w.tenant_id
+	   AND d.source_uid = w.source_uid AND d.source_mode = 'workflow'
+	) ON w.id = r.workflow_run_id AND w.tenant_id = r.tenant_id AND r.trigger = 'Workflow'
 	LEFT JOIN job_run_attempts_control_plane a
 	  ON a.tenant_id = r.tenant_id AND a.run_id = r.id
 	WHERE r.tenant_id = $1 AND r.id = $2
@@ -127,19 +168,22 @@ func (r *RunRepository) Get(ctx context.Context, in runquery.GetInput) (runquery
 	found := false
 	for rows.Next() {
 		var (
-			attemptID     sql.NullInt64
-			attemptRunID  sql.NullInt64
-			attemptNo     sql.NullInt64
-			attemptPhase  sql.NullString
-			jobName       sql.NullString
-			jobUID        sql.NullString
-			observedRV    sql.NullString
-			startedAt     sql.NullTime
-			completedAt   sql.NullTime
-			attemptAt     sql.NullTime
-			ownerRunUID   sql.NullString
-			unknownSince  sql.NullTime
-			unknownReason sql.NullString
+			workflowRunID      sql.NullInt64
+			workflowRevisionID sql.NullInt64
+			attemptID          sql.NullInt64
+			attemptRunID       sql.NullInt64
+			attemptNo          sql.NullInt64
+			attemptPhase       sql.NullString
+			jobName            sql.NullString
+			jobUID             sql.NullString
+			observedRV         sql.NullString
+			startedAt          sql.NullTime
+			completedAt        sql.NullTime
+			attemptAt          sql.NullTime
+			ownerRunUID        sql.NullString
+			unknownSince       sql.NullTime
+			unknownReason      sql.NullString
+			termination        []byte
 		)
 		if err := rows.Scan(
 			&out.ID,
@@ -152,8 +196,11 @@ func (r *RunRepository) Get(ctx context.Context, in runquery.GetInput) (runquery
 			&out.Phase,
 			&out.Attempt,
 			&out.MaxAttempts,
+			&out.ScheduledFor,
 			&out.CreatedAt,
 			&out.UpdatedAt,
+			&workflowRunID,
+			&workflowRevisionID,
 			&attemptID,
 			&attemptRunID,
 			&attemptNo,
@@ -167,10 +214,14 @@ func (r *RunRepository) Get(ctx context.Context, in runquery.GetInput) (runquery
 			&ownerRunUID,
 			&unknownSince,
 			&unknownReason,
+			&termination,
 		); err != nil {
 			return runquery.GetItem{}, fmt.Errorf("scan run detail row: %w", err)
 		}
 		found = true
+		if out.ParentWorkflow == nil && workflowRunID.Valid && workflowRevisionID.Valid {
+			out.ParentWorkflow = &runquery.WorkflowRunReference{RunID: workflowRunID.Int64, RevisionID: workflowRevisionID.Int64}
+		}
 
 		if !attemptID.Valid {
 			continue
@@ -183,6 +234,7 @@ func (r *RunRepository) Get(ctx context.Context, in runquery.GetInput) (runquery
 			KubernetesJobName:       jobName.String,
 			KubernetesJobUID:        scan.NullStringPtr(jobUID),
 			ObservedResourceVersion: scan.NullStringPtr(observedRV),
+			WorkerNodes:             jobrun.RecordedWorkerNodes(termination, jobUID.String),
 			StartedAt:               scan.NullTimePtr(startedAt),
 			CompletedAt:             scan.NullTimePtr(completedAt),
 			CreatedAt:               attemptAt.Time,
@@ -196,6 +248,26 @@ func (r *RunRepository) Get(ctx context.Context, in runquery.GetInput) (runquery
 	}
 	if !found {
 		return runquery.GetItem{}, &resource.NotFoundError{Resource: "run", ID: in.ID}
+	}
+	if out.Trigger == string(jobrun.Check) && (out.Phase == string(jobrun.Succeeded) || out.Phase == string(jobrun.Failed)) {
+		checkID, ok := check.CheckIDFromSourceUID(out.SourceUID)
+		resultKey, parseErr := uuid.Parse(checkrun.OccurrenceRunID(out.OccurrenceKey))
+		if ok && parseErr == nil {
+			var result runquery.CheckResultReference
+			err := tx.QueryRowContext(ctx, `
+				SELECT r.id, COALESCE(c.resource_group_id::text, '')
+				FROM check_runs r
+				JOIN checks c ON c.tenant_id = r.tenant_id AND c.id = r.check_id
+				WHERE r.tenant_id = $1 AND r.check_id = $2 AND r.run_id = $3
+				  AND r.status IN ('success', 'failed')`,
+				in.TenantID, checkID, resultKey,
+			).Scan(&result.ID, &result.ResourceGroupID)
+			if err == nil {
+				out.CheckResult = &result
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return runquery.GetItem{}, fmt.Errorf("get recorded Check result: %w", err)
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return runquery.GetItem{}, fmt.Errorf("commit run get tx: %w", err)
@@ -217,7 +289,8 @@ func (r *RunRepository) ListAttempts(ctx context.Context, in runquery.GetInput) 
 		SELECT a.id, a.run_id, a.attempt_number, a.phase, a.kubernetes_job_name,
 		       a.kubernetes_job_uid, a.observed_resource_version,
 		       a.started_at, a.completed_at, a.created_at,
-		       a.owner_run_uid, a.execution_unknown_since, a.execution_unknown_reason
+		       a.owner_run_uid, a.execution_unknown_since, a.execution_unknown_reason,
+		       a.termination_evidence
 		FROM job_run_attempts_control_plane a
 		JOIN job_run_control_plane r
 		  ON r.tenant_id = a.tenant_id AND r.id = a.run_id
@@ -240,6 +313,7 @@ func (r *RunRepository) ListAttempts(ctx context.Context, in runquery.GetInput) 
 			ownerRunUID   sql.NullString
 			unknownSince  sql.NullTime
 			unknownReason sql.NullString
+			termination   []byte
 		)
 		if err := rows.Scan(
 			&item.ID,
@@ -255,11 +329,13 @@ func (r *RunRepository) ListAttempts(ctx context.Context, in runquery.GetInput) 
 			&ownerRunUID,
 			&unknownSince,
 			&unknownReason,
+			&termination,
 		); err != nil {
 			return nil, fmt.Errorf("scan attempt row: %w", err)
 		}
 		item.KubernetesJobUID = scan.NullStringPtr(jobUID)
 		item.ObservedResourceVersion = scan.NullStringPtr(observedRV)
+		item.WorkerNodes = jobrun.RecordedWorkerNodes(termination, jobUID.String)
 		item.StartedAt = scan.NullTimePtr(startedAt)
 		item.CompletedAt = scan.NullTimePtr(completedAt)
 		item.OwnerRunUID = scan.NullStringPtr(ownerRunUID)

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -125,26 +126,39 @@ func TestPolicyRepository_DeleteRemovesTheTenantsOwnPolicy(t *testing.T) {
 	}
 }
 
-// Boundary references remain a foreign-key conflict even with no ordinary
-// key_policies binding; they do not use the schema's cascading FK.
-func TestPolicyRepository_DeleteRefusesABoundaryReference(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("open mock: %v", err)
+func TestPolicyRepository_DeleteIdentifiesTheBlockingReference(t *testing.T) {
+	for _, entry := range []struct{ constraint, message string }{
+		{"api_keys_boundary_policy_id_fkey", "bound to one or more keys"},
+		{"account_membership_policies_policy_id_fkey", "assigned to a workspace member"},
+		{"account_memberships_boundary_policy_id_fkey", "workspace member's permission boundary"},
+		{"future_policy_reference_fkey", "policy still has a reference"},
+	} {
+		t.Run(entry.constraint, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatalf("open mock: %v", err)
+			}
+			defer func() { _ = db.Close() }()
+
+			mock.ExpectBegin()
+			mock.ExpectExec(`SELECT set_config`).WillReturnResult(sqlmock.NewResult(0, 0))
+			mock.ExpectQuery(`SELECT tenant_id FROM policies`).
+				WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow(policyStoreFixtureTenantID))
+			mock.ExpectQuery(`SELECT tenant_id FROM policies.*FOR UPDATE`).WithArgs(policyStoreFixtureSubjectID, policyStoreFixtureTenantID).WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow(policyStoreFixtureTenantID))
+			mock.ExpectQuery(`SELECT EXISTS .*FROM key_policies`).WithArgs(policyStoreFixtureSubjectID).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+			mock.ExpectExec(`DELETE FROM policies`).WillReturnError(foreignKeyViolation(entry.constraint))
+			mock.ExpectRollback()
+
+			err = NewPolicyRepository(db).Delete(context.Background(), policyStoreFixtureTenantID, policyStoreFixtureSubjectID, testAuditEvent(policyStoreFixtureTenantID, policyStoreFixtureActorID, audit.EventDelete, audit.ResourcePolicy, policyStoreFixtureSubjectID))
+			assertConflict(t, err, "policy", "id")
+			if !strings.Contains(err.Error(), entry.message) || strings.Contains(err.Error(), entry.constraint) {
+				t.Fatalf("unexpected reference conflict: %v", err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
-	defer func() { _ = db.Close() }()
-
-	mock.ExpectBegin()
-	mock.ExpectExec(`SELECT set_config`).WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(`SELECT tenant_id FROM policies`).
-		WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow(policyStoreFixtureTenantID))
-	mock.ExpectQuery(`SELECT tenant_id FROM policies.*FOR UPDATE`).WithArgs(policyStoreFixtureSubjectID, policyStoreFixtureTenantID).WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow(policyStoreFixtureTenantID))
-	mock.ExpectQuery(`SELECT EXISTS .*FROM key_policies`).WithArgs(policyStoreFixtureSubjectID).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
-	mock.ExpectExec(`DELETE FROM policies`).WillReturnError(foreignKeyViolation())
-	mock.ExpectRollback()
-
-	err = NewPolicyRepository(db).Delete(context.Background(), policyStoreFixtureTenantID, policyStoreFixtureSubjectID, testAuditEvent(policyStoreFixtureTenantID, policyStoreFixtureActorID, audit.EventDelete, audit.ResourcePolicy, policyStoreFixtureSubjectID))
-	assertConflict(t, err, "policy", "id")
 }
 
 func TestPolicyRepository_ListReturnsOwnAndPlatformPolicies(t *testing.T) {

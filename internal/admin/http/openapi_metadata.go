@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"orbitjob/internal/admin/app/job/command"
 	"orbitjob/internal/admin/http/apperror"
 	"orbitjob/internal/admin/http/middleware"
 )
@@ -16,7 +17,7 @@ type deletedResponse struct {
 // and requestTenant. It never changes registration or authorization behavior.
 func applyAdminOperationMetadata(route routeDefinition, op *Operation, registry *schemaRegistry) {
 	if !middleware.SafeMethod(route.method) {
-		op.Parameters = append(op.Parameters, Parameter{Name: "X-CSRF-Token", In: "header", Schema: Schema{Type: "string", Description: "Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it."}}, Parameter{Name: "Origin", In: "header", Schema: Schema{Type: "string", Description: "Exact configured public origin. Required for browser credential/capability submissions and cookie-authenticated unsafe requests; browser clients set this header automatically."}})
+		op.Parameters = append(op.Parameters, Parameter{Name: "X-CSRF-Token", In: "header", Schema: Schema{Type: "string", Description: "For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header."}}, Parameter{Name: "Origin", In: "header", Schema: Schema{Type: "string", Description: "Exact configured public origin. Required for browser credential/capability submissions and cookie-authenticated unsafe requests; browser clients set this header automatically."}})
 	}
 	errorSchema := registry.schemaForModel(apperror.ErrorResponse{}, schemaModeResponse)
 	failures := map[int]string{
@@ -59,6 +60,9 @@ func applyAdminOperationMetadata(route routeDefinition, op *Operation, registry 
 	}
 	for i := range op.Parameters {
 		parameter := &op.Parameters[i]
+		if op.OperationID == "triggerJob" && parameter.Name == idempotencyKeyHeader {
+			parameter.Schema.Description = "Generate one key per intended execution. On retry, keep the same key, active revision, tenant and authenticated principal. The service trims the value and accepts up to 128 bytes after trimming. Omitting it gives each request a fresh occurrence identity. Reconciliation depends on retained identities."
+		}
 		if parameter.In != "query" {
 			continue
 		}
@@ -70,11 +74,11 @@ func applyAdminOperationMetadata(route routeDefinition, op *Operation, registry 
 		case "resource":
 			parameter.Schema.Description = "Repeat resource once per action, in the same order, using an orbitjob:<tenant>:<group>:<type>/<id> ARN. Ordinary targets must match the selected tenant; supported explicit management collection probes may target their own collection."
 		case "tail_lines":
-			parameter.Schema.Description = "Maximum retained lines in the task-container snapshot; omitted or zero uses 200."
+			parameter.Schema.Description = "Number of lines to request from the end of the task container log (1 to 500). Omit this parameter or pass zero to use 200."
 		case "limit_bytes":
-			parameter.Schema.Description = "Maximum UTF-8 output bytes; omitted or zero uses 32768. Inspect truncated to detect a bounded result."
+			parameter.Schema.Description = "Maximum size of the UTF-8 snapshot in bytes (1 to 65536). Omit this parameter or pass zero to use 32768. Check truncated to see whether output was cut short."
 		case "wait_seconds":
-			parameter.Schema.Description = "Zero or omitted returns asynchronously. A positive value waits up to this many seconds for a terminal CR phase; timeout does not mean failure or cancellation."
+			parameter.Schema.Description = "Omit this parameter or pass zero to return immediately. A value from 1 to 60 waits up to that many seconds for a terminal JobRun phase. The workload can continue after the wait expires."
 		case "expected_version":
 			parameter.Schema.Description = "Reviewed Function version; must match both saved definition and active executable revision. A mismatch returns 409 without publishing an older revision."
 		}
@@ -94,6 +98,17 @@ func applyAdminOperationMetadata(route routeDefinition, op *Operation, registry 
 		media := op.RequestBody.Content["application/json"]
 		media.Example = operationRequestExample(op.OperationID)
 		op.RequestBody.Content["application/json"] = media
+	}
+}
+
+func jobTriggerReceiptExample() command.TriggerResult {
+	const occurrence = "fbefe28332774a158c30630eb1249157168bff50a1a705b9b3728b3cd25986ee"
+	return command.TriggerResult{
+		Namespace:     "workloads",
+		Name:          "invoice-check-" + occurrence,
+		OccurrenceKey: occurrence,
+		Trigger:       "Manual",
+		Created:       true,
 	}
 }
 

@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: OrbitJob API
   version: 0.1.0
-  description: Code-first OpenAPI document generated from OrbitJob HTTP route metadata and DTOs.
+  description: Use the OrbitJob Admin API to manage access and workload definitions, request executions, and read their results. Fetch /openapi.json from your installation to see its enabled routes.
 paths:
   /api/v1/api_keys/{id}:
     patch:
@@ -27,7 +27,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -172,7 +172,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -303,7 +303,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -438,7 +438,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -571,7 +571,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -704,7 +704,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -937,11 +937,156 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
       security:
       - ConsoleSession: []
+    post:
+      operationId: addConsoleMember
+      summary: Grant workspace access to an existing account
+      description: Add an existing active account to the selected workspace by its exact username. Requires an active administrator membership in that workspace and password confirmation within 15 minutes. The grant must stay within the caller's effective permissions and boundary. Installation administrator status alone does not grant this authority. Existing memberships must be changed through the membership endpoint. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+      tags:
+      - Authentication
+      parameters:
+      - name: X-Trace-ID
+        in: header
+        schema:
+          type: string
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        schema:
+          type: string
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
+      - name: Origin
+        in: header
+        schema:
+          type: string
+          description: Exact configured public origin. Required for browser credential/capability submissions and cookie-authenticated unsafe requests; browser clients set this header automatically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddMemberRequest"
+      responses:
+        "201":
+          description: Account operation completed
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Membership"
+        "400":
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Operation forbidden, CSRF rejected, or recent_auth_required where required
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No active account with the requested username
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Conflicting state, including last administrator protection
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: Request body exceeds the shared 1 MiB limit
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limit exceeded
+          headers:
+            Retry-After:
+              description: Minimum seconds until the request may be retried (default 1)
+              schema:
+                type: string
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal error, including unavailable authorization context or permission loading
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Authentication, authorization or operation dependency unavailable; retain the original write identity
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      security:
+      - ConsoleSession: []
   /api/v1/auth/members/{user_id}:
     patch:
       operationId: updateConsoleMember
       summary: Change a workspace membership
-      description: Change a member's status, role, policies or boundary in the selected workspace. Requires an active administrator membership in that active workspace and password confirmation within 15 minutes. Changed grants and reactivation must remain within the caller's effective grants and boundary. Installation administrator status alone does not grant this authority. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+      description: Change a member's status, role, policies or boundary in the selected workspace. Supply expected_access from the member list to receive HTTP 409 member_access_changed when its access differs at save time. Downgrading or disabling the last active workspace administrator returns HTTP 409 last_workspace_admin. The comparison, administrator check and update share one transaction. Requires an active administrator membership in that active workspace and password confirmation within 15 minutes. Changed grants and reactivation must remain within the caller's effective grants and boundary. Installation administrator status alone does not grant this authority. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
       tags:
       - Authentication
       parameters:
@@ -959,7 +1104,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -1073,11 +1218,152 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
       security:
       - ConsoleSession: []
+  /api/v1/auth/members/{user_id}/access-history:
+    get:
+      operationId: listConsoleMemberAccessHistory
+      summary: List a member's recent workspace access updates
+      description: Read up to 20 committed access updates for one member in the workspace selected by tenant_id, newest first. has_more indicates that older updates were omitted. Includes recorded changes to access settings or membership status. Initial membership grants and raw audit payloads are excluded. Requires an active administrator membership in that active workspace and password confirmation within 15 minutes. Installation administrator status alone does not grant workspace membership access. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+      tags:
+      - Authentication
+      parameters:
+      - name: X-Trace-ID
+        in: header
+        schema:
+          type: string
+          maxLength: 128
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenant_id
+        in: query
+        required: true
+        schema:
+          type: string
+          description: Explicit target tenant for human members and platform credentials; required for tenant-scoped operations with a platform key. Tenant credentials may omit it or repeat their own tenant; selecting another tenant is forbidden. Explicit /tenants/{id}/... management routes use the path target instead. Conflicting body/query selectors are refused.
+      responses:
+        "200":
+          description: Account operation completed
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberAccessHistory"
+        "400":
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Operation forbidden, CSRF rejected, or recent_auth_required where required
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No member with the requested ID in the selected workspace
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Conflicting state, including last administrator protection
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: Request body exceeds the shared 1 MiB limit
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limit exceeded
+          headers:
+            Retry-After:
+              description: Minimum seconds until the request may be retried (default 1)
+              schema:
+                type: string
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal error, including unavailable authorization context or permission loading
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Authentication, authorization or operation dependency unavailable; retain the original write identity
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      security:
+      - ConsoleSession: []
   /api/v1/auth/members/{user_id}/password-reset:
     post:
       operationId: issueConsolePasswordReset
-      summary: Issue a single-use account password reset
-      description: Issue a single-use password reset capability valid for one hour for the selected installation account. Requires installation administrator status and password confirmation within 15 minutes. Workspace administrator membership alone is insufficient; tenant_id does not narrow this installation-scoped authority. Issuing a new reset capability invalidates earlier outstanding reset capabilities for that account. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+      summary: Replace the account's single-use password link
+      description: Issue a single-use password reset capability valid for one hour for the selected installation account. Requires installation administrator status and password confirmation within 15 minutes. Workspace administrator membership alone is insufficient; tenant_id does not narrow this installation-scoped authority. Issuing a new reset capability invalidates earlier outstanding reset capabilities for that account. The password_setup_pending response field indicates whether the account still needs its first password. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
       tags:
       - Authentication
       parameters:
@@ -1095,7 +1381,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -1118,7 +1404,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Capability"
+                $ref: "#/components/schemas/PasswordResetLink"
         "400":
           description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
           headers:
@@ -1230,7 +1516,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -1348,7 +1634,7 @@ paths:
     post:
       operationId: resetConsolePassword
       summary: Consume a single-use password reset capability
-      description: Consume a valid, unexpired single-use reset capability and set a new account password. No session is required. Success revokes all of that account's sessions and outstanding reset capabilities and clears the current cookie. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+      description: Consume a valid, unexpired single-use reset capability and set a new account password. No session is required. Success revokes all of that account's sessions and outstanding reset capabilities and clears the current cookie. An unavailable capability returns HTTP 400 with code password_link_unavailable. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
       tags:
       - Authentication
       parameters:
@@ -1361,7 +1647,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -1490,7 +1776,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -1866,7 +2152,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -1991,7 +2277,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -2111,7 +2397,7 @@ paths:
     get:
       operationId: listConsoleUsers
       summary: List installation accounts
-      description: List installation accounts. Requires installation administrator status and password confirmation within 15 minutes; workspace administrator membership alone is insufficient. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+      description: List installation accounts, including whether each account still needs its first password. Requires installation administrator status and password confirmation within 15 minutes; workspace administrator membership alone is insufficient. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
       tags:
       - Authentication
       parameters:
@@ -2132,6 +2418,140 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserListResponse"
+        "400":
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Operation forbidden, CSRF rejected, or recent_auth_required where required
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Conflicting state, including last administrator protection
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: Request body exceeds the shared 1 MiB limit
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limit exceeded
+          headers:
+            Retry-After:
+              description: Minimum seconds until the request may be retried (default 1)
+              schema:
+                type: string
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal error, including unavailable authorization context or permission loading
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Authentication, authorization or operation dependency unavailable; retain the original write identity
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      security:
+      - ConsoleSession: []
+    post:
+      operationId: provisionConsoleUser
+      summary: Create an account and issue its password setup link
+      description: Create an ordinary installation account without workspace memberships. The response contains a single-use capability valid for one hour, which the account holder submits to the password reset endpoint to set their password. Requires installation administrator status and password confirmation within 15 minutes. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+      tags:
+      - Authentication
+      parameters:
+      - name: X-Trace-ID
+        in: header
+        schema:
+          type: string
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        schema:
+          type: string
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
+      - name: Origin
+        in: header
+        schema:
+          type: string
+          description: Exact configured public origin. Required for browser credential/capability submissions and cookie-authenticated unsafe requests; browser clients set this header automatically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProvisionAccountRequest"
+      responses:
+        "201":
+          description: Account operation completed
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProvisionedAccount"
         "400":
           description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
           headers:
@@ -2248,7 +2668,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -2362,11 +2782,145 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
       security:
       - ConsoleSession: []
+  /api/v1/auth/users/{id}/password-reset:
+    post:
+      operationId: issueConsoleUserPasswordReset
+      summary: Replace the account's single-use password link
+      description: Issue a single-use password reset capability valid for one hour for the selected installation account. Requires installation administrator status and password confirmation within 15 minutes. Issuing a new reset capability invalidates earlier outstanding reset capabilities for that account. The password_setup_pending response field indicates whether the account still needs its first password. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+      tags:
+      - Authentication
+      parameters:
+      - name: X-Trace-ID
+        in: header
+        schema:
+          type: string
+          maxLength: 128
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        schema:
+          type: string
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
+      - name: Origin
+        in: header
+        schema:
+          type: string
+          description: Exact configured public origin. Required for browser credential/capability submissions and cookie-authenticated unsafe requests; browser clients set this header automatically.
+      responses:
+        "201":
+          description: Account operation completed
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasswordResetLink"
+        "400":
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Operation forbidden, CSRF rejected, or recent_auth_required where required
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Conflicting state, including last administrator protection
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: Request body exceeds the shared 1 MiB limit
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limit exceeded
+          headers:
+            Retry-After:
+              description: Minimum seconds until the request may be retried (default 1)
+              schema:
+                type: string
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal error, including unavailable authorization context or permission loading
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Authentication, authorization or operation dependency unavailable; retain the original write identity
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      security:
+      - ConsoleSession: []
   /api/v1/check-runs:
     get:
       operationId: listCheckRuns
       summary: List check runs
-      description: List check execution runs for one tenant, filtered through each parent Check's resource group. Authorization must cover the whole tenant/group query domain, including explicit Deny and boundaries. If that proof fails or exceeds its budget, the entire request returns 403 without reading items or counts; filters and pagination do not bypass this check.
+      description: List check execution runs for one tenant, ordered by created_at DESC then id DESC. Filter by Check, status, and inclusive created_from or exclusive created_before RFC3339 bounds on the result's created_at before pagination. Authorization must cover the whole tenant/group query domain, including explicit Deny and boundaries. If that proof fails or exceeds its budget, the entire request returns 403 without reading items or counts; filters and pagination do not bypass this check.
       tags:
       - Check Runs
       parameters:
@@ -2397,6 +2951,18 @@ paths:
           - running
           - success
           - failed
+      - name: created_from
+        in: query
+        schema:
+          type: string
+          format: date-time
+          description: RFC3339 timestamp with timezone and at most nine fractional digits. created_from is inclusive; created_before is exclusive.
+      - name: created_before
+        in: query
+        schema:
+          type: string
+          format: date-time
+          description: RFC3339 timestamp with timezone and at most nine fractional digits. created_from is inclusive; created_before is exclusive.
       - name: limit
         in: query
         schema:
@@ -2511,7 +3077,7 @@ paths:
     get:
       operationId: getCheckRun
       summary: Get one check run
-      description: Get one check run by id. Authorization resolves its stored parent Check's actual resource group, including for ungrouped credentials, so group-specific Deny remains effective. A credential scoped to another group reads this target as not found.
+      description: Get one check run by id. Authorization resolves its stored parent Check's actual resource group, including for ungrouped credentials, so group-specific Deny remains effective. A credential scoped to another group reads this target as not found. A retained, verified HTTP probe revision can supply its planned comparison. The response excludes the probe URL and script. The linked Run ID requires independent instance:Get on the matching retained Run and an ungrouped credential.
       tags:
       - Check Runs
       parameters:
@@ -2644,7 +3210,7 @@ paths:
     get:
       operationId: listChecks
       summary: List checks
-      description: List inspection checks within the authenticated tenant and resource group. Optional search is a case-insensitive literal substring of name or description, trimmed and bounded to 128 characters, applied before pagination. Percent and underscore are literal characters, not wildcards.
+      description: List inspection checks within the authenticated tenant and credential scope. Supply resource_group_id to restrict the list to one resource group. The caller must be authorized for the entire requested group collection, and a group-bound credential can only select its assigned group. Success confirms an explicitly requested group in the resource_group_id response field. Group, search and status filters apply before pagination. Search is a case-insensitive literal substring of name or description, trimmed and bounded to 128 characters. Percent and underscore are literal characters.
       tags:
       - Checks
       parameters:
@@ -2663,6 +3229,12 @@ paths:
         schema:
           type: string
           description: Explicit target tenant for human members and platform credentials; required for tenant-scoped operations with a platform key. Tenant credentials may omit it or repeat their own tenant; selecting another tenant is forbidden. Explicit /tenants/{id}/... management routes use the path target instead. Conflicting body/query selectors are refused.
+          minLength: 26
+          maxLength: 26
+      - name: resource_group_id
+        in: query
+        schema:
+          type: string
           minLength: 26
           maxLength: 26
       - name: status
@@ -2798,7 +3370,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -3086,7 +3658,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -3223,7 +3795,7 @@ paths:
     get:
       operationId: getcheckExecutionControls
       summary: get source execution controls
-      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
       tags:
       - Execution controls
       parameters:
@@ -3366,7 +3938,7 @@ paths:
     patch:
       operationId: updatecheckExecutionControls
       summary: update source execution controls
-      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
       tags:
       - Execution controls
       parameters:
@@ -3391,7 +3963,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -3553,7 +4125,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -3717,7 +4289,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -4000,7 +4572,7 @@ paths:
     put:
       operationId: applyjobDefinition
       summary: Validate or apply typed job definition
-      description: Only configured tenant namespaces and ungrouped credentials. spec_json is a canonical typed JSON string preserving integer precision. PUT dry_run performs Kubernetes admission without persistence; actual writes require its digest, stable request UUID and expected UID/resourceVersion. Accepted CRs do not assert operator projection. Repeating the same accepted request and digest reconciles; changed identity or content conflicts.
+      description: Only configured tenant namespaces and ungrouped credentials. spec_json is a canonical typed JSON string preserving integer precision. PUT dry_run performs Kubernetes admission without persistence; actual writes require its digest, stable request UUID and expected UID/resourceVersion. Accepted CRs do not assert operator projection. Repeating the same accepted request and digest reconciles; changed identity or content conflicts. Checked calendar schedules may include schedule_preview with the scheduler time zone, calculation timestamp and upcoming UTC instants. A preview describes calendar times before execution controls and admission.
       tags:
       - Definitions
       parameters:
@@ -4028,7 +4600,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -4195,7 +4767,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -4657,7 +5229,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -4824,7 +5396,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -5272,7 +5844,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -5576,7 +6148,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -5721,7 +6293,7 @@ paths:
     get:
       operationId: getfunctionExecutionControls
       summary: get source execution controls
-      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
       tags:
       - Execution controls
       parameters:
@@ -5864,7 +6436,7 @@ paths:
     patch:
       operationId: updatefunctionExecutionControls
       summary: update source execution controls
-      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
       tags:
       - Execution controls
       parameters:
@@ -5889,7 +6461,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -6024,7 +6596,7 @@ paths:
     post:
       operationId: invokeFunction
       summary: Invoke a function
-      description: "Invoke a function by publishing a JobRun custom resource; the operator materializes the ledger run from the pinned revision and starts a new Kubernetes Job and Pod for execution. Scheduling, image availability and container startup affect execution timing; no warm execution pool is used. The request carries no body: v1 functions are parameterless, and parameters are baked into the definition. With wait_seconds omitted or zero, the call returns an asynchronous invocation receipt without waiting for completion. A positive wait_seconds (capped at 60) polls the custom resource until a terminal phase or the wait budget expires, then returns the observed phase. The wait budget does not limit the workload's execution timeout. The receipt reports the observed phase; run observations carry timestamps and the exit outcome. This invoke response contains no log text or function response body; bounded retained diagnostic logs use the separate function:ReadLogs route. Invoking a paused function is a conflict. Optional expected_version must match both the saved definition and the active executable revision; a stale review or pending projection returns 409 without publishing an older version. Omitting it preserves legacy active-revision invocation. Use the X-OrbitJob-Idempotency-Key header to prevent duplicate invocations; version-pinned calls scope that identity to the reviewed version."
+      description: Invoke the active Function revision. Send no request body. The revision supplies the command and arguments. Pass expected_version to require a reviewed version. A paused Function, a changed definition or an active revision that does not match the requested version returns 409. Omit expected_version to use the active revision while an edit is awaiting projection. The API publishes a JobRun. Each dispatched Attempt starts a new Kubernetes Job and Pod through the Operator and Kubernetes. Scheduling, image availability and container startup affect when the command runs. By default the API returns an asynchronous invocation receipt. Pass wait_seconds (1 to 60) to wait for a terminal phase. When the wait budget expires, the receipt reports the phase observed so far. Waiting does not limit the workload's execution timeout. The receipt contains no log text or function response body. Use invocation history for timestamps and exit details and the separate function:ReadLogs operation for retained output. To retry the same request, reuse its X-OrbitJob-Idempotency-Key. A version-pinned request also includes the reviewed version in its identity.
       tags:
       - Functions
       parameters:
@@ -6044,7 +6616,7 @@ paths:
         in: query
         schema:
           type: integer
-          description: Zero or omitted returns asynchronously. A positive value waits up to this many seconds for a terminal CR phase; timeout does not mean failure or cancellation.
+          description: Omit this parameter or pass zero to return immediately. A value from 1 to 60 waits up to that many seconds for a terminal JobRun phase. The workload can continue after the wait expires.
           minimum: 0
           maximum: 60
       - name: expected_version
@@ -6062,7 +6634,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -6207,7 +6779,7 @@ paths:
     get:
       operationId: listFunctionRuns
       summary: List function invocations
-      description: "List a function's terminal invocations from the function_runs read model, ordered by triggered_at DESC then id DESC. Supports offset/limit and inclusive created_from/exclusive created_before RFC3339 bounds applied to triggered_at (the invocation time), not projection created_at. The model records outcomes only -- success, failed, canceled -- because live progress lives on the run's JobRun custom resource and the ledger row. occurrence_key is the actual key from a unique same-tenant, same-Function ledger mapping, or null when the retained mapping is missing or ambiguous; clients must never derive it from run_id. attempts and last_attempt are null on list rows; read the invocation detail to load retained attempt facts."
+      description: List a function's terminal invocations from the function_runs read model, ordered by triggered_at DESC then id DESC. Supports an exact occurrence_key filter from an invocation receipt and inclusive created_from/exclusive created_before RFC3339 bounds on triggered_at before offset/limit pagination. The filter returns a terminal row only when the complete key matches a unique same-tenant, same-Function ledger mapping for the pinned revision. An empty result leaves the terminal history unconfirmed. Unfiltered rows can have a null occurrence_key when their retained alignment is missing or ambiguous. Use the returned run_id to read invocation detail and retained attempts. Live progress is available through the Instances ledger.
       tags:
       - Functions
       parameters:
@@ -6234,6 +6806,11 @@ paths:
           type: string
           format: date-time
           description: RFC3339 timestamp with timezone and at most nine fractional digits. created_from is inclusive; created_before is exclusive.
+      - name: occurrence_key
+        in: query
+        schema:
+          type: string
+          maxLength: 64
       - name: id
         in: path
         required: true
@@ -6367,7 +6944,7 @@ paths:
     get:
       operationId: getFunctionRun
       summary: Get one function invocation
-      description: Get one terminal invocation by its deterministic run id. attempts lists actual retained execution attempts in ascending attempt_number order through a unique same-tenant, same-Function ledger mapping; last_attempt is the largest retained number. An empty array confirms no attempt exists. A missing or ambiguous mapping returns attempts=null and last_attempt=null; clients must never guess attempt 1. Log access retains its separate function:ReadLogs permission.
+      description: Get one terminal invocation by its deterministic run id. A unique same-tenant, same-Function retained ledger mapping identifies its execution revision and Function definition version. With exact function:Get access, recorded_inputs gives the image, command and arguments from that pinned definition when retained. Attempts lists actual attempts in ascending attempt_number order through the same mapping; last_attempt is the largest retained number. An empty array confirms no attempt exists. A missing or ambiguous mapping returns attempts=null and last_attempt=null and omits the revision and recorded inputs. Log access retains its separate function:ReadLogs permission.
       tags:
       - Functions
       parameters:
@@ -6506,7 +7083,7 @@ paths:
     get:
       operationId: getFunctionAttemptLogs
       summary: Read bounded retained task logs
-      description: attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. Absence is not a durability promise.
+      description: attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. Absence is not a durability promise.
       tags:
       - Logs
       parameters:
@@ -6544,7 +7121,7 @@ paths:
         schema:
           type: integer
           format: int64
-          description: Maximum retained lines in the task-container snapshot; omitted or zero uses 200.
+          description: Number of lines to request from the end of the task container log (1 to 500). Omit this parameter or pass zero to use 200.
           minimum: 1
           maximum: 500
       - name: limit_bytes
@@ -6552,7 +7129,7 @@ paths:
         schema:
           type: integer
           format: int64
-          description: Maximum UTF-8 output bytes; omitted or zero uses 32768. Inspect truncated to detect a bounded result.
+          description: Maximum size of the UTF-8 snapshot in bytes (1 to 65536). Omit this parameter or pass zero to use 32768. Check truncated to see whether output was cut short.
           minimum: 1
           maximum: 65536
       responses:
@@ -6677,8 +7254,8 @@ paths:
   /api/v1/functions/{id}/runs/{run_id}/logs/archive:
     get:
       operationId: readfunctionExecutionArchive
-      summary: read durable execution logs
-      description: Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+      summary: Read archived logs for a Function invocation
+      description: Read one page of retained records with the collection state and any known gaps. can_delete is present and true only when the caller has the independent DeleteLogs permission on the resolved archive resource. Filter by Attempt or text. Pass the returned next cursor as after to continue reading. If the archive reader fails, the API returns 503.
       tags:
       - Logs
       parameters:
@@ -6715,14 +7292,16 @@ paths:
         in: query
         schema:
           type: integer
+          description: Pass 0 or omit the parameter to use the default page size of 500 records.
           default: 500
-          minimum: 1
+          minimum: 0
           maximum: 1000
       - name: attempt
         in: query
         schema:
           type: integer
-          minimum: 1
+          description: Filter by Attempt number. Pass 0 or omit the parameter to include all Attempts.
+          minimum: 0
       - name: search
         in: query
         schema:
@@ -6730,7 +7309,7 @@ paths:
           maxLength: 256
       responses:
         "200":
-          description: Archive page, retained output export or cleanup receipt
+          description: Archive page with retained records, collection state, gaps, the next cursor and the caller's optional deletion capability
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -6739,9 +7318,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Page"
+                $ref: "#/components/schemas/ArchivePageResponse"
         "400":
-          description: Invalid cursor or request
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -6763,7 +7342,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Independent log permission denied
+          description: Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -6774,7 +7353,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Archive not registered
+          description: The archive or its parent resource could not be found
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -6838,8 +7417,8 @@ paths:
       x-orbitjob-permission: function:ReadLogs
     delete:
       operationId: deletefunctionExecutionArchive
-      summary: delete durable execution logs
-      description: Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+      summary: Request deletion of a Function invocation log archive
+      description: Request cleanup of the entire archive for a completed execution, including every Attempt. Read filters and cursors cannot narrow the deletion. The API records the request and its audit event together. Cleanup runs asynchronously and preserves the execution summary.
       tags:
       - Logs
       parameters:
@@ -6866,34 +7445,11 @@ paths:
         schema:
           type: string
           description: Explicit target tenant for human members and platform credentials; required for tenant-scoped operations with a platform key. Tenant credentials may omit it or repeat their own tenant; selecting another tenant is forbidden. Explicit /tenants/{id}/... management routes use the path target instead. Conflicting body/query selectors are refused.
-      - name: after
-        in: query
-        schema:
-          type: integer
-          format: int64
-          minimum: 0
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          default: 500
-          minimum: 1
-          maximum: 1000
-      - name: attempt
-        in: query
-        schema:
-          type: integer
-          minimum: 1
-      - name: search
-        in: query
-        schema:
-          type: string
-          maxLength: 256
       - name: X-CSRF-Token
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -6901,7 +7457,7 @@ paths:
           description: Exact configured public origin. Required for browser credential/capability submissions and cookie-authenticated unsafe requests; browser clients set this header automatically.
       responses:
         "202":
-          description: Archive page, retained output export or cleanup receipt
+          description: Cleanup requested for the entire archive
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -6911,8 +7467,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CleanupReceipt"
+              example:
+                state: requested
         "400":
-          description: Invalid cursor or request
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -6934,7 +7492,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Independent log permission denied
+          description: Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -6945,7 +7503,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Archive not registered
+          description: The archive or its parent resource could not be found
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -6982,7 +7540,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "500":
-          description: Internal error, including unavailable authorization context or permission loading
+          description: The cleanup request could not be recorded, including when completion has not been recorded or cleanup was already requested
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -7010,8 +7568,8 @@ paths:
   /api/v1/functions/{id}/runs/{run_id}/logs/archive/download:
     get:
       operationId: downloadfunctionExecutionArchive
-      summary: download durable execution logs
-      description: Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+      summary: Download archived logs for a Function invocation
+      description: Download retained records as plain text. The export starts after the supplied cursor and applies any Attempt and text filters across pages. The limit controls the size of each page. If the first page cannot be read, the API returns 503. After the download starts, inspect the file for output gaps and the final export marker.
       tags:
       - Logs
       parameters:
@@ -7048,14 +7606,16 @@ paths:
         in: query
         schema:
           type: integer
+          description: Pass 0 or omit the parameter to use the default page size of 500 records.
           default: 500
-          minimum: 1
+          minimum: 0
           maximum: 1000
       - name: attempt
         in: query
         schema:
           type: integer
-          minimum: 1
+          description: Filter by Attempt number. Pass 0 or omit the parameter to include all Attempts.
+          minimum: 0
       - name: search
         in: query
         schema:
@@ -7063,7 +7623,7 @@ paths:
           maxLength: 256
       responses:
         "200":
-          description: Archive page, retained output export or cleanup receipt
+          description: Plain-text export of retained records with collection status and gap markers
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -7074,7 +7634,7 @@ paths:
               schema:
                 type: string
         "400":
-          description: Invalid cursor or request
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -7096,7 +7656,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Independent log permission denied
+          description: Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -7107,7 +7667,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Archive not registered
+          description: The archive or its parent resource could not be found
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -7301,7 +7861,7 @@ paths:
     get:
       operationId: listInstances
       summary: List runs
-      description: List runs from the control-plane ledger, newest first. Each entry carries the run's phase, its attempt count against max_attempts, and the actor that triggered it. Optionally filter by phase, exact source_uid, exact occurrence_key, inclusive created_from or exclusive created_before (RFC3339, ledger created_at). Both identity filters together identify one accepted trigger; an empty list can mean the operator has not projected its run yet. source_name, source_namespace and source_kind come from the exact pinned revision joined on revision ID, tenant and source UID, including inactive revisions. They are null when that mapping is unavailable or inconsistent; current definitions never substitute for historical metadata.
+      description: List runs from the control-plane ledger, newest first. Each entry carries the run's phase, its attempt count against max_attempts, and the actor that triggered it. Optionally filter by phase, recorded trigger, exact source_uid, exact occurrence_key, inclusive created_from or exclusive created_before (RFC3339, ledger created_at). Both identity filters together identify one accepted trigger; an empty list can mean the operator has not projected its run yet. source_name, source_namespace and source_kind come from the exact pinned revision joined on revision ID, tenant and source UID, including inactive revisions. They are null when that mapping is unavailable or inconsistent; current definitions never substitute for historical metadata.
       tags:
       - Instances
       parameters:
@@ -7347,6 +7907,17 @@ paths:
           - Canceled
           - CancelUnknown
           - ExecutionUnknown
+      - name: trigger
+        in: query
+        schema:
+          type: string
+          enum:
+          - Schedule
+          - Manual
+          - Retry
+          - Check
+          - Workflow
+          - Function
       - name: limit
         in: query
         schema:
@@ -7466,7 +8037,7 @@ paths:
     get:
       operationId: summarizeInstances
       summary: Summarize matching runs
-      description: Count the entire matching ledger, with the same tenant, phase, source_uid, occurrence_key and inclusive created_from/exclusive created_before filters as listInstances. Requires an ungrouped key. Returns total and counts by actual stored phase; no fixed time window or pagination applies.
+      description: Count the entire matching ledger, with the same tenant, phase, trigger, source_uid, occurrence_key and inclusive created_from/exclusive created_before filters as listInstances. Requires an ungrouped key. Returns total and counts by actual stored phase; no fixed time window or pagination applies.
       tags:
       - Instances
       parameters:
@@ -7500,6 +8071,17 @@ paths:
           - Canceled
           - CancelUnknown
           - ExecutionUnknown
+      - name: trigger
+        in: query
+        schema:
+          type: string
+          enum:
+          - Schedule
+          - Manual
+          - Retry
+          - Check
+          - Workflow
+          - Function
       - name: created_from
         in: query
         schema:
@@ -7618,7 +8200,7 @@ paths:
     get:
       operationId: getInstance
       summary: Get one run
-      description: "Get one run from the ledger by run id, with its full attempt trail in the same response. Answers \"did it run, how many times, and who triggered it\": the body carries phase, attempt, max_attempts and actor."
+      description: Read a Run and its full Attempt trail by ledger ID. Use the id returned by the run list. The phase reports the Run's current state. Succeeded, Failed and Canceled are terminal. Use an ungrouped credential. A recorded parent Workflow reference requires independent workflow:Get on its pinned Workflow revision. A recorded Check result reference requires independent checkrun:Get on that result. Set recorded_job=true to include the retained ScheduledJob definition if job:Get allows reading the Run's pinned revision.
       tags:
       - Instances
       parameters:
@@ -7634,6 +8216,10 @@ paths:
           type: integer
           format: int64
           minimum: 1
+      - name: recorded_job
+        in: query
+        schema:
+          type: boolean
       - name: tenant_id
         in: query
         schema:
@@ -7884,7 +8470,7 @@ paths:
     get:
       operationId: getInstanceAttemptLogs
       summary: Read bounded retained task logs
-      description: attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. Absence is not a durability promise.
+      description: attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. Absence is not a durability promise.
       tags:
       - Logs
       parameters:
@@ -7916,7 +8502,7 @@ paths:
         schema:
           type: integer
           format: int64
-          description: Maximum retained lines in the task-container snapshot; omitted or zero uses 200.
+          description: Number of lines to request from the end of the task container log (1 to 500). Omit this parameter or pass zero to use 200.
           minimum: 1
           maximum: 500
       - name: limit_bytes
@@ -7924,7 +8510,7 @@ paths:
         schema:
           type: integer
           format: int64
-          description: Maximum UTF-8 output bytes; omitted or zero uses 32768. Inspect truncated to detect a bounded result.
+          description: Maximum size of the UTF-8 snapshot in bytes (1 to 65536). Omit this parameter or pass zero to use 32768. Check truncated to see whether output was cut short.
           minimum: 1
           maximum: 65536
       responses:
@@ -8070,7 +8656,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -8203,8 +8789,8 @@ paths:
   /api/v1/instances/{run_id}/logs/archive:
     get:
       operationId: readinstanceExecutionArchive
-      summary: read durable execution logs
-      description: Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+      summary: Read archived logs for a Job Run
+      description: Read one page of retained records with the collection state and any known gaps. can_delete is present and true only when the caller has the independent DeleteLogs permission on the resolved archive resource. Filter by Attempt or text. Pass the returned next cursor as after to continue reading. If the archive reader fails, the API returns 503.
       tags:
       - Logs
       parameters:
@@ -8235,14 +8821,16 @@ paths:
         in: query
         schema:
           type: integer
+          description: Pass 0 or omit the parameter to use the default page size of 500 records.
           default: 500
-          minimum: 1
+          minimum: 0
           maximum: 1000
       - name: attempt
         in: query
         schema:
           type: integer
-          minimum: 1
+          description: Filter by Attempt number. Pass 0 or omit the parameter to include all Attempts.
+          minimum: 0
       - name: search
         in: query
         schema:
@@ -8250,7 +8838,7 @@ paths:
           maxLength: 256
       responses:
         "200":
-          description: Archive page, retained output export or cleanup receipt
+          description: Archive page with retained records, collection state, gaps, the next cursor and the caller's optional deletion capability
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8259,9 +8847,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Page"
+                $ref: "#/components/schemas/ArchivePageResponse"
         "400":
-          description: Invalid cursor or request
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8283,7 +8871,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Independent log permission denied
+          description: Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8294,7 +8882,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Archive not registered
+          description: The archive or its parent resource could not be found
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8358,8 +8946,8 @@ paths:
       x-orbitjob-permission: instance:ReadLogs
     delete:
       operationId: deleteinstanceExecutionArchive
-      summary: delete durable execution logs
-      description: Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+      summary: Request deletion of a Job Run log archive
+      description: Request cleanup of the entire archive for a completed execution, including every Attempt. Read filters and cursors cannot narrow the deletion. The API records the request and its audit event together. Cleanup runs asynchronously and preserves the execution summary.
       tags:
       - Logs
       parameters:
@@ -8380,34 +8968,11 @@ paths:
         schema:
           type: string
           description: Explicit target tenant for human members and platform credentials; required for tenant-scoped operations with a platform key. Tenant credentials may omit it or repeat their own tenant; selecting another tenant is forbidden. Explicit /tenants/{id}/... management routes use the path target instead. Conflicting body/query selectors are refused.
-      - name: after
-        in: query
-        schema:
-          type: integer
-          format: int64
-          minimum: 0
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          default: 500
-          minimum: 1
-          maximum: 1000
-      - name: attempt
-        in: query
-        schema:
-          type: integer
-          minimum: 1
-      - name: search
-        in: query
-        schema:
-          type: string
-          maxLength: 256
       - name: X-CSRF-Token
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -8415,7 +8980,7 @@ paths:
           description: Exact configured public origin. Required for browser credential/capability submissions and cookie-authenticated unsafe requests; browser clients set this header automatically.
       responses:
         "202":
-          description: Archive page, retained output export or cleanup receipt
+          description: Cleanup requested for the entire archive
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8425,8 +8990,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CleanupReceipt"
+              example:
+                state: requested
         "400":
-          description: Invalid cursor or request
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8448,7 +9015,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Independent log permission denied
+          description: Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8459,7 +9026,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Archive not registered
+          description: The archive or its parent resource could not be found
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8496,7 +9063,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "500":
-          description: Internal error, including unavailable authorization context or permission loading
+          description: The cleanup request could not be recorded, including when completion has not been recorded or cleanup was already requested
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8524,8 +9091,8 @@ paths:
   /api/v1/instances/{run_id}/logs/archive/download:
     get:
       operationId: downloadinstanceExecutionArchive
-      summary: download durable execution logs
-      description: Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+      summary: Download archived logs for a Job Run
+      description: Download retained records as plain text. The export starts after the supplied cursor and applies any Attempt and text filters across pages. The limit controls the size of each page. If the first page cannot be read, the API returns 503. After the download starts, inspect the file for output gaps and the final export marker.
       tags:
       - Logs
       parameters:
@@ -8556,14 +9123,16 @@ paths:
         in: query
         schema:
           type: integer
+          description: Pass 0 or omit the parameter to use the default page size of 500 records.
           default: 500
-          minimum: 1
+          minimum: 0
           maximum: 1000
       - name: attempt
         in: query
         schema:
           type: integer
-          minimum: 1
+          description: Filter by Attempt number. Pass 0 or omit the parameter to include all Attempts.
+          minimum: 0
       - name: search
         in: query
         schema:
@@ -8571,7 +9140,7 @@ paths:
           maxLength: 256
       responses:
         "200":
-          description: Archive page, retained output export or cleanup receipt
+          description: Plain-text export of retained records with collection status and gap markers
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8582,7 +9151,7 @@ paths:
               schema:
                 type: string
         "400":
-          description: Invalid cursor or request
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8604,7 +9173,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Independent log permission denied
+          description: Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8615,7 +9184,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Archive not registered
+          description: The archive or its parent resource could not be found
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -8681,7 +9250,7 @@ paths:
     get:
       operationId: listJobs
       summary: List job definitions
-      description: List active ScheduledJob projections in the tenant (source_kind=kubernetes). Function, Workflow and Check projections use their dedicated APIs. Search is a case-insensitive literal substring of name or namespace; namespace and source_uid are exact predicates. Kind isolation and all filters apply before pagination. ScheduledJob authoring uses the separate typed definition apply routes. limit defaults to 50 when omitted.
+      description: List active ScheduledJob projections in the tenant (source_kind=kubernetes). Function, Workflow and Check projections use their dedicated APIs. Search is a case-insensitive literal substring of name or namespace; namespace and source_uid are exact predicates. Use schedule=with for definitions with a configured schedule, including suspended definitions, and schedule=without for definitions without a schedule. Kind isolation and all filters apply before pagination. ScheduledJob authoring uses the separate typed definition apply routes. limit defaults to 50 when omitted.
       tags:
       - Jobs
       parameters:
@@ -8705,6 +9274,13 @@ paths:
         schema:
           type: string
           maxLength: 128
+      - name: schedule
+        in: query
+        schema:
+          type: string
+          enum:
+          - with
+          - without
       - name: tenant_id
         in: query
         schema:
@@ -8826,7 +9402,7 @@ paths:
     get:
       operationId: getJob
       summary: Get one job definition
-      description: "Get the active ScheduledJob revision by revision id. Function, Workflow, Check and inactive revisions return not found. The revision is immutable: a later edit makes a new revision active."
+      description: "Get the active ScheduledJob revision by revision id. Function, Workflow, Check and inactive revisions return not found. The revision is immutable: a later edit makes a new revision active. Set schedule_preview=true to include upcoming UTC calendar times when the saved schedule supports them. Calendar times do not predict admission or execution."
       tags:
       - Jobs
       parameters:
@@ -8849,6 +9425,10 @@ paths:
           description: Explicit target tenant for human members and platform credentials; required for tenant-scoped operations with a platform key. Tenant credentials may omit it or repeat their own tenant; selecting another tenant is forbidden. Explicit /tenants/{id}/... management routes use the path target instead. Conflicting body/query selectors are refused.
           minLength: 26
           maxLength: 26
+      - name: schedule_preview
+        in: query
+        schema:
+          type: boolean
       responses:
         "200":
           description: Job detail
@@ -8961,7 +9541,7 @@ paths:
     get:
       operationId: getjobExecutionControls
       summary: get source execution controls
-      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
       tags:
       - Execution controls
       parameters:
@@ -9104,7 +9684,7 @@ paths:
     patch:
       operationId: updatejobExecutionControls
       summary: update source execution controls
-      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
       tags:
       - Execution controls
       parameters:
@@ -9129,7 +9709,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -9261,10 +9841,154 @@ paths:
       - ConsoleSession: []
       x-orbitjob-permission: job:ManageExecution
   /api/v1/jobs/{id}/trigger:
+    get:
+      operationId: getJobTrigger
+      summary: Recover a retained manual trigger identity
+      description: Read the retained ledger identity using the original Job revision id, source_uid, tenant and X-OrbitJob-Idempotency-Key. Use the same authenticated principal and an ungrouped credential. The exact match can identify an inactive revision. A 404 leaves the request unconfirmed, including before the ledger stores it or after the evidence is pruned. This request never publishes work. Use instance:List to read the execution outcome with the returned identity.
+      tags:
+      - Jobs
+      parameters:
+      - name: X-Trace-ID
+        in: header
+        schema:
+          type: string
+          maxLength: 128
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      - name: source_uid
+        in: query
+        required: true
+        schema:
+          type: string
+          maxLength: 256
+      - name: X-OrbitJob-Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 128
+      - name: tenant_id
+        in: query
+        schema:
+          type: string
+          description: Explicit target tenant for human members and platform credentials; required for tenant-scoped operations with a platform key. Tenant credentials may omit it or repeat their own tenant; selecting another tenant is forbidden. Explicit /tenants/{id}/... management routes use the path target instead. Conflicting body/query selectors are refused.
+      responses:
+        "200":
+          description: Retained trigger identity
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TriggerLookupResult"
+        "400":
+          description: Malformed request or invalid input; inspect error.code, error.message and optional error.field
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Matching retained trigger unconfirmed
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: Request body exceeds the shared 1 MiB limit
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limit exceeded
+          headers:
+            Retry-After:
+              description: Minimum seconds until the request may be retried (default 1)
+              schema:
+                type: string
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal error, including unavailable authorization context or permission loading
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Authentication, authorization or operation dependency unavailable; retain the original write identity
+          headers:
+            X-Trace-ID:
+              description: Trace identifier echoed back to clients. Generated when request does not provide one.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      security:
+      - APIKey: []
+      - ConsoleSession: []
+      x-orbitjob-permission: job:Trigger
     post:
       operationId: triggerJob
       summary: Trigger a manual run
-      description: Publish a JobRun custom resource for a manual execution. The operator writes the run row together with its audit trail and records the calling credential as the run's actor, so "who triggered it" is answerable after the fact. Use the X-OrbitJob-Idempotency-Key header to prevent duplicate triggers.
+      description: Publish a JobRun for the selected active job revision. The receipt identifies the requested resource. The Operator records the authenticated actor when it admits the Run into the ledger. To find the ledger ID, list runs with the job's source_uid and the receipt's occurrence_key. Use an ungrouped credential.
       tags:
       - Jobs
       parameters:
@@ -9284,12 +10008,13 @@ paths:
         in: header
         schema:
           type: string
+          description: Generate one key per intended execution. On retry, keep the same key, active revision, tenant and authenticated principal. The service trims the value and accepts up to 128 bytes after trimming. Omitting it gives each request a fresh occurrence identity. Reconciliation depends on retained identities.
           maxLength: 128
       - name: X-CSRF-Token
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -9302,7 +10027,7 @@ paths:
           description: Explicit target tenant for human members and platform credentials; required for tenant-scoped operations with a platform key. Tenant credentials may omit it or repeat their own tenant; selecting another tenant is forbidden. Explicit /tenants/{id}/... management routes use the path target instead. Conflicting body/query selectors are refused.
       responses:
         "200":
-          description: Existing run returned for idempotent trigger
+          description: Existing JobRun reconciled
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -9313,7 +10038,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/TriggerResult"
         "201":
-          description: Created run
+          description: JobRun created
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -9323,6 +10048,13 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TriggerResult"
+              example:
+                namespace: workloads
+                name: invoice-check-fbefe28332774a158c30630eb1249157168bff50a1a705b9b3728b3cd25986ee
+                occurrence_key: fbefe28332774a158c30630eb1249157168bff50a1a705b9b3728b3cd25986ee
+                trigger: Manual
+                phase: ""
+                created: true
         "400":
           description: Invalid request
           headers:
@@ -9368,7 +10100,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: Definition is suspended
+          description: Definition suspended or trigger identity conflicts
           headers:
             X-Trace-ID:
               description: Trace identifier echoed back to clients. Generated when request does not provide one.
@@ -9561,7 +10293,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -9821,7 +10553,7 @@ paths:
     delete:
       operationId: deletePolicy
       summary: Delete one policy
-      description: Delete a policy the caller's tenant owns. Platform presets are never deletable, and a policy still bound to a key is refused rather than cascaded.
+      description: Delete a policy the caller's tenant owns. Platform presets are immutable. API key bindings and workspace membership policy assignments or permission boundaries prevent deletion.
       tags:
       - Policies
       parameters:
@@ -9840,7 +10572,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -10097,7 +10829,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -10374,7 +11106,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -10501,7 +11233,7 @@ paths:
     get:
       operationId: getSLI
       summary: Get one SLI
-      description: Get one service level indicator by id.
+      description: Get one service level indicator by id. can_delete is true only when the caller has sli:Delete on this indicator's resolved tenant and resource group.
       tags:
       - SLIs
       parameters:
@@ -10660,7 +11392,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -11201,7 +11933,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -11484,7 +12216,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -11754,7 +12486,7 @@ paths:
     get:
       operationId: listSLOBudgets
       summary: List SLO budget history
-      description: List error budget history entries for one SLO. Authorization uses that SLO's actual resource group and ID before reading the history or count. Group-specific Deny remains effective; another credential group reads the parent as not found.
+      description: List error budget history entries for one SLO. Use budget_id to read an exact retained budget window by its history item's ID. Omit offset for an exact lookup. Authorization uses that SLO's actual resource group and ID before reading the history or count. Group-specific Deny remains effective; another credential group reads the parent as not found.
       tags:
       - SLO Budgets
       parameters:
@@ -11768,6 +12500,12 @@ paths:
         schema:
           type: string
           description: Explicit target tenant for human members and platform credentials; required for tenant-scoped operations with a platform key. Tenant credentials may omit it or repeat their own tenant; selecting another tenant is forbidden. Explicit /tenants/{id}/... management routes use the path target instead. Conflicting body/query selectors are refused.
+      - name: budget_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
       - name: limit
         in: query
         schema:
@@ -11927,7 +12665,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -12091,7 +12829,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -12368,7 +13106,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -12621,7 +13359,7 @@ paths:
     get:
       operationId: listAPIKeys
       summary: List API keys
-      description: List API keys for a tenant. Full keys and hashes are never exposed.
+      description: List API keys for a tenant with references to their saved policy bindings, permission boundary and resource group. A group-bound caller receives binding references only for keys in its own group. Policy documents and group names require separate authorization. Full keys and hashes are never exposed.
       tags:
       - API Keys
       parameters:
@@ -12755,7 +13493,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -13016,7 +13754,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -13296,7 +14034,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -13571,7 +14309,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -13828,7 +14566,7 @@ paths:
     get:
       operationId: getworkflowExecutionControls
       summary: get source execution controls
-      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
       tags:
       - Execution controls
       parameters:
@@ -13971,7 +14709,7 @@ paths:
     patch:
       operationId: updateworkflowExecutionControls
       summary: update source execution controls
-      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+      description: Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
       tags:
       - Execution controls
       parameters:
@@ -13996,7 +14734,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -14131,7 +14869,7 @@ paths:
     get:
       operationId: listWorkflowRuns
       summary: List workflow runs
-      description: "List one workflow's runs from the workflow ledger, ordered by created_at DESC then id DESC. The parent revision may be inactive; tenant and original source UID still define the authorized history. Supports inclusive created_from/exclusive created_before RFC3339 bounds before offset/limit pagination. Each entry carries the workflow-level phase -- the DAG's lifecycle, not any single step's -- its trigger, and the actor that asked for it."
+      description: List one workflow's runs from the workflow ledger, ordered by created_at DESC then id DESC. The parent revision may be inactive; tenant and original source UID still define the authorized history. Filter by exact occurrence_key from an accepted trigger receipt or by inclusive created_from and exclusive created_before RFC3339 bounds before offset/limit pagination. When an exact manual occurrence has no ledger row and the query has no time bounds or offset, request_status can describe the Kubernetes request as present, not_observed, or unavailable. A present request can report a stable blocking_reason. These observations do not confirm execution, absence, or cancellation. Each ledger entry carries the workflow-level phase, trigger, and actor.
       tags:
       - Workflows
       parameters:
@@ -14152,6 +14890,11 @@ paths:
           type: string
           format: date-time
           description: RFC3339 timestamp with timezone and at most nine fractional digits. created_from is inclusive; created_before is exclusive.
+      - name: occurrence_key
+        in: query
+        schema:
+          type: string
+          maxLength: 64
       - name: id
         in: path
         required: true
@@ -14315,7 +15058,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -14627,7 +15370,7 @@ paths:
         in: header
         schema:
           type: string
-          description: Required on cookie-authenticated unsafe requests. Obtain this session binding from GET /api/v1/auth/session; never persist it with API keys. Bearer automation requests do not require it.
+          description: For a write authenticated by a session cookie, send the CSRF token from GET /api/v1/auth/session. Keep it with that session. Bearer API key requests do not need this header.
       - name: Origin
         in: header
         schema:
@@ -14973,6 +15716,22 @@ components:
       required:
       - code
       - message
+    APIKeyAccess:
+      type: object
+      properties:
+        boundary_policy_id:
+          type: string
+          description: ID of the permission boundary, when assigned.
+        policy_ids:
+          type: array
+          description: IDs of attached policies. An empty list confirms that the key has no attached policies.
+          items:
+            type: string
+        resource_group_id:
+          type: string
+          description: ID of the resource-group restriction, when assigned.
+      required:
+      - policy_ids
     APIKeyCreateResult:
       type: object
       properties:
@@ -14995,6 +15754,10 @@ components:
     APIKeyListItem:
       type: object
       properties:
+        access:
+          $ref: "#/components/schemas/APIKeyAccess"
+          description: Saved bindings, when supported by the Admin API and visible within the caller's resource-group scope.
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -15053,6 +15816,33 @@ components:
       required:
       - token
       additionalProperties: false
+    AddMemberRequest:
+      type: object
+      properties:
+        boundary_policy_id:
+          type: string
+          description: Optional boundary policy ID. An empty value inherits the caller's membership boundary; delegated grants must preserve that boundary.
+        policy_ids:
+          type: array
+          description: Optional explicit policy IDs. Omitted or empty uses the selected role's preset; the resulting grant must be contained within the caller's effective permissions.
+          items:
+            type: string
+        role:
+          type: string
+          enum:
+          - admin
+          - operator
+          - viewer
+        tenant_id:
+          type: string
+        username:
+          type: string
+          description: Account username, normalized by trimming surrounding whitespace and converting to lowercase. The normalized value must match [a-z0-9][a-z0-9._-]{2,63} (3 to 64 ASCII characters). Use the username of an existing active account.
+      required:
+      - tenant_id
+      - role
+      - username
+      additionalProperties: false
     AlertListResponse:
       type: object
       properties:
@@ -15098,6 +15888,54 @@ components:
       - request_id
       - spec_json
       additionalProperties: false
+    ArchivePageResponse:
+      type: object
+      properties:
+        can_delete:
+          type: boolean
+        gaps:
+          type: array
+          items:
+            $ref: "#/components/schemas/Gap"
+        has_more:
+          type: boolean
+        limit_bytes:
+          type: integer
+          format: int64
+        next:
+          type: integer
+          format: int64
+        outcome:
+          type: string
+        output_bytes:
+          type: integer
+          format: int64
+        protected_until:
+          type: string
+          format: date-time
+          nullable: true
+        reason:
+          type: string
+        records:
+          type: array
+          items:
+            $ref: "#/components/schemas/Record"
+        retained_bytes:
+          type: integer
+          format: int64
+        state:
+          type: string
+      required:
+      - state
+      - reason
+      - outcome
+      - records
+      - gaps
+      - next
+      - has_more
+      - output_bytes
+      - retained_bytes
+      - limit_bytes
     AssertionRule:
       type: object
       properties:
@@ -15145,9 +15983,11 @@ components:
       - phase
     AttemptItem:
       type: object
+      description: One recorded Attempt of a Run. Each Attempt owns at most one Kubernetes Job identity.
       properties:
         attempt_number:
           type: integer
+          description: Attempt ordinal within the parent Run, starting at one.
         completed_at:
           type: string
           format: date-time
@@ -15167,8 +16007,10 @@ components:
           format: int64
         kubernetes_job_name:
           type: string
+          description: Kubernetes Job name assigned to the Attempt.
         kubernetes_job_uid:
           type: string
+          description: Observed Kubernetes Job UID when available. A replacement Job can reuse a name with a different UID.
           nullable: true
         observed_resource_version:
           type: string
@@ -15178,13 +16020,20 @@ components:
           nullable: true
         phase:
           type: string
+          description: Attempt state. Consult the parent Run for the overall execution outcome.
         run_id:
           type: integer
           format: int64
+          description: Numeric ledger ID of the parent Run.
         started_at:
           type: string
           format: date-time
           nullable: true
+        worker_nodes:
+          type: array
+          description: Distinct Kubernetes nodes observed in retained Pod termination evidence for this Attempt. Omitted when placement was not recorded.
+          items:
+            type: string
       required:
       - id
       - run_id
@@ -15360,6 +16209,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CheckListItem"
+        resource_group_id:
+          type: string
       required:
       - items
     CheckRunListResponse:
@@ -15386,6 +16237,11 @@ components:
         evaluation_result:
           type: object
           additionalProperties: true
+        execution_run_id:
+          type: integer
+          format: int64
+          description: Ledger ID of the exact retained Run for this result, when independently readable by the caller.
+          nullable: true
         finished_at:
           type: string
           format: date-time
@@ -15396,6 +16252,9 @@ components:
         output:
           type: object
           additionalProperties: true
+        recorded_probe:
+          $ref: "#/components/schemas/RecordedProbe"
+          nullable: true
         run_id:
           type: string
         scheduled_at:
@@ -15826,6 +16685,32 @@ components:
           type: boolean
       required:
       - deleted
+    DirectoryUser:
+      type: object
+      properties:
+        created_at:
+          type: string
+          format: date-time
+        display_name:
+          type: string
+        id:
+          type: string
+        installation_admin:
+          type: boolean
+        password_setup_pending:
+          type: boolean
+          nullable: true
+        status:
+          type: string
+        username:
+          type: string
+      required:
+      - id
+      - username
+      - display_name
+      - status
+      - installation_admin
+      - created_at
     Document:
       type: object
       properties:
@@ -16046,6 +16931,10 @@ components:
         created_at:
           type: string
           format: date-time
+        definition_version:
+          type: integer
+          format: int64
+          nullable: true
         duration_ms:
           type: integer
           nullable: true
@@ -16064,6 +16953,13 @@ components:
           nullable: true
         occurrence_key:
           type: string
+          nullable: true
+        recorded_inputs:
+          $ref: "#/components/schemas/RecordedInputs"
+          nullable: true
+        revision_id:
+          type: integer
+          format: int64
           nullable: true
         run_id:
           type: string
@@ -16139,6 +17035,9 @@ components:
           type: integer
         schedule:
           type: string
+        schedule_preview:
+          $ref: "#/components/schemas/SchedulePreview"
+          nullable: true
         schedule_summary:
           type: string
         source_mode:
@@ -16252,7 +17151,7 @@ components:
       properties:
         boundary_policy_id:
           type: string
-          description: Optional boundary policy ID. An empty value inherits the inviting administrator's membership boundary; delegated grants must preserve that boundary.
+          description: Optional boundary policy ID. An empty value inherits the caller's membership boundary; delegated grants must preserve that boundary.
         policy_ids:
           type: array
           description: Optional explicit policy IDs. Omitted or empty uses the selected role's preset; the resulting grant must be contained within the caller's effective permissions.
@@ -16368,6 +17267,9 @@ components:
             type: string
         image:
           type: string
+        resources:
+          $ref: "#/components/schemas/Resources"
+          nullable: true
       required:
       - image
       - backoff_limit
@@ -16449,6 +17351,9 @@ components:
           format: int64
         reason:
           type: string
+        scheduling:
+          $ref: "#/components/schemas/PodScheduling"
+          nullable: true
         state:
           type: string
         tail_lines:
@@ -16467,11 +17372,72 @@ components:
       - attempt
       - container
       - reason
+    MemberAccessEvent:
+      type: object
+      properties:
+        actor_username:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        id:
+          type: string
+        recorded_access:
+          type: boolean
+        role:
+          type: string
+        status:
+          type: string
+      required:
+      - id
+      - created_at
+      - recorded_access
+    MemberAccessHistory:
+      type: object
+      properties:
+        has_more:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberAccessEvent"
+      required:
+      - items
+      - has_more
+    MemberAccessSnapshot:
+      type: object
+      properties:
+        boundary_policy_id:
+          type: string
+        policy_ids:
+          type: array
+          items:
+            type: string
+        role:
+          type: string
+          enum:
+          - admin
+          - operator
+          - viewer
+        status:
+          type: string
+          enum:
+          - active
+          - disabled
+      required:
+      - role
+      - status
+      - policy_ids
+      additionalProperties: false
     MemberChangeRequest:
       type: object
       properties:
         boundary_policy_id:
           type: string
+          nullable: true
+        expected_access:
+          $ref: "#/components/schemas/MemberAccessSnapshot"
+          description: Optional member snapshot from the time the editor opened. The role, status, policy set and boundary must match the current membership.
           nullable: true
         policy_ids:
           type: array
@@ -16566,52 +17532,6 @@ components:
       - expires_at
       - created_at
       - updated_at
-    Page:
-      type: object
-      properties:
-        gaps:
-          type: array
-          items:
-            $ref: "#/components/schemas/Gap"
-        has_more:
-          type: boolean
-        limit_bytes:
-          type: integer
-          format: int64
-        next:
-          type: integer
-          format: int64
-        outcome:
-          type: string
-        output_bytes:
-          type: integer
-          format: int64
-        protected_until:
-          type: string
-          format: date-time
-          nullable: true
-        reason:
-          type: string
-        records:
-          type: array
-          items:
-            $ref: "#/components/schemas/Record"
-        retained_bytes:
-          type: integer
-          format: int64
-        state:
-          type: string
-      required:
-      - state
-      - reason
-      - outcome
-      - records
-      - gaps
-      - next
-      - has_more
-      - output_bytes
-      - retained_bytes
-      - limit_bytes
     PasswordChangeRequest:
       type: object
       properties:
@@ -16637,6 +17557,23 @@ components:
       required:
       - password
       additionalProperties: false
+    PasswordResetLink:
+      type: object
+      properties:
+        expires_at:
+          type: string
+          format: date-time
+        id:
+          type: string
+        password_setup_pending:
+          type: boolean
+          nullable: true
+        token:
+          type: string
+      required:
+      - token
+      - expires_at
+      - id
     PasswordResetRequest:
       type: object
       properties:
@@ -16644,6 +17581,23 @@ components:
           type: string
           description: Optional compatibility field. Password reset issuance requires installation administrator authority regardless of this value.
       additionalProperties: false
+    PodScheduling:
+      type: object
+      properties:
+        last_transition:
+          type: string
+          format: date-time
+          nullable: true
+        message:
+          type: string
+        pod_name:
+          type: string
+        reason:
+          type: string
+      required:
+      - pod_name
+      - reason
+      - message
     PolicyCreateResult:
       type: object
       properties:
@@ -16733,6 +17687,29 @@ components:
       - effect
       - action
       - resource
+    ProvisionAccountRequest:
+      type: object
+      properties:
+        display_name:
+          type: string
+          description: Display name encoded as valid UTF-8, with at most 128 Unicode code points.
+          maxLength: 128
+        username:
+          type: string
+          description: Account username, normalized by trimming surrounding whitespace and converting to lowercase. The normalized value must match [a-z0-9][a-z0-9._-]{2,63} (3 to 64 ASCII characters).
+      required:
+      - username
+      additionalProperties: false
+    ProvisionedAccount:
+      type: object
+      properties:
+        password_setup:
+          $ref: "#/components/schemas/Capability"
+        user:
+          $ref: "#/components/schemas/User"
+      required:
+      - user
+      - password_setup
     Record:
       type: object
       properties:
@@ -16782,6 +17759,44 @@ components:
       - container
       - restart
       - text
+    RecordedInputs:
+      type: object
+      properties:
+        args:
+          type: array
+          items:
+            type: string
+        command:
+          type: array
+          items:
+            type: string
+        image:
+          type: string
+      required:
+      - image
+      - command
+      - args
+    RecordedProbe:
+      type: object
+      properties:
+        check_version:
+          type: integer
+          format: int64
+        expected_status:
+          type: integer
+        method:
+          type: string
+        revision_id:
+          type: integer
+          format: int64
+        timeout_seconds:
+          type: integer
+      required:
+      - revision_id
+      - check_version
+      - method
+      - expected_status
+      - timeout_seconds
     RenameAPIKeyRequest:
       type: object
       properties:
@@ -16875,6 +17890,9 @@ components:
           type: string
         resource_version:
           type: string
+        schedule_preview:
+          $ref: "#/components/schemas/SchedulePreview"
+          nullable: true
         spec_json:
           type: string
         state:
@@ -16894,6 +17912,7 @@ components:
       - last_manifest_digest
     RunGetItem:
       type: object
+      description: Run recorded in the execution ledger.
       properties:
         actor:
           type: string
@@ -16903,6 +17922,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AttemptItem"
+        check_result_id:
+          type: integer
+          format: int64
+          description: Exact retained Check result ID for this occurrence, when recorded and independently readable by the caller.
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -16913,11 +17937,23 @@ components:
           type: integer
         occurrence_key:
           type: string
+        parent_workflow:
+          $ref: "#/components/schemas/WorkflowRunReference"
+          description: Exact parent Workflow run and pinned revision, when recorded and independently readable by the caller.
+          nullable: true
         phase:
           type: string
+        recorded_job:
+          $ref: "#/components/schemas/GetItem"
+          description: Retained ScheduledJob definition pinned by the Run, when requested and independently readable by the caller.
+          nullable: true
         revision_id:
           type: integer
           format: int64
+        scheduled_for:
+          type: string
+          format: date-time
+          nullable: true
         source_uid:
           type: string
         tenant_id:
@@ -16943,26 +17979,39 @@ components:
       - attempts
     RunListItem:
       type: object
+      description: Run recorded in the execution ledger.
       properties:
         actor:
           type: string
+          description: Recorded initiating principal or controller identity.
         attempt:
           type: integer
+          description: Current Attempt number. Zero means the Run has yet to allocate an Attempt.
         created_at:
           type: string
           format: date-time
         id:
           type: integer
           format: int64
+          description: Exact numeric ledger ID for run detail, cancellation and log queries.
         max_attempts:
           type: integer
+          description: Maximum Attempts allowed for this Run, including the first.
         occurrence_key:
           type: string
+          description: Execution occurrence identity. For manual JobRuns, this matches the trigger receipt.
         phase:
           type: string
+          description: Current ledger phase. Succeeded, Failed and Canceled are terminal.
         revision_id:
           type: integer
           format: int64
+          description: Exact numeric ID of the definition revision pinned by the Run.
+        scheduled_for:
+          type: string
+          format: date-time
+          description: Planned occurrence instant recorded in the execution ledger. Omitted when the ledger has no scheduled instant, including manual starts and older rows.
+          nullable: true
         source_kind:
           type: string
           nullable: true
@@ -16974,6 +18023,7 @@ components:
           nullable: true
         source_uid:
           type: string
+          description: Stable source identity across definition revisions.
         tenant_id:
           type: string
         trigger:
@@ -17003,6 +18053,23 @@ components:
             $ref: "#/components/schemas/RunListItem"
       required:
       - items
+    SchedulePreview:
+      type: object
+      properties:
+        calculated_at:
+          type: string
+          format: date-time
+        time_zone:
+          type: string
+        upcoming:
+          type: array
+          items:
+            type: string
+            format: date-time
+      required:
+      - time_zone
+      - calculated_at
+      - upcoming
     SessionListItem:
       type: object
       properties:
@@ -17050,6 +18117,8 @@ components:
           type: string
           format: date-time
           nullable: true
+        recovery_contact:
+          type: string
         user:
           $ref: "#/components/schemas/User"
           nullable: true
@@ -17126,8 +18195,12 @@ components:
     SliGetItem:
       type: object
       properties:
+        active_from:
+          type: string
         aggregation:
           type: string
+        can_delete:
+          type: boolean
         created_at:
           type: string
         description:
@@ -17413,6 +18486,10 @@ components:
           type: number
         burn_rate:
           type: number
+        evaluated_at:
+          type: string
+        evaluation_reason:
+          type: string
         status:
           type: string
         version:
@@ -17441,6 +18518,13 @@ components:
           type: number
         burn_rate:
           type: number
+        evaluated_at:
+          type: string
+        evaluation_reason:
+          type: string
+        id:
+          type: integer
+          format: int64
         status:
           type: string
         window_end:
@@ -17455,6 +18539,16 @@ components:
       - budget_remaining
       - burn_rate
       - status
+    SourceControlPermission:
+      type: object
+      properties:
+        action:
+          type: string
+        resource:
+          type: string
+      required:
+      - action
+      - resource
     SourceControlResponse:
       type: object
       properties:
@@ -17464,6 +18558,9 @@ components:
           type: boolean
         execution_paused:
           type: boolean
+        manage_permission:
+          $ref: "#/components/schemas/SourceControlPermission"
+          nullable: true
         schedule_paused:
           type: boolean
         source_mode:
@@ -17615,21 +18712,42 @@ components:
             $ref: "#/components/schemas/TenantListItem"
       required:
       - items
+    TriggerLookupResult:
+      type: object
+      properties:
+        occurrence_key:
+          type: string
+        revision_id:
+          type: integer
+          format: int64
+        source_uid:
+          type: string
+      required:
+      - revision_id
+      - source_uid
+      - occurrence_key
     TriggerResult:
       type: object
+      description: Receipt for a manual JobRun publication. Correlate it with the execution ledger after Operator admission.
       properties:
         created:
           type: boolean
+          description: True for a new JobRun (201), false when an existing JobRun is reconciled (200).
         name:
           type: string
+          description: Kubernetes name of the JobRun in that namespace.
         namespace:
           type: string
+          description: Kubernetes namespace of the JobRun.
         occurrence_key:
           type: string
+          description: Match this value and the selected job's source_uid in GET /api/v1/instances to obtain the ledger ID.
         phase:
           type: string
+          description: JobRun phase at response time. It can be empty before Operator observation.
         trigger:
           type: string
+          description: Execution origin. This endpoint returns Manual.
       required:
       - namespace
       - name
@@ -17757,7 +18875,7 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/User"
+            $ref: "#/components/schemas/DirectoryUser"
       required:
       - items
     VersionRequest:
@@ -17903,6 +19021,15 @@ components:
             $ref: "#/components/schemas/WorkflowListItem"
       required:
       - items
+    WorkflowRequestStatus:
+      type: object
+      properties:
+        blocking_reason:
+          type: string
+        state:
+          type: string
+      required:
+      - state
     WorkflowRuleItem:
       type: object
       properties:
@@ -18039,8 +19166,25 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/WorkflowRunItem"
+        request_status:
+          $ref: "#/components/schemas/WorkflowRequestStatus"
+          nullable: true
       required:
       - items
+    WorkflowRunReference:
+      type: object
+      properties:
+        revision_id:
+          type: integer
+          format: int64
+          description: Pinned Workflow revision ID for the parent run detail route.
+        run_id:
+          type: integer
+          format: int64
+          description: Ledger ID of the original parent Workflow run.
+      required:
+      - run_id
+      - revision_id
     WorkflowSchedulePreviewRequest:
       type: object
       properties:

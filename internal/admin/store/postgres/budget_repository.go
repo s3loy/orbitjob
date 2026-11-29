@@ -59,8 +59,14 @@ func (r *BudgetReadRepository) GetCurrent(ctx context.Context, tenantID, resourc
 	return budget, nil
 }
 
-// ListHistory retrieves historical budgets for an SLO.
-func (r *BudgetReadRepository) ListHistory(ctx context.Context, tenantID, resourceGroupID string, sloID int64, limit, offset int) ([]slo.Budget, int64, error) {
+const budgetHistoryScope = `
+	WHERE tenant_id = $1 AND slo_id = $2
+	  AND ($3::text IS NULL OR EXISTS (
+	    SELECT 1 FROM slos s WHERE s.tenant_id = $1 AND s.id = budgets.slo_id AND s.resource_group_id = $3))
+	  AND ($4::bigint IS NULL OR id = $4)`
+
+// ListHistory retrieves retained budgets for an SLO, optionally selecting one row by ID.
+func (r *BudgetReadRepository) ListHistory(ctx context.Context, tenantID, resourceGroupID string, sloID int64, limit, offset int, budgetID *int64) ([]slo.Budget, int64, error) {
 	tx, err := WithTenant(ctx, r.db, tenantID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("begin budget list tx: %w", err)
@@ -68,23 +74,17 @@ func (r *BudgetReadRepository) ListHistory(ctx context.Context, tenantID, resour
 	defer func() { _ = tx.Rollback() }()
 
 	var total int64
-	if err = tx.QueryRowContext(ctx, `
-			SELECT COUNT(*) FROM budgets WHERE tenant_id = $1 AND slo_id = $2
-              AND ($3::text IS NULL OR EXISTS (
-                SELECT 1 FROM slos s WHERE s.tenant_id = $1 AND s.id = budgets.slo_id AND s.resource_group_id = $3))
-		`, tenantID, sloID, nullableGroup(resourceGroupID)).Scan(&total); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM budgets`+budgetHistoryScope,
+		tenantID, sloID, nullableGroup(resourceGroupID), budgetID).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count budgets: %w", err)
 	}
 
 	rows, err := tx.QueryContext(ctx, `
 			SELECT id, tenant_id, slo_id, window_start, window_end, budget_total, budget_consumed, budget_remaining, burn_rate, status, version,evaluated_at,last_event_at,last_sample_at,statistics_semantics,evaluation_reason
-			FROM budgets
-			WHERE tenant_id = $1 AND slo_id = $2
-              AND ($3::text IS NULL OR EXISTS (
-                SELECT 1 FROM slos s WHERE s.tenant_id = $1 AND s.id = budgets.slo_id AND s.resource_group_id = $3))
+			FROM budgets`+budgetHistoryScope+`
 			ORDER BY window_start DESC
-			LIMIT $4 OFFSET $5
-		`, tenantID, sloID, nullableGroup(resourceGroupID), limit, offset)
+			LIMIT $5 OFFSET $6
+		`, tenantID, sloID, nullableGroup(resourceGroupID), budgetID, limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list budgets: %w", err)
 	}

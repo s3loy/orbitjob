@@ -42,6 +42,8 @@ type ListInput struct {
 	TenantID      string
 	// Phase narrows the list to one run lifecycle phase. Empty lists every phase.
 	Phase string
+	// Trigger narrows the ledger to one recorded origin.
+	Trigger string
 	// SourceUID and OccurrenceKey are independent exact filters. Together
 	// they identify the occurrence published by an accepted manual trigger.
 	SourceUID     string
@@ -76,6 +78,12 @@ func NormalizeListInput(in ListInput) (ListInput, error) {
 		if _, ok := listablePhases[phase]; !ok {
 			return ListInput{}, validation.New("phase", "is not a known run phase")
 		}
+	}
+	trigger := strings.TrimSpace(in.Trigger)
+	switch jobrun.Trigger(trigger) {
+	case "", jobrun.Schedule, jobrun.Manual, jobrun.Retry, jobrun.Check, jobrun.Workflow, jobrun.Function:
+	default:
+		return ListInput{}, validation.New("trigger", "is not a known run trigger")
 	}
 
 	for _, filter := range []struct {
@@ -112,6 +120,7 @@ func NormalizeListInput(in ListInput) (ListInput, error) {
 		CreatedFrom: from, CreatedBefore: before,
 		TenantID:        tenantID,
 		Phase:           phase,
+		Trigger:         trigger,
 		SourceUID:       in.SourceUID,
 		OccurrenceKey:   in.OccurrenceKey,
 		ResourceGroupID: in.ResourceGroupID,

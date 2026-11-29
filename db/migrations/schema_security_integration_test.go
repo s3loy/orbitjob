@@ -15,6 +15,9 @@ import (
 var migrationAlphaID = scan.GenerateID()
 var migrationBetaID = scan.GenerateID()
 
+// The migrated schema contains five original and three workspace access presets.
+const seededPlatformPresetCount = 8
+
 // These tests connect as the deployment roles and observe the schema's effect on
 // real rows. The catalog tests say RLS is enabled; these say what it does.
 
@@ -169,8 +172,8 @@ func TestPlatformPresetsAreReadOnlyAcrossTenants(t *testing.T) {
 			t.Fatalf("set tenant context: %v", err)
 		}
 
-		if n := countAs(t, ctx, conn, `SELECT count(*) FROM policies WHERE tenant_id IS NULL`); n != 5 {
-			t.Fatalf("alpha reads %d platform presets, want 5", n)
+		if n := countAs(t, ctx, conn, `SELECT count(*) FROM policies WHERE tenant_id IS NULL`); n != seededPlatformPresetCount {
+			t.Fatalf("alpha reads %d platform presets, want %d", n, seededPlatformPresetCount)
 		}
 
 		res, err := conn.ExecContext(ctx, `UPDATE policies SET name = 'HACKED' WHERE tenant_id IS NULL`)

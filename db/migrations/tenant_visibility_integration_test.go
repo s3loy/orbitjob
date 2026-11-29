@@ -25,8 +25,7 @@ var visAlphaID = scan.GenerateID()
 var visBetaID = scan.GenerateID()
 
 const (
-	// The preset key_policies binds to; the baseline seeds three platform
-	// policies with fixed CHAR(26) ids.
+	// The preset key_policies binds to has a fixed CHAR(26) id.
 	visAdminPolicyID = "00000000000000000000000010"
 )
 
@@ -111,7 +110,7 @@ func seedVisibilityFixtures(t *testing.T, ctx context.Context, db *sql.DB, ch, t
 // TestEveryTenantTableFiltersCrossTenantReads seeds both tenants, then, as
 // alpha: every table shows exactly alpha's rows, zero of beta's, and -- after
 // the tenant context is reset -- nothing at all, with one exception the
-// baseline intends: the three platform policy presets stay readable without a
+// schema intends: the platform policy presets stay readable without a
 // tenant. audit_events is checked through the partition name as well, because
 // a partition does not inherit its parent's policy.
 func TestEveryTenantTableFiltersCrossTenantReads(t *testing.T) {
@@ -136,7 +135,7 @@ func TestEveryTenantTableFiltersCrossTenantReads(t *testing.T) {
 	}{
 		{"tenants", "id = '" + visAlphaID + "'", 1, 1},
 		{"resource_groups", "tenant_id = '" + visAlphaID + "'", 1, 1},
-		{"policies", "tenant_id = '" + visAlphaID + "'", 1, 6},
+		{"policies", "tenant_id = '" + visAlphaID + "'", 1, seededPlatformPresetCount + 1},
 		{"api_keys", "tenant_id = '" + visAlphaID + "'", 1, 1},
 		{"key_policies", "", 0, 1},
 		{"audit_events", "tenant_id = '" + visAlphaID + "'", 2, 2},
@@ -181,7 +180,7 @@ func TestEveryTenantTableFiltersCrossTenantReads(t *testing.T) {
 		for _, r := range rows {
 			want := 0
 			if r.table == "policies" {
-				want = 5
+				want = seededPlatformPresetCount
 			}
 			if n := countAs(t, ctx, conn, `SELECT count(*) FROM `+r.table); n != want {
 				t.Errorf("no tenant context sees %d row(s) in %s, want %d; RLS did not fail closed", n, r.table, want)

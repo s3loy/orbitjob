@@ -170,7 +170,10 @@ func main() {
 		log.Fatal(err)
 	}
 
-	security := middleware.ConsoleSecurity{PublicOrigin: os.Getenv("CONSOLE_PUBLIC_ORIGIN")}
+	security := middleware.ConsoleSecurity{
+		PublicOrigin:    os.Getenv("CONSOLE_PUBLIC_ORIGIN"),
+		RecoveryContact: os.Getenv("CONSOLE_RECOVERY_CONTACT"),
+	}
 	if raw := os.Getenv("CONSOLE_ALLOW_INSECURE_LOCALHOST"); raw != "" {
 		security.AllowInsecureLocalhost, err = strconv.ParseBool(raw)
 		if err != nil {
@@ -269,6 +272,7 @@ func buildHandler(
 	getCheckRunUC := checkrunquery.NewGetCheckRunUseCase(checkRunReadRepo)
 
 	handler := adminhttp.NewHandler(listJobsUC, getJobUC, triggerJobUC)
+	handler.SetTriggerLookupUseCase(jobcommand.NewTriggerLookup(runRepo))
 	handler.SetSourceControlService(appsourcecontrol.NewService(adminpostgres.NewSourceControlRepository(db)))
 	handler.SetEvidenceScopeReader(adminpostgres.NewEvidenceScopeRepository(db))
 	handler.SetListInstancesUseCase(listInstancesUC)
@@ -396,7 +400,7 @@ func buildHandler(
 	handler.SetListWorkflowsUseCase(adminhttp.NewListWorkflowsUseCase(workflowDefinitions))
 	handler.SetGetWorkflowUseCase(adminhttp.NewGetWorkflowUseCase(workflowDefinitions))
 	handler.SetTriggerWorkflowUseCase(adminhttp.NewTriggerWorkflowUseCase(workflowDefinitions, workflowPublisher))
-	handler.SetListWorkflowRunsUseCase(adminhttp.NewListWorkflowRunsUseCase(workflowDefinitions, workflowRunRepo))
+	handler.SetListWorkflowRunsUseCase(adminhttp.NewListWorkflowRunsUseCase(workflowDefinitions, workflowRunRepo, workflowPublisher))
 	handler.SetGetWorkflowRunUseCase(adminhttp.NewGetWorkflowRunUseCase(workflowDefinitions, workflowRunRepo))
 	handler.SetCancelWorkflowRunUseCase(adminhttp.NewCancelWorkflowRunUseCase(workflowDefinitions, workflowRunRepo, workflowPublisher))
 

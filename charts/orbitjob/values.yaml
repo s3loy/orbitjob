@@ -138,6 +138,8 @@ adminapi:
     publicOrigin: ""
     # Permit HTTP sessions only on loopback origins for local development.
     allowInsecureLocalhost: false
+    # Public HTTPS support page or mailto: address for password reset requests.
+    recoveryContact: ""
   service:
     # ClusterIP preserves the internal installation default. NodePort and
     # LoadBalancer expose the entire HTTP service, including operational routes.

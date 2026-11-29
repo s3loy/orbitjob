@@ -56,7 +56,7 @@ func TestGetSLO_WithBudget(t *testing.T) {
 	}}
 	uc := NewGetSLOUseCase(sloRepo, budgetRepo)
 
-	result, err := uc.Get(context.Background(), sloGetFixtureTenantID, "", 1)
+	result, err := uc.Get(context.Background(), sloGetFixtureTenantID, "", 1, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestGetSLO_NoBudgetOnBudgetError(t *testing.T) {
 	budgetRepo := &stubBudgetReader{err: errors.New("no budget yet")}
 	uc := NewGetSLOUseCase(sloRepo, budgetRepo)
 
-	result, err := uc.Get(context.Background(), sloGetFixtureTenantID, "", 1)
+	result, err := uc.Get(context.Background(), sloGetFixtureTenantID, "", 1, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestGetSLO_GroupScopeDoesNotReadOrExposeBudget(t *testing.T) {
 	}}
 	uc := NewGetSLOUseCase(sloRepo, budgetRepo)
 
-	result, err := uc.Get(context.Background(), "t1", "group-a", 1)
+	result, err := uc.Get(context.Background(), "t1", "group-a", 1, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestGetSLO_SLOError(t *testing.T) {
 	sloRepo := &stubSLOReader{err: errors.New("not found")}
 	uc := NewGetSLOUseCase(sloRepo, &stubBudgetReader{})
 
-	_, err := uc.Get(context.Background(), sloGetFixtureTenantID, "", 1)
+	_, err := uc.Get(context.Background(), sloGetFixtureTenantID, "", 1, true)
 	if err == nil {
 		t.Fatal("expected error from SLO repo")
 	}

@@ -141,7 +141,7 @@ func TestDerivedReadRoutesRespectResourceGroup(t *testing.T) {
 		group string
 		total int
 	}{{ci, 1}, {prod, 0}, {"", 1}} {
-		rows, total, err := adminpostgres.NewBudgetReadRepository(db).ListHistory(t.Context(), tenantID, scope.group, owned.slo, 20, 0)
+		rows, total, err := adminpostgres.NewBudgetReadRepository(db).ListHistory(t.Context(), tenantID, scope.group, owned.slo, 20, 0, nil)
 		if err != nil || total != int64(scope.total) || len(rows) != scope.total {
 			t.Fatalf("budget count=%d rows=%d err=%v", total, len(rows), err)
 		}

@@ -24,6 +24,7 @@ type ListInput struct {
 	Search    string
 	Namespace string
 	SourceUID string
+	Schedule  string
 	TenantID  string
 	// ResourceGroupID is the scope the caller's key is limited to; empty for an
 	// unscoped caller. A definition has no group, so a scoped caller is refused
@@ -76,5 +77,8 @@ func NormalizeListInput(in ListInput) (ListInput, error) {
 			return ListInput{}, validation.Errorf(filter.field, "must contain at most %d characters and no NUL", filter.maximum)
 		}
 	}
-	return ListInput{Search: search, Namespace: namespace, SourceUID: sourceUID, TenantID: tenantID, ResourceGroupID: in.ResourceGroupID, Limit: limit, Offset: offset}, nil
+	if in.Schedule != "" && in.Schedule != "with" && in.Schedule != "without" {
+		return ListInput{}, validation.New("schedule", "must be with or without")
+	}
+	return ListInput{Search: search, Namespace: namespace, SourceUID: sourceUID, Schedule: in.Schedule, TenantID: tenantID, ResourceGroupID: in.ResourceGroupID, Limit: limit, Offset: offset}, nil
 }

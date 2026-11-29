@@ -11,7 +11,7 @@ import (
 )
 
 func TestEvidenceScopeUsesTenantAndPersistedParent(t *testing.T) {
-	for _, kind := range []string{"checkrun", "slo", "sloalert"} {
+	for _, kind := range []string{"check", "sli", "checkrun", "slo", "sloalert"} {
 		for _, missing := range []bool{false, true} {
 			t.Run(kind+map[bool]string{true: "/missing", false: "/stored"}[missing], func(t *testing.T) {
 				db, mock, err := sqlmock.New()
@@ -22,10 +22,14 @@ func TestEvidenceScopeUsesTenantAndPersistedParent(t *testing.T) {
 				tenant, group := scan.GenerateID(), scan.GenerateID()
 				expectTenantTx(t, mock, tenant)
 				pattern := `FROM slos WHERE tenant_id=\$1 AND id=\$2`
-				if kind == "checkrun" {
+				switch kind {
+				case "check":
+					pattern = `FROM checks WHERE tenant_id=\$1 AND id=\$2 AND deleted_at IS NULL`
+				case "sli":
+					pattern = `FROM slis WHERE tenant_id=\$1 AND id=\$2 AND deleted_at IS NULL`
+				case "checkrun":
 					pattern = `(?s)FROM check_runs r JOIN checks c ON c.tenant_id=r.tenant_id AND c.id=r.check_id.*WHERE r.tenant_id=\$1 AND r.id=\$2`
-				}
-				if kind == "sloalert" {
+				case "sloalert":
 					pattern = `(?s)FROM budget_alerts a JOIN slos s ON s.tenant_id=a.tenant_id AND s.id=a.slo_id.*WHERE a.tenant_id=\$1 AND a.id=\$2`
 				}
 				query := mock.ExpectQuery(pattern).WithArgs(tenant, int64(7))
@@ -39,6 +43,10 @@ func TestEvidenceScopeUsesTenantAndPersistedParent(t *testing.T) {
 				repo := NewEvidenceScopeRepository(db)
 				var got string
 				switch kind {
+				case "check":
+					got, err = repo.CheckGroup(context.Background(), tenant, 7)
+				case "sli":
+					got, err = repo.SLIGroup(context.Background(), tenant, 7)
 				case "checkrun":
 					got, err = repo.CheckRunGroup(context.Background(), tenant, 7)
 				case "slo":

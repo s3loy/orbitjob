@@ -40,6 +40,64 @@ func (r *memberTransactionRepository) Transaction(ctx context.Context, fn func(R
 	return nil
 }
 
+func TestMemberAccessSnapshotProtectsTheWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*MemberAccessSnapshot)
+		stale  bool
+	}{
+		{name: "same policies in another order"},
+		{name: "different role", change: func(snapshot *MemberAccessSnapshot) { snapshot.Role = RoleAdmin }, stale: true},
+		{name: "different status", change: func(snapshot *MemberAccessSnapshot) { snapshot.Status = "disabled" }, stale: true},
+		{name: "different policy", change: func(snapshot *MemberAccessSnapshot) { snapshot.PolicyIDs = []string{"A", "C"} }, stale: true},
+		{name: "different boundary", change: func(snapshot *MemberAccessSnapshot) { snapshot.BoundaryPolicyID = "another-boundary" }, stale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			member := Membership{
+				User: User{ID: "target"}, TenantID: "workspace", Role: RoleViewer,
+				Status: "active", PolicyIDs: []string{"A", "B"}, BoundaryPolicyID: "boundary",
+			}
+			expected := MemberAccessSnapshot{
+				Role: RoleViewer, Status: "active", PolicyIDs: []string{"B", "A"}, BoundaryPolicyID: "boundary",
+			}
+			if tc.change != nil {
+				tc.change(&expected)
+			}
+			var writes int
+			repo := &memberTransactionRepository{t: t, call: func(op string, input, result any) error {
+				switch op {
+				case "members":
+					return assign(result, []Membership{member})
+				case "update_member":
+					writes++
+					persisted, err := json.Marshal(input.(map[string]any)["change"])
+					if err != nil {
+						return err
+					}
+					if string(persisted) != `{"status":"disabled"}` {
+						t.Fatalf("unexpected persisted change: %s", persisted)
+					}
+					return nil
+				default:
+					t.Fatalf("unexpected member operation %s", op)
+					return nil
+				}
+			}}
+			status := "disabled"
+			err := NewService(repo).UpdateMember(t.Context(), "actor-session", member.User.ID, member.TenantID, MemberChange{
+				Status: &status, ExpectedAccess: &expected,
+			})
+			if tc.stale {
+				if !errors.Is(err, ErrMemberAccessChanged) || writes != 0 || repo.rollbacks != 1 {
+					t.Fatalf("stale edit: err=%v writes=%d rollbacks=%d", err, writes, repo.rollbacks)
+				}
+			} else if err != nil || writes != 1 || repo.commits != 1 {
+				t.Fatalf("matching edit: err=%v writes=%d commits=%d", err, writes, repo.commits)
+			}
+		})
+	}
+}
+
 func TestMemberStatusChangesValidateSavedGrantWithoutChangingIt(t *testing.T) {
 	for _, tc := range []struct {
 		name, status, next, failOperation string

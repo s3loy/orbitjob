@@ -5,10 +5,12 @@ package http
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
+	"os"
 	"testing"
 	"time"
 
@@ -19,11 +21,25 @@ import (
 	"orbitjob/internal/admin/bootstrap"
 )
 
+func seedConsoleWorkspacePresets(t *testing.T, db *sql.DB) {
+	t.Helper()
+	// Test schemas are truncated before fixture setup. Replay the migration
+	// that supplies the policy IDs submitted by the Console member form.
+	presets, err := os.ReadFile("../../../db/migrations/0029_workspace_access_presets.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(presets)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // This journey uses the deployed database role, real HTTP auth and policy
 // repositories, and an in-memory Kubernetes client for the invocation actor.
 func TestHumanAccountHTTPJourney(t *testing.T) {
 	server, db, legacy, stores := newIntegrationServerWithIdentity(t, true)
 	defer server.Close()
+	seedConsoleWorkspacePresets(t, db)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +152,109 @@ func TestHumanAccountHTTPJourney(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM account_memberships WHERE user_id=$1 AND tenant_id=$2 AND role='admin' AND status='active'`, auth.User.ID, workspace.ID).Scan(&memberships); err != nil || memberships != 1 {
 		t.Fatal("workspace creation omitted its explicit creator membership")
 	}
+	// Complete a second onboarding path without any workspace invitation.
+	newUser := ProvisionAccountRequest{Username: "Direct-operator", DisplayName: "Direct Operator"}
+	resp = request(admin, "POST", "/auth/users", newUser, "")
+	requireStatus(t, resp, 403)
+	resp.Body.Close()
+	if _, err := db.Exec(`UPDATE account_sessions SET recent_auth_at=clock_timestamp()-INTERVAL '1 hour' WHERE user_id=$1`, auth.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	resp = request(admin, "POST", "/auth/users", newUser, auth.CSRFToken)
+	requireStatus(t, resp, 403)
+	resp.Body.Close()
+	resp = request(admin, "POST", "/auth/reauth", PasswordRequest{Password: password}, auth.CSRFToken)
+	requireStatus(t, resp, 200)
+	decodeJSON(t, resp, &auth)
+	resp = request(admin, "POST", "/auth/users", newUser, auth.CSRFToken)
+	requireStatus(t, resp, 201)
+	var provisioned account.ProvisionedAccount
+	decodeJSON(t, resp, &provisioned)
+	if provisioned.User.Username != "direct-operator" || provisioned.User.InstallationAdmin || len(provisioned.PasswordSetup.Token) != 43 {
+		t.Fatal("provisioning did not return an ordinary account and a setup capability")
+	}
+	resp = request(admin, "POST", "/auth/users", newUser, auth.CSRFToken)
+	requireStatus(t, resp, 409)
+	resp.Body.Close()
+	directJar, _ := cookiejar.New(nil)
+	direct := &http.Client{Jar: directJar}
+	resp = request(direct, "POST", "/auth/login", LoginRequest{Username: provisioned.User.Username, Password: password}, "")
+	requireStatus(t, resp, 401)
+	resp.Body.Close()
+	setupPassword := ResetPasswordRequest{Token: provisioned.PasswordSetup.Token, Password: password}
+	resp = request(direct, "POST", "/auth/password/reset", setupPassword, "")
+	requireStatus(t, resp, 204)
+	resp.Body.Close()
+	resp = request(direct, "POST", "/auth/password/reset", setupPassword, "")
+	requireStatus(t, resp, 400)
+	resp.Body.Close()
+	resp = request(direct, "POST", "/auth/login", LoginRequest{Username: provisioned.User.Username, Password: password}, "")
+	requireStatus(t, resp, 200)
+	var directSession SessionSnapshot
+	decodeJSON(t, resp, &directSession)
+	if directSession.User.ID != provisioned.User.ID || len(directSession.Workspaces) != 0 {
+		t.Fatal("provisioning selected an implicit workspace")
+	}
+	directGrant := AddMemberRequest{
+		TenantID: workspace.ID, Role: "operator", Username: provisioned.User.Username,
+		PolicyIDs: []string{"00000000000000000000000016"},
+	}
+	resp = request(direct, "POST", "/auth/members", directGrant, directSession.CSRFToken)
+	requireStatus(t, resp, 403)
+	resp.Body.Close()
+	resp = request(admin, "POST", "/auth/members", AddMemberRequest{TenantID: workspace.ID, Role: "viewer", Username: "missing-user"}, auth.CSRFToken)
+	requireStatus(t, resp, 404)
+	resp.Body.Close()
+	resp = request(admin, "POST", "/auth/members", directGrant, auth.CSRFToken)
+	requireStatus(t, resp, 201)
+	var added account.Membership
+	decodeJSON(t, resp, &added)
+	if added.User.ID != provisioned.User.ID || added.TenantID != workspace.ID || added.Role != "operator" {
+		t.Fatal("membership did not bind the requested active account and workspace")
+	}
+	resp = request(admin, "POST", "/auth/members", directGrant, auth.CSRFToken)
+	requireStatus(t, resp, 409)
+	resp.Body.Close()
+	if actual := snapshot(direct); len(actual.Workspaces) != 1 || actual.Workspaces[0].ID != workspace.ID || actual.CSRFToken != directSession.CSRFToken {
+		t.Fatal("membership did not activate an existing session without another link")
+	}
+	resp = request(direct, "GET", "/identity?tenant_id="+bootstrap.DefaultTenantID, nil, "")
+	requireStatus(t, resp, 403)
+	resp.Body.Close()
+	// An account with workspace administration and only viewer grants cannot
+	// use account provisioning or delegate privileges it doesn't hold.
+	viewerPreset := "00000000000000000000000012"
+	resp = request(admin, "POST", "/auth/members", AddMemberRequest{
+		TenantID: bootstrap.DefaultTenantID, Role: "admin", Username: provisioned.User.Username, PolicyIDs: []string{viewerPreset},
+	}, auth.CSRFToken)
+	requireStatus(t, resp, 201)
+	resp.Body.Close()
+	if actual := snapshot(direct); len(actual.Workspaces) != 2 || actual.CSRFToken != directSession.CSRFToken {
+		t.Fatal("another workspace needed a new login or invitation")
+	}
+	resp = request(direct, "POST", "/auth/users", ProvisionAccountRequest{Username: "forbidden-create"}, directSession.CSRFToken)
+	requireStatus(t, resp, 403)
+	resp.Body.Close()
+	resp = request(direct, "POST", "/auth/users/"+auth.User.ID+"/password-reset", nil, directSession.CSRFToken)
+	requireStatus(t, resp, 403)
+	resp.Body.Close()
+	resp = request(direct, "POST", "/auth/members", AddMemberRequest{
+		TenantID: bootstrap.DefaultTenantID, Role: "admin", Username: auth.User.Username,
+	}, directSession.CSRFToken)
+	requireStatus(t, resp, 403)
+	resp.Body.Close()
+	if err := db.QueryRow(`SELECT count(*) FROM account_capabilities WHERE kind='invitation'`).Scan(&memberships); err != nil || memberships != 0 {
+		t.Fatal("direct account access issued a workspace invitation")
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM audit_events WHERE event_type='membership.created' AND actor_id=$1 AND resource_id=$2`, auth.User.ID, provisioned.User.ID).Scan(&memberships); err != nil || memberships != 2 {
+		t.Fatal("direct workspace changes did not record their administrator actor")
+	}
+	// Installation-level password support can operate from the account list.
+	resp = request(admin, "POST", "/auth/users/"+provisioned.User.ID+"/password-reset", nil, auth.CSRFToken)
+	requireStatus(t, resp, 201)
+	resp.Body.Close()
+
+	// Previously issued invitations and their existing API remain functional.
 	resp = request(admin, "POST", "/auth/invitations", account.Grant{TenantID: bootstrap.DefaultTenantID, Role: "viewer"}, auth.CSRFToken)
 	requireStatus(t, resp, 201)
 	var invitation account.Capability

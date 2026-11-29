@@ -73,8 +73,14 @@ func TestAPIKeyRepository_Create_DBError(t *testing.T) {
 	}
 }
 
+var apiKeyListColumns = []string{
+	"id", "key_prefix", "created_at", "revoked_at", "name",
+	"boundary_policy_id", "resource_group_id", "policy_ids",
+}
+
 func TestAPIKeyRepository_ListByTenant(t *testing.T) {
 	tenantID, keyID := scan.GenerateID(), scan.GenerateID()
+	policyID, boundaryID, groupID := scan.GenerateID(), scan.GenerateID(), scan.GenerateID()
 
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -88,10 +94,10 @@ func TestAPIKeyRepository_ListByTenant(t *testing.T) {
 	mock.ExpectExec(`SELECT set_config\('app\.tenant_id', \$1, true\)`).
 		WithArgs(tenantID).
 		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(`SELECT id, key_prefix, created_at, revoked_at, name FROM api_keys`).
+	mock.ExpectQuery(`SELECT k.id, k.key_prefix, k.created_at, k.revoked_at, k.name, .*FROM api_keys k WHERE k.tenant_id =`).
 		WithArgs(tenantID).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "key_prefix", "created_at", "revoked_at", "name"}).
-			AddRow(keyID, "otj_abc123", createdAt, nil, "Daily operator"))
+		WillReturnRows(sqlmock.NewRows(apiKeyListColumns).
+			AddRow(keyID, "otj_abc123", createdAt, nil, "Daily operator", boundaryID, groupID, "{"+policyID+"}"))
 	mock.ExpectCommit()
 
 	out, err := repo.ListByTenant(context.Background(), tenantID)
@@ -106,6 +112,10 @@ func TestAPIKeyRepository_ListByTenant(t *testing.T) {
 	}
 	if out[0].KeyPrefix != "otj_abc123" {
 		t.Fatalf("expected prefix=%q, got %q", "otj_abc123", out[0].KeyPrefix)
+	}
+	if out[0].BoundaryPolicyID != boundaryID || out[0].ResourceGroupID != groupID ||
+		len(out[0].PolicyIDs) != 1 || out[0].PolicyIDs[0] != policyID {
+		t.Fatalf("wrong saved access bindings: %+v", out[0])
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet expectations: %v", err)
@@ -126,9 +136,9 @@ func TestAPIKeyRepository_ListByTenant_EmptyResult(t *testing.T) {
 	mock.ExpectExec(`SELECT set_config\('app\.tenant_id', \$1, true\)`).
 		WithArgs(tenantID).
 		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(`SELECT id, key_prefix, created_at, revoked_at, name FROM api_keys`).
+	mock.ExpectQuery(`SELECT k.id, k.key_prefix, k.created_at, k.revoked_at, k.name, .*FROM api_keys k WHERE k.tenant_id =`).
 		WithArgs(tenantID).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "key_prefix", "created_at", "revoked_at", "name"}))
+		WillReturnRows(sqlmock.NewRows(apiKeyListColumns))
 	mock.ExpectCommit()
 
 	out, err := repo.ListByTenant(context.Background(), tenantID)
@@ -157,7 +167,7 @@ func TestAPIKeyRepository_ListByTenant_DBError(t *testing.T) {
 	mock.ExpectExec(`SELECT set_config\('app\.tenant_id', \$1, true\)`).
 		WithArgs(tenantID).
 		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(`SELECT id, key_prefix, created_at, revoked_at, name FROM api_keys`).
+	mock.ExpectQuery(`SELECT k.id, k.key_prefix, k.created_at, k.revoked_at, k.name, .*FROM api_keys k WHERE k.tenant_id =`).
 		WillReturnError(errors.New("db down"))
 	mock.ExpectRollback()
 
@@ -177,14 +187,14 @@ func TestAPIKeyRepository_ListByTenant_RowsError(t *testing.T) {
 
 	repo := NewAPIKeyRepository(db)
 	createdAt := time.Now().UTC()
-	rows := sqlmock.NewRows([]string{"id", "key_prefix", "created_at", "revoked_at", "name"}).
-		AddRow(keyID, "otj_abc123", createdAt, nil, "Daily operator").
+	rows := sqlmock.NewRows(apiKeyListColumns).
+		AddRow(keyID, "otj_abc123", createdAt, nil, "Daily operator", "", "", "{}").
 		RowError(0, errors.New("iteration failure"))
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT set_config\('app\.tenant_id', \$1, true\)`).
 		WithArgs(tenantID).
 		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(`SELECT id, key_prefix, created_at, revoked_at, name FROM api_keys`).
+	mock.ExpectQuery(`SELECT k.id, k.key_prefix, k.created_at, k.revoked_at, k.name, .*FROM api_keys k WHERE k.tenant_id =`).
 		WithArgs(tenantID).
 		WillReturnRows(rows)
 	mock.ExpectRollback()
@@ -204,13 +214,13 @@ func TestAPIKeyRepository_ListByTenant_ScanError(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	repo := NewAPIKeyRepository(db)
-	rows := sqlmock.NewRows([]string{"id", "key_prefix", "created_at", "revoked_at", "name"}).
-		AddRow(keyID, "otj_abc123", "not-a-time", nil, "Daily operator")
+	rows := sqlmock.NewRows(apiKeyListColumns).
+		AddRow(keyID, "otj_abc123", "not-a-time", nil, "Daily operator", "", "", "{}")
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT set_config\('app\.tenant_id', \$1, true\)`).
 		WithArgs(tenantID).
 		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(`SELECT id, key_prefix, created_at, revoked_at, name FROM api_keys`).
+	mock.ExpectQuery(`SELECT k.id, k.key_prefix, k.created_at, k.revoked_at, k.name, .*FROM api_keys k WHERE k.tenant_id =`).
 		WithArgs(tenantID).
 		WillReturnRows(rows)
 	mock.ExpectRollback()

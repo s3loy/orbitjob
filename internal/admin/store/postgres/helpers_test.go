@@ -46,8 +46,8 @@ func uniqueViolation() error {
 
 // foreignKeyViolation is what PostgreSQL returns when a referenced row is
 // still in use.
-func foreignKeyViolation() error {
-	return &pq.Error{Code: "23503", Message: "update or delete violates foreign key constraint"}
+func foreignKeyViolation(constraint string) error {
+	return &pq.Error{Code: "23503", Constraint: constraint}
 }
 
 func assertConflict(t *testing.T, err error, resourceName, field string) {

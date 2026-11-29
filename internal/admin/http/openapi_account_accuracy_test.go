@@ -30,7 +30,9 @@ func TestAccountRequestSchemasExposeServiceValidation(t *testing.T) {
 		{"PasswordChangeRequest", []string{"current_password", "password"}},
 		{"ResetPasswordRequest", []string{"token", "password"}},
 		{"MemberChangeRequest", []string{"tenant_id"}},
+		{"AddMemberRequest", []string{"tenant_id", "role", "username"}},
 		{"Grant", []string{"tenant_id", "role"}},
+		{"ProvisionAccountRequest", []string{"username"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			schema, ok := doc.Components.Schemas[tc.name]
@@ -161,16 +163,20 @@ func TestAccountOperationAuthorityIsSpecific(t *testing.T) {
 					t.Errorf("missing shared account rule %q", shared)
 				}
 			}
-			recent := slices.Contains([]string{"revokeConsoleSession", "listConsoleMembers", "inviteConsoleMember", "updateConsoleMember", "issueConsolePasswordReset", "listConsoleUsers", "updateConsoleUser"}, route.spec.id)
+			recent := slices.Contains([]string{
+				"revokeConsoleSession", "listConsoleMembers", "listConsoleMemberAccessHistory", "addConsoleMember", "inviteConsoleMember",
+				"updateConsoleMember", "issueConsolePasswordReset", "listConsoleUsers", "updateConsoleUser",
+				"provisionConsoleUser", "issueConsoleUserPasswordReset",
+			}, route.spec.id)
 			if got := strings.Contains(description, "password confirmation within 15 minutes"); got != recent {
 				t.Errorf("recent-authentication requirement = %t, want %t", got, recent)
 			}
 			switch route.spec.id {
-			case "listConsoleMembers", "inviteConsoleMember", "updateConsoleMember":
+			case "listConsoleMembers", "listConsoleMemberAccessHistory", "addConsoleMember", "inviteConsoleMember", "updateConsoleMember":
 				if !strings.Contains(description, "active administrator membership") || !strings.Contains(description, "Installation administrator status alone") {
 					t.Error("workspace management must require explicit active workspace administrator membership")
 				}
-			case "issueConsolePasswordReset", "listConsoleUsers", "updateConsoleUser":
+			case "issueConsolePasswordReset", "issueConsoleUserPasswordReset", "listConsoleUsers", "updateConsoleUser", "provisionConsoleUser":
 				if !strings.Contains(description, "Requires installation administrator status") {
 					t.Error("installation account management must state installation authority")
 				}

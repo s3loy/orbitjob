@@ -69,6 +69,10 @@ func TestSourceControlGetDoesNotGrantManagement(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &state); err != nil || response.Code != 200 || state.CanManage || s.reads != 1 {
 		t.Fatalf("GET status=%d body=%s state=%+v err=%v", response.Code, response.Body, state, err)
 	}
+	want := SourceControlPermission{Action: "function:ManageExecution", Resource: "orbitjob:tenant-a:billing:function/7"}
+	if state.ManagePermission == nil || *state.ManagePermission != want {
+		t.Fatalf("expected resolved management permission %v, got %+v", want, state.ManagePermission)
+	}
 	request := httptest.NewRequest("PATCH", "/api/v1/functions/7/execution-controls", strings.NewReader(`{"version":0,"schedule_paused":false,"execution_paused":true}`))
 	request.Header.Set("Content-Type", "application/json")
 	response = httptest.NewRecorder()

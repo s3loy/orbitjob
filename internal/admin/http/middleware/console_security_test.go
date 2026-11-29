@@ -21,6 +21,8 @@ func TestConsoleOriginAndCookieModes(t *testing.T) {
 		{"missing", "", "console.example", "", false, false},
 		{"cross origin", "", "console.example", "https://other.example", false, false},
 		{"configured", "https://console.example", "console.example", "https://console.example", false, true},
+		{"private IP configured HTTPS", "https://10.20.30.40", "10.20.30.40", "https://10.20.30.40", false, true},
+		{"private IP nonloopback HTTP", "", "10.20.30.40", "http://10.20.30.40", true, false},
 		{"configured host mismatch", "https://console.example", "other.example", "https://console.example", false, false},
 		{"configured ignores forwarded", "https://console.example", "console.example", "https://attacker.example", false, false},
 	}
@@ -46,6 +48,12 @@ func TestConsoleOriginAndCookieModes(t *testing.T) {
 	}
 	if err := (ConsoleSecurity{PublicOrigin: "http://localhost:8080", AllowInsecureLocalhost: true}).Validate(); err != nil {
 		t.Fatal(err)
+	}
+	if err := (ConsoleSecurity{PublicOrigin: "https://10.20.30.40"}).Validate(); err != nil {
+		t.Fatalf("valid private HTTPS origin rejected: %v", err)
+	}
+	if err := (ConsoleSecurity{PublicOrigin: "http://10.20.30.40", AllowInsecureLocalhost: true}).Validate(); err == nil {
+		t.Fatal("non-loopback HTTP origin accepted")
 	}
 }
 func TestCSRFRequiresBothOriginAndSessionBinding(t *testing.T) {
@@ -83,5 +91,23 @@ func TestSessionCookieRejectsAmbiguousOrWrongModeCookies(t *testing.T) {
 	r.AddCookie(&http.Cookie{Name: LocalSessionCookieName, Value: token})
 	if _, ok := s.SessionSecret(r); ok {
 		t.Fatal("local cookie accepted on production origin")
+	}
+}
+
+// A support contact is distributed to unauthenticated browsers. Only external
+// HTTPS and single-address email contacts are allowed.
+func TestConsoleRecoveryContactValidation(t *testing.T) {
+	for _, contact := range []string{"", "https://support.example/passwords", "mailto:help+accounts@example.com"} {
+		if err := (ConsoleSecurity{RecoveryContact: contact}).Validate(); err != nil {
+			t.Fatalf("valid recovery contact %q rejected: %v", contact, err)
+		}
+	}
+	for _, contact := range []string{
+		"javascript:alert(1)", "//example.com", "http://example.com/", "https://user:pass@example.com",
+		"mailto:", "mailto:help@example.com?bcc=untrusted@example.com", "mailto:x%0a@example.com", "mailto:a@example.com,b@example.com",
+	} {
+		if err := (ConsoleSecurity{RecoveryContact: contact}).Validate(); err == nil {
+			t.Fatalf("unsafe recovery contact %q was accepted", contact)
+		}
 	}
 }

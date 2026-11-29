@@ -43,6 +43,10 @@ spec:
               value: {{ $.Values.adminapi.console.publicOrigin | quote }}
             - name: CONSOLE_ALLOW_INSECURE_LOCALHOST
               value: {{ $.Values.adminapi.console.allowInsecureLocalhost | quote }}
+            {{- if $.Values.adminapi.console.recoveryContact }}
+            - name: CONSOLE_RECOVERY_CONTACT
+              value: {{ $.Values.adminapi.console.recoveryContact | quote }}
+            {{- end }}
             {{- if $.Values.operator.enabled }}
             - name: OPERATOR_NAMESPACE_TENANTS
               value: {{ include "orbitjob.operatorNamespaceTenants" $ | quote }}

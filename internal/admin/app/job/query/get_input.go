@@ -17,6 +17,9 @@ type GetInput struct {
 	// unscoped caller. A definition has no group, so a scoped caller is refused
 	// rather than served the whole tenant.
 	ResourceGroupID string
+	// RecordedSourceUID allows reading a retained revision when the caller has
+	// already resolved the source from a Run and authorized the pinned ID.
+	RecordedSourceUID string
 }
 
 // NormalizeGetInput trims and validates detail query input for control-plane reads.
@@ -37,5 +40,6 @@ func NormalizeGetInput(in GetInput) (GetInput, error) {
 		return GetInput{}, validation.New("tenant_id", "must be a 26-character tenant id")
 	}
 
-	return GetInput{ID: in.ID, TenantID: tenantID, ResourceGroupID: in.ResourceGroupID}, nil
+	in.TenantID = tenantID
+	return in, nil
 }

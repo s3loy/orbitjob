@@ -1,7 +1,10 @@
 // Package logs describes the immutable ledger locator, never a client Pod locator.
 package logs
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type Locator struct {
 	TenantID      string
@@ -24,12 +27,21 @@ type Request struct {
 	LimitBytes int64 `form:"limit_bytes" binding:"omitempty,min=1,max=65536"`
 }
 type Result struct {
-	State      string `json:"state"`
-	Text       string `json:"text"`
-	Truncated  bool   `json:"truncated"`
-	TailLines  int64  `json:"tail_lines"`
-	LimitBytes int64  `json:"limit_bytes"`
-	Attempt    int    `json:"attempt"`
-	Container  string `json:"container"`
-	Reason     string `json:"reason"`
+	State      string         `json:"state"`
+	Text       string         `json:"text"`
+	Truncated  bool           `json:"truncated"`
+	TailLines  int64          `json:"tail_lines"`
+	LimitBytes int64          `json:"limit_bytes"`
+	Attempt    int            `json:"attempt"`
+	Container  string         `json:"container"`
+	Reason     string         `json:"reason"`
+	Scheduling *PodScheduling `json:"scheduling,omitempty"`
+}
+
+// PodScheduling records the latest verified Pending Pod's scheduling condition.
+type PodScheduling struct {
+	PodName        string     `json:"pod_name"`
+	Reason         string     `json:"reason"`
+	Message        string     `json:"message"`
+	LastTransition *time.Time `json:"last_transition,omitempty"`
 }

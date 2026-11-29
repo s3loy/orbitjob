@@ -59,14 +59,14 @@ func TestSummaryHTTPRangeScopeAndTenant(t *testing.T) {
 		router.Use(testPrincipalMiddleware(usecaseTestTenant, "key", group))
 		h.Register(router)
 		resp := httptest.NewRecorder()
-		router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/api/v1/instances/summary?phase=Running&source_uid=uid&occurrence_key=occ&created_from=2026-10-19T08%3A00%3A00%2B08%3A00&created_before=2026-10-20T00%3A00%3A00Z", nil))
+		router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/api/v1/instances/summary?phase=Running&trigger=Schedule&source_uid=uid&occurrence_key=occ&created_from=2026-10-19T08%3A00%3A00%2B08%3A00&created_before=2026-10-20T00%3A00%3A00Z", nil))
 		if group != "" {
 			if resp.Code != 403 || repo.calls != 0 {
 				t.Fatalf("scoped summary: %d calls %d", resp.Code, repo.calls)
 			}
 			continue
 		}
-		if resp.Code != 200 || repo.seen.TenantID != usecaseTestTenant || repo.seen.CreatedFrom != "2026-10-19T00:00:00Z" || repo.seen.SourceUID != "uid" || repo.seen.OccurrenceKey != "occ" {
+		if resp.Code != 200 || repo.seen.TenantID != usecaseTestTenant || repo.seen.CreatedFrom != "2026-10-19T00:00:00Z" || repo.seen.SourceUID != "uid" || repo.seen.OccurrenceKey != "occ" || repo.seen.Trigger != "Schedule" {
 			t.Fatalf("summary=%d %s in=%+v", resp.Code, resp.Body, repo.seen)
 		}
 		var out runquery.Summary

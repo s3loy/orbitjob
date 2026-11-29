@@ -62,6 +62,9 @@ func TestJobRepository_Get(t *testing.T) {
 	if item.JobTemplate.Image != "curl:8" || item.JobTemplate.BackoffLimit != 2 {
 		t.Errorf("job template = %+v", item.JobTemplate)
 	}
+	if item.JobTemplate.Resources != nil {
+		t.Errorf("legacy Job acquired unsaved resources: %+v", item.JobTemplate.Resources)
+	}
 	if item.ScheduleSummary != "cron: */5 * * * *" {
 		t.Errorf("schedule summary = %q", item.ScheduleSummary)
 	}
@@ -130,7 +133,7 @@ func TestJobRepository_List(t *testing.T) {
 	created := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 	expectTenantTx(t, mock, jobStoreFixtureTenantID)
 	mock.ExpectQuery(`SELECT (.+) FROM job_definition_revisions WHERE tenant_id = \$1 AND source_mode = 'kubernetes' AND is_active`).
-		WithArgs(jobStoreFixtureTenantID, 50, 0, "", "", "").
+		WithArgs(jobStoreFixtureTenantID, 50, 0, "", "", "", "").
 		WillReturnRows(sqlmock.NewRows([]string{
 			"id", "tenant_id", "source_namespace", "source_name", "source_uid",
 			"generation", "actor", "normalized_spec", "created_at", "source_mode",
@@ -167,7 +170,7 @@ func TestJobRepository_List_SuspendedSummary(t *testing.T) {
 	created := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 	expectTenantTx(t, mock, jobStoreFixtureTenantID)
 	mock.ExpectQuery(`SELECT (.+) FROM job_definition_revisions`).
-		WithArgs(jobStoreFixtureTenantID, 50, 0, "", "", "").
+		WithArgs(jobStoreFixtureTenantID, 50, 0, "", "", "", "").
 		WillReturnRows(sqlmock.NewRows([]string{
 			"id", "tenant_id", "source_namespace", "source_name", "source_uid",
 			"generation", "actor", "normalized_spec", "created_at", "source_mode",
@@ -195,7 +198,7 @@ func TestJobRepository_List_Empty(t *testing.T) {
 
 	expectTenantTx(t, mock, jobStoreFixtureTenantID)
 	mock.ExpectQuery(`SELECT (.+) FROM job_definition_revisions`).
-		WithArgs(jobStoreFixtureTenantID, 50, 0, "", "", "").
+		WithArgs(jobStoreFixtureTenantID, 50, 0, "", "", "", "").
 		WillReturnRows(sqlmock.NewRows([]string{
 			"id", "tenant_id", "source_namespace", "source_name", "source_uid",
 			"generation", "actor", "normalized_spec", "created_at", "source_mode",
@@ -220,7 +223,7 @@ func TestJobRepository_List_DBError(t *testing.T) {
 
 	expectTenantTx(t, mock, jobStoreFixtureTenantID)
 	mock.ExpectQuery(`SELECT (.+) FROM job_definition_revisions`).
-		WithArgs(jobStoreFixtureTenantID, 50, 0, "", "", "").
+		WithArgs(jobStoreFixtureTenantID, 50, 0, "", "", "", "").
 		WillReturnError(errors.New("db down"))
 	mock.ExpectRollback()
 

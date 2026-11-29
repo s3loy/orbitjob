@@ -42,6 +42,7 @@ func (h *Handler) SetAccountHTTP(accounts *AccountHTTP) { h.accounts = accounts 
 type SessionSnapshot struct {
 	Authenticated   bool                `json:"authenticated"`
 	Initialized     bool                `json:"initialized"`
+	RecoveryContact string              `json:"recovery_contact,omitempty"`
 	User            *account.User       `json:"user,omitempty"`
 	ExpiresAt       *time.Time          `json:"expires_at,omitempty"`
 	CSRFToken       string              `json:"csrf_token,omitempty"`
@@ -76,15 +77,25 @@ type ResetPasswordRequest struct {
 	Password string `json:"password"`
 }
 type MemberChangeRequest struct {
-	TenantID         string   `json:"tenant_id"`
-	Status           *string  `json:"status,omitempty"`
-	Role             *string  `json:"role,omitempty"`
-	PolicyIDs        []string `json:"policy_ids,omitempty"`
-	BoundaryPolicyID *string  `json:"boundary_policy_id,omitempty"`
+	TenantID         string                        `json:"tenant_id"`
+	Status           *string                       `json:"status,omitempty"`
+	Role             *string                       `json:"role,omitempty"`
+	PolicyIDs        []string                      `json:"policy_ids,omitempty"`
+	BoundaryPolicyID *string                       `json:"boundary_policy_id,omitempty"`
+	ExpectedAccess   *account.MemberAccessSnapshot `json:"expected_access,omitempty"`
 }
 type PasswordResetRequest struct {
 	TenantID string `json:"tenant_id,omitempty"`
 }
+type ProvisionAccountRequest struct {
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name,omitempty"`
+}
+
+// AddMemberRequest requires an existing username instead of an optional
+// invitation target. Its grants are evaluated through the same policy rules.
+type AddMemberRequest account.Grant
+
 type SessionListItem struct {
 	ID        string    `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
@@ -99,7 +110,7 @@ type MemberListResponse struct {
 	Items []account.Membership `json:"items"`
 }
 type UserListResponse struct {
-	Items []account.User `json:"items"`
+	Items []account.DirectoryUser `json:"items"`
 }
 
 func accountError(c *gin.Context, err error) {
@@ -111,12 +122,22 @@ func accountError(c *gin.Context, err error) {
 		status, code, message = http.StatusForbidden, "recent_auth_required", "recent password authentication required"
 	case errors.Is(err, account.ErrForbidden):
 		status, code, message = http.StatusForbidden, apperror.CodeForbidden, "account operation forbidden"
+	case errors.Is(err, account.ErrAccountUnavailable):
+		status, code, message = http.StatusNotFound, apperror.CodeNotFound, "no active account with that username"
+	case errors.Is(err, account.ErrMemberUnavailable):
+		status, code, message = http.StatusNotFound, apperror.CodeNotFound, "no member in that workspace"
+	case errors.Is(err, account.ErrPasswordLinkUnavailable):
+		status, code, message = http.StatusBadRequest, "password_link_unavailable", "this password link is no longer valid"
 	case errors.Is(err, account.ErrInvalid):
 		status, code, message = http.StatusBadRequest, apperror.CodeValidation, "invalid account input or capability"
 	case errors.Is(err, account.ErrConflict):
 		status, code, message = http.StatusConflict, apperror.CodeConflict, "account operation conflicts with current state"
+	case errors.Is(err, account.ErrMemberAccessChanged):
+		status, code, message = http.StatusConflict, "member_access_changed", "Member access changed. Review the current access before saving again."
 	case errors.Is(err, account.ErrLastAdmin):
 		status, code, message = http.StatusConflict, apperror.CodeConflict, "the last active installation administrator must remain"
+	case errors.Is(err, account.ErrLastWorkspaceAdmin):
+		status, code, message = http.StatusConflict, "last_workspace_admin", "Grant Manage members to another active account with a password set before changing this member's access."
 	}
 	apperror.Write(c, status, apperror.APIError{Code: code, Message: message})
 }
@@ -155,6 +176,9 @@ func (a *AccountHTTP) snapshot(c *gin.Context, s *account.Session) {
 		return
 	}
 	out := SessionSnapshot{Initialized: initialized, Workspaces: []account.Workspace{}}
+	if s == nil {
+		out.RecoveryContact = a.Security.RecoveryContact
+	}
 	if s != nil {
 		workspaces, err := a.Service.Workspaces(c.Request.Context(), s.User.ID)
 		if err != nil {
@@ -450,6 +474,18 @@ func (a *AccountHTTP) members(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, MemberListResponse{Items: items})
 }
+func (a *AccountHTTP) memberAccessHistory(c *gin.Context) {
+	s, ok := a.session(c, true)
+	if !ok || !a.recent(c, s) {
+		return
+	}
+	history, err := a.Service.MemberAccessHistory(c.Request.Context(), s.ID, c.Query("tenant_id"), c.Param("user_id"))
+	if err != nil {
+		accountError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, history)
+}
 func (a *AccountHTTP) recent(c *gin.Context, s *account.Session) bool {
 	if time.Since(s.RecentAuthAt) > account.RecentAuthLifetime {
 		accountError(c, account.ErrRecentAuth)
@@ -473,6 +509,28 @@ func (a *AccountHTTP) invite(c *gin.Context) {
 	}
 	c.JSON(http.StatusCreated, out)
 }
+func (a *AccountHTTP) addMember(c *gin.Context) {
+	s, ok := a.session(c, true)
+	if !ok || !a.recent(c, s) {
+		return
+	}
+	var in AddMemberRequest
+	if !decodeAccount(c, &in) {
+		return
+	}
+	out, err := a.Service.AddMember(c.Request.Context(), s.ID, account.Grant(in))
+	if errors.Is(err, account.ErrConflict) {
+		apperror.Write(c, http.StatusConflict, apperror.APIError{
+			Code: apperror.CodeConflict, Message: "This account is already a workspace member. Use its membership actions to change access.",
+		})
+		return
+	}
+	if err != nil {
+		accountError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, out)
+}
 func (a *AccountHTTP) updateMember(c *gin.Context) {
 	s, ok := a.session(c, true)
 	if !ok || !a.recent(c, s) {
@@ -482,7 +540,10 @@ func (a *AccountHTTP) updateMember(c *gin.Context) {
 	if !decodeAccount(c, &in) {
 		return
 	}
-	if err := a.Service.UpdateMember(c.Request.Context(), s.ID, c.Param("user_id"), in.TenantID, account.MemberChange{Status: in.Status, Role: in.Role, PolicyIDs: in.PolicyIDs, BoundaryPolicyID: in.BoundaryPolicyID}); err != nil {
+	if err := a.Service.UpdateMember(c.Request.Context(), s.ID, c.Param("user_id"), in.TenantID, account.MemberChange{
+		Status: in.Status, Role: in.Role, PolicyIDs: in.PolicyIDs, BoundaryPolicyID: in.BoundaryPolicyID,
+		ExpectedAccess: in.ExpectedAccess,
+	}); err != nil {
 		accountError(c, err)
 		return
 	}
@@ -504,6 +565,18 @@ func (a *AccountHTTP) issuePasswordReset(c *gin.Context) {
 	}
 	c.JSON(http.StatusCreated, out)
 }
+func (a *AccountHTTP) issueUserPasswordReset(c *gin.Context) {
+	s, ok := a.session(c, true)
+	if !ok || !a.recent(c, s) {
+		return
+	}
+	out, err := a.Service.IssuePasswordReset(c.Request.Context(), s.ID, c.Param("id"), "")
+	if err != nil {
+		accountError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, out)
+}
 func (a *AccountHTTP) users(c *gin.Context) {
 	s, ok := a.session(c, true)
 	if !ok {
@@ -515,6 +588,31 @@ func (a *AccountHTTP) users(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, UserListResponse{Items: items})
+}
+func (a *AccountHTTP) provisionUser(c *gin.Context) {
+	s, ok := a.session(c, true)
+	if !ok || !a.recent(c, s) {
+		return
+	}
+	if !s.User.InstallationAdmin {
+		accountError(c, account.ErrForbidden)
+		return
+	}
+	var in ProvisionAccountRequest
+	if !decodeAccount(c, &in) || !a.beginCredential(c) {
+		return
+	}
+	defer func() { <-a.passwordSlots }()
+	out, err := a.Service.ProvisionAccount(c.Request.Context(), s.ID, in.Username, in.DisplayName)
+	if errors.Is(err, account.ErrConflict) {
+		apperror.Write(c, http.StatusConflict, apperror.APIError{Code: apperror.CodeConflict, Message: "An account with this username already exists."})
+		return
+	}
+	if err != nil {
+		accountError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, out)
 }
 func (a *AccountHTTP) updateUser(c *gin.Context) {
 	s, ok := a.session(c, true)

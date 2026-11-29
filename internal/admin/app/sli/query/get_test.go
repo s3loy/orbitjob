@@ -34,8 +34,9 @@ func (s *stubSLILister) List(_ context.Context, _, _ string, limit, _ int) ([]sl
 
 func TestGetSLI_Success(t *testing.T) {
 	now := time.Now()
+	activeFrom := now.Add(time.Minute)
 	repo := &stubSLIReader{out: sli.Snapshot{
-		ID: 1, Name: "sli-1", SLIType: sli.TypeAvailability, CreatedAt: now, UpdatedAt: now,
+		ID: 1, Name: "sli-1", SLIType: sli.TypeAvailability, CreatedAt: now, UpdatedAt: now, ActiveFrom: activeFrom,
 	}}
 	uc := NewGetSLIUseCase(repo)
 
@@ -45,6 +46,9 @@ func TestGetSLI_Success(t *testing.T) {
 	}
 	if result.ID != 1 || result.Name != "sli-1" {
 		t.Fatalf("unexpected result: %+v", result)
+	}
+	if result.ActiveFrom != activeFrom.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("measurement start lost: %+v", result)
 	}
 }
 
