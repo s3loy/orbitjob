@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { signInAccount } from './account-support';
+import fixtureImages from '../../deploy/kind/fixtures/console-images.json' with { type: 'json' };
 
 const state = JSON.parse(readFileSync(process.env.ORBITJOB_CONSOLE_CREDENTIALS!, 'utf8'));
 
@@ -14,6 +15,9 @@ test('first-job tutorial saves the reviewed Shell job and follows its execution 
   await page.getByRole('combobox', { name: 'Namespace', exact: true }).selectOption('orbitjob');
   await expect(page.getByLabel('Runtime', { exact: true })).toHaveValue('shell');
   await expect(page.getByLabel('Execution method', { exact: true })).toHaveValue('shell');
+  const image = page.getByRole('textbox', { name: 'Container image', exact: true });
+  await expect(image).toHaveValue('busybox:1.37.0');
+  await image.fill(fixtureImages.boundedJob);
   await page.getByLabel('Shell script', { exact: true }).fill("printf 'hello from OrbitJob\\n'");
   await page.getByRole('button', { name: 'Review and save', exact: true }).click();
   const checked = page.waitForResponse(

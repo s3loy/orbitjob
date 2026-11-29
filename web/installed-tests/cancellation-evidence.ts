@@ -118,7 +118,10 @@ function ownedPods(jobUID: string) {
     .map((item) => podSchema.parse(item));
 }
 
-export function holdCancellationJob(run: RunDetail, hold: string): CancellationTarget {
+export async function holdCancellationJob(
+  run: RunDetail,
+  hold: string,
+): Promise<CancellationTarget> {
   expect(execFileSync('kubectl', ['config', 'current-context'], { encoding: 'utf8' }).trim()).toBe(
     'kind-orbitjob-console-e2e',
   );
@@ -149,18 +152,18 @@ export function holdCancellationJob(run: RunDetail, hold: string): CancellationT
   };
   expect(String(attempt.run_id)).toBe(target.runID);
   expect(run.attempt).toBe(target.attemptNumber);
-  const job = jobSchema.parse(JSON.parse(kube(['get', 'job', target.jobName, '-o', 'json'])));
-  expect(job.metadata.uid).toBe(target.jobUID);
-  expect(job.metadata.ownerReferences.filter((owner) => owner.controller === true)).toEqual([
-    { uid: target.ownerRunUID, kind: 'JobRun', controller: true },
-  ]);
-  expect(job.metadata.deletionTimestamp).toBeUndefined();
-  expect(job.spec.template.metadata.finalizers).toContain(ownHold);
-  expect(job.metadata.finalizers).not.toContain(hold);
-  const pods = ownedPods(target.jobUID);
-  expect(pods).toHaveLength(1);
+  // The logical Run can be Running before its Kubernetes Job starts a Pod.
+  let pods: ReturnType<typeof ownedPods> = [];
+  await expect
+    .poll(
+      () => {
+        pods = ownedPods(target.jobUID);
+        return pods.length === 1 ? pods[0].status.phase : undefined;
+      },
+      { timeout: 60_000, intervals: [1000] },
+    )
+    .toBe('Running');
   target.pods = pods.map((pod) => {
-    expect(pod.status.phase).toBe('Running');
     expect(pod.metadata.finalizers).toContain(ownHold);
     return {
       uid: pod.metadata.uid,
@@ -174,19 +177,41 @@ export function holdCancellationJob(run: RunDetail, hold: string): CancellationT
         .sort(),
     };
   });
-  kube([
-    'patch',
-    'job',
-    target.jobName,
-    '--type=json',
-    '-p',
-    JSON.stringify([
-      { op: 'test', path: '/metadata/uid', value: target.jobUID },
-      { op: 'test', path: '/metadata/resourceVersion', value: job.metadata.resourceVersion },
-      { op: 'add', path: '/metadata/finalizers', value: [...job.metadata.finalizers, hold] },
-    ]),
-  ]);
-  return target;
+  const loadJob = () => {
+    const job = jobSchema.parse(JSON.parse(kube(['get', 'job', target.jobName, '-o', 'json'])));
+    expect(job.metadata.uid).toBe(target.jobUID);
+    expect(job.metadata.ownerReferences.filter((owner) => owner.controller === true)).toEqual([
+      { uid: target.ownerRunUID, kind: 'JobRun', controller: true },
+    ]);
+    expect(job.metadata.deletionTimestamp).toBeUndefined();
+    expect(job.spec.template.metadata.finalizers).toContain(ownHold);
+    expect(job.metadata.finalizers).not.toContain(hold);
+    return job;
+  };
+  let job = loadJob();
+  for (let patchAttempt = 1; ; patchAttempt++) {
+    try {
+      kube([
+        'patch',
+        'job',
+        target.jobName,
+        '--type=json',
+        '-p',
+        JSON.stringify([
+          { op: 'test', path: '/metadata/uid', value: target.jobUID },
+          { op: 'test', path: '/metadata/resourceVersion', value: job.metadata.resourceVersion },
+          { op: 'add', path: '/metadata/finalizers', value: [...job.metadata.finalizers, hold] },
+        ]),
+      ]);
+      return target;
+    } catch (error) {
+      if (patchAttempt === 5) throw error;
+      // Job status updates can race the patch. Retry with fresh ownership and finalizers.
+      const current = loadJob();
+      if (current.metadata.resourceVersion === job.metadata.resourceVersion) throw error;
+      job = current;
+    }
+  }
 }
 
 export function releaseCancellationHold(target: CancellationTarget) {

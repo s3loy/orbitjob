@@ -287,8 +287,59 @@ test('native Workflows execute dependencies/conditions/retries and cancel active
   await page.getByRole('tab', { name: 'Runs', exact: true }).click();
   await page.getByRole('button', { name: 'Refresh', exact: true }).last().click();
   await page.getByRole('link', { name: `#${active.id}`, exact: true }).click();
+  const oldRunURL = page.url();
+  const before = kube('workflowjob', cancel.name);
+  execFileSync(
+    'kubectl',
+    [
+      'patch',
+      'workflowjob',
+      cancel.name,
+      '-n',
+      'orbitjob',
+      '--type=merge',
+      '-p',
+      JSON.stringify({
+        metadata: { resourceVersion: before.metadata.resourceVersion },
+        spec: { timeoutSeconds: before.spec.timeoutSeconds + 1 },
+      }),
+    ],
+    { encoding: 'utf8' },
+  );
+  let current!: Workflow;
+  await expect
+    .poll(
+      async () => {
+        current = (await get(page, 'workflows?limit=100')).items.find(
+          (item: Workflow) => item.source_uid === cancel.source_uid,
+        );
+        return current && String(current.id) !== String(cancel.id);
+      },
+      { timeout: 45_000 },
+    )
+    .toBe(true);
+  await page.goto(oldRunURL);
+  await expect(page.getByRole('region', { name: 'Pinned workflow history' })).toContainText(
+    `Revision #${active.revision_id}`,
+  );
+  await expect(
+    page
+      .getByRole('status')
+      .filter({ hasText: 'This run uses a different revision' })
+      .getByRole('link', { name: `#${current.id}`, exact: true }),
+  ).toBeVisible();
+  const canceled = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname.endsWith('/cancel'),
+  );
   await page.getByRole('button', { name: 'Request cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm cancel request' }).click();
+  const cancellation = await canceled;
+  expect(cancellation.status()).toBe(200);
+  expect(new URL(cancellation.url()).pathname).toBe(
+    `/api/v1/workflows/${current.id}/runs/${active.id}/cancel`,
+  );
   await expect(page.getByText('Cancel request accepted.', { exact: false })).toBeVisible();
   await expect(page.locator('.run-meta')).toContainText('Canceled', { timeout: 90_000 });
   const final = await get(page, `workflows/${cancel.id}/runs/${active.id}`);
@@ -296,7 +347,9 @@ test('native Workflows execute dependencies/conditions/retries and cancel active
   expect(final.steps[0].phase).toBe('Canceled');
   expect(kube('workflowrun', cancelReceipt.name).spec.cancelRequested).toBe(true);
   evidence.workflowCancel = { receipt: cancelReceipt, run: final };
-  await page.getByRole('link', { name: 'Back to Workflow runs', exact: true }).click();
+  await nav(page, 'Workflows');
+  await page.getByRole('link', { name: cancel.name, exact: true }).click();
+  await page.getByRole('tab', { name: 'Runs', exact: true }).click();
   await page.getByRole('link', { name: `#${active.id}`, exact: true }).click();
   await expect(page.getByText('Cancel request accepted.', { exact: false })).toBeVisible();
 });
@@ -646,15 +699,10 @@ test('native Workflow revision change retains historical pinned identity and rec
   expect(
     (await page.request.get(`/api/v1/workflows/${before.id}`, { headers: headers() })).status(),
   ).toBe(404);
-  const detail = await get(page, `workflows/${current.id}/runs/${historic.id}`);
+  const detail = await get(page, `workflows/${before.id}/runs/${historic.id}`);
   expect(detail.revision_id).toBe(historic.revision_id);
-  await page.goto(`/console/workflows/${before.id}`);
+  await page.goto(`/console/workflows/${before.id}/runs/${historic.id}`);
   await signInAccount(page, c.key);
-  await expect(page.getByRole('alert')).toBeVisible();
-  await page.getByRole('link', { name: 'Return to Workflows', exact: true }).click();
-  await page.getByRole('link', { name: 'console-m4-dag', exact: true }).click();
-  await page.getByRole('tab', { name: 'Runs', exact: true }).click();
-  await page.getByRole('link', { name: `#${historic.id}`, exact: true }).click();
   const pinned = page.getByRole('region', { name: 'Pinned workflow history', exact: true });
   await expect(
     pinned.getByText(`Revision #${historic.revision_id}`, { exact: true }),

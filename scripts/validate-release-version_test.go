@@ -14,7 +14,7 @@ func TestValidateReleaseVersion(t *testing.T) {
 		value string
 		valid bool
 	}{
-		{name: "release", value: "v0.2.1", valid: true},
+		{name: "release", value: "v1.2.3", valid: true},
 		{name: "numeric prerelease zero", value: "v1.2.3-0", valid: true},
 		{name: "alphanumeric prerelease", value: "v1.2.3-rc.1", valid: true},
 		{name: "alphanumeric leading zero", value: "v1.2.3-alpha-01", valid: true},

@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import fixtureImages from '../../deploy/kind/fixtures/console-images.json' with { type: 'json' };
 import type { DefinitionInput, DefinitionResult } from '../src/api/definitions';
 
 const privatePath = process.env.ORBITJOB_CONSOLE_CREDENTIALS!;
@@ -38,7 +39,7 @@ const jobSpec = JSON.stringify({
   history: { successfulRuns: 3, failedRuns: 3 },
   retryPolicy: { maxAttempts: 1 },
   jobTemplate: {
-    image: 'busybox:1.37',
+    image: fixtureImages.boundedJob,
     command: ['sh', '-c'],
     args: [
       'printf "owned-native-ready\\n"; i=0; while [ "$i" -lt 2000 ]; do printf "owned-line-%04d-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n" "$i"; i=$((i+1)); done',
@@ -638,7 +639,17 @@ test('native UI unknown write retains request and reconciles real accepted defin
   await page
     .getByLabel('Definition spec JSON', { exact: true })
     .fill(jobSpec.replace('"suspend":false', '"suspend":true'));
+  const path = `/api/v1/${definitionPath('jobs', name)}`;
+  const checked = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === path &&
+      response.request().method() === 'PUT' &&
+      response.request().postDataJSON()?.dry_run === true,
+  );
   await page.getByRole('button', { name: 'Check against cluster', exact: true }).click();
+  const check = await checked;
+  expect(check.status()).toBe(200);
+  expect((await check.json()).state).toBe('validated');
   await expect(page.getByRole('button', { name: 'Save definition', exact: true })).toBeEnabled();
   let intercepted = 0;
   let accepted!: DefinitionResult;
@@ -647,7 +658,6 @@ test('native UI unknown write retains request and reconciles real accepted defin
   const allowReconciliation = new Promise<void>((resolve) => {
     releaseReconciliation = resolve;
   });
-  const path = `/api/v1/${definitionPath('jobs', name)}`;
   await page.route(`**/api/v1/definitions/jobs/${namespace}/${name}*`, async (route) => {
     if (route.request().method() !== 'PUT') return route.continue();
     intercepted++;

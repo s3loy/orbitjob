@@ -33,6 +33,33 @@
       "apiVersion": "workloads.orbitjob.io/v1alpha1",
       "kind": "ScheduledJob",
       "metadata": {
+        "name": "console-archive-pagination",
+        "namespace": "orbitjob",
+        "labels": {
+          "orbitjob.io/console-check": "20261018"
+        }
+      },
+      "spec": {
+        "schedule": "0 0 30 2 *",
+        "timeoutSeconds": 120,
+        "retryPolicy": {
+          "maxAttempts": 1
+        },
+        "jobTemplate": {
+          "image": "busybox:1.37",
+          "command": [
+            "sh",
+            "-c",
+            "for index in $(seq 1 600); do printf 'orbitjob-archive-%04d %0512d\\n' \"$index\" 0; done"
+          ],
+          "backoffLimit": 0
+        }
+      }
+    },
+    {
+      "apiVersion": "workloads.orbitjob.io/v1alpha1",
+      "kind": "ScheduledJob",
+      "metadata": {
         "name": "console-retry",
         "namespace": "orbitjob",
         "labels": {

@@ -16,6 +16,7 @@ seccompProfile:
 
 {{/*
 Fully qualified image reference. An empty registry falls back to the bare name.
+An optional component digest pins the selected tag to the published image index.
 Tag precedence: component value > global.imageTag > chart appVersion with a v prefix,
 so an upgrade only touches Chart.yaml.
 Usage: {{ include "orbitjob.image" (dict "root" $ "image" $image) }}
@@ -23,11 +24,17 @@ Usage: {{ include "orbitjob.image" (dict "root" $ "image" $image) }}
 {{- define "orbitjob.image" -}}
 {{- $registry := .root.Values.global.imageRegistry -}}
 {{- $tag := .image.tag | default .root.Values.global.imageTag | default (printf "v%s" .root.Chart.AppVersion) -}}
+{{- $image := printf "%s:%s" .image.repository $tag -}}
 {{- if $registry -}}
-{{- printf "%s/%s:%s" $registry .image.repository $tag -}}
-{{- else -}}
-{{- printf "%s:%s" .image.repository $tag -}}
+{{- $image = printf "%s/%s" $registry $image -}}
 {{- end -}}
+{{- with .image.digest -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" .) -}}
+{{- fail (printf "invalid digest for image %s: expected sha256:<64 hex characters>" $image) -}}
+{{- end -}}
+{{- $image = printf "%s@%s" $image . -}}
+{{- end -}}
+{{- $image -}}
 {{- end -}}
 
 {{/*

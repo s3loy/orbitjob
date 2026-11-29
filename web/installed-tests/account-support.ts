@@ -21,8 +21,9 @@ export async function accountWriteHeaders(page: Page) {
   };
 }
 
-export async function signInAccount(page: Page, fixtureKey?: string) {
-  const profile = fixtureKey ? credentials.accountsByKey?.[fixtureKey] : credentials;
+export async function signInAccount(page: Page, fixture?: string | Profile) {
+  const profile =
+    typeof fixture === 'string' ? credentials.accountsByKey?.[fixture] : (fixture ?? credentials);
   if (!profile?.username || !profile.password)
     throw new Error(
       'This browser scenario needs a real human account profile in accountsByKey. API-key and group boundaries must be tested through API requests.',

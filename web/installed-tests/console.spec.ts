@@ -1,7 +1,7 @@
 import { accountWriteHeaders, signInAccount } from './account-support';
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { RunDetail } from '../src/api/contracts';
 import {
@@ -21,6 +21,9 @@ const credentials = JSON.parse(readFileSync(process.env.ORBITJOB_CONSOLE_CREDENT
   groupKey: string;
   foreignKey: string;
   keyId: string;
+  tenantId: string;
+  foreignTenantId: string;
+  workspaceAccount: { username: string; password: string; userId: string };
 };
 const namespace = 'orbitjob';
 async function attachEvidence(
@@ -262,7 +265,7 @@ test('A stop remains unknown while held and confirms cancellation after trusted 
     .toBe('Running');
   const observed = (await (await readRun(page, active.id)).json()) as RunDetail;
   const hold = 'console.orbitjob.io/verify-stop';
-  const target = holdCancellationJob(observed, hold);
+  const target = await holdCancellationJob(observed, hold);
   let unknownEvidence: ReturnType<typeof readTrustedCancellationEvidence> | undefined;
   try {
     await page.getByRole('button', { name: 'Request cancel', exact: true }).click();
@@ -349,4 +352,147 @@ test('Installed Console restores a password session, rejects invalid login and i
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(
     credentials.password,
   );
+});
+
+test('Installed account switches between workspaces and reloads with the selected records', async ({
+  page,
+}) => {
+  const { functions } = JSON.parse(
+    readFileSync(
+      join(dirname(process.env.ORBITJOB_CONSOLE_CREDENTIALS!), 'm4-functions.json'),
+      'utf8',
+    ),
+  ) as { functions: { case: string; name: string }[] };
+  const primary = functions.find((fixture) => fixture.case === 'success')!;
+  const secondary = functions.find((fixture) => fixture.case === 'foreign')!;
+  const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+  const accountLink = page
+    .locator('.sidebar-bottom')
+    .getByRole('link', { name: 'Account', exact: true });
+  await page.goto('/console/connection');
+  expect(credentials.workspaceAccount).toBeDefined();
+  await signInAccount(page, credentials.workspaceAccount);
+  await expect(page).toHaveURL(/\/console\/overview$/);
+  await accountLink.click();
+  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
+
+  async function assertFunctions(
+    tenant: string,
+    visible: string,
+    hidden: string,
+    load: () => Promise<unknown>,
+  ) {
+    const response = page.waitForResponse(
+      (result) =>
+        result.request().method() === 'GET' &&
+        new URL(result.url()).pathname === '/api/v1/functions',
+    );
+    await load();
+    const result = await response;
+    expect(result.status()).toBe(200);
+    expect(new URL(result.url()).searchParams.get('tenant_id')).toBe(tenant);
+    const rows = ((await result.json()) as { items: { name: string }[] }).items;
+    expect(rows.map((row) => row.name)).toContain(visible);
+    expect(rows.map((row) => row.name)).not.toContain(hidden);
+    await expect(page.getByRole('link', { name: visible, exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: hidden, exact: true })).toHaveCount(0);
+  }
+
+  async function switchWorkspace(tenant: string, visible: string, hidden: string) {
+    await page.getByLabel('Workspace', { exact: true }).selectOption(tenant);
+    await page.getByRole('button', { name: 'Open workspace', exact: true }).click();
+    await expect(page).toHaveURL(/\/console\/(overview|jobs)$/);
+    await assertFunctions(tenant, visible, hidden, () =>
+      navigation.getByRole('link', { name: 'Functions', exact: true }).click(),
+    );
+    await assertFunctions(tenant, visible, hidden, () => page.reload());
+  }
+
+  await switchWorkspace(credentials.tenantId, primary.name, secondary.name);
+  await accountLink.click();
+  await switchWorkspace(credentials.foreignTenantId, secondary.name, primary.name);
+  await accountLink.click();
+  await switchWorkspace(credentials.tenantId, primary.name, secondary.name);
+  const account = await page.request.get('/api/v1/auth/session');
+  expect(account.status()).toBe(200);
+  expect((await account.json()).user.id).toBe(credentials.workspaceAccount.userId);
+});
+
+test('Installed archive downloads every retained page and deletes only the explicit fixture archive', async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await open(page);
+  const fixtureName = 'console-archive-pagination';
+  const active = await trigger(page, fixtureName);
+  const run = await outcome(page, active.id, 'Succeeded', 1);
+  expect(run.source_uid).toBe((await cluster(`scheduledjob/${fixtureName}`)).metadata.uid);
+  const path = `/api/v1/instances/${run.id}/logs/archive`;
+  const headers = { Authorization: `Bearer ${credentials.key}` };
+  const firstPage = async () => {
+    const response = await page.request.get(`${path}?after=0&limit=1000`, { headers });
+    return response.ok() ? await response.json() : undefined;
+  };
+  await expect
+    .poll(async () => {
+      const archive = await firstPage();
+      return (
+        archive && {
+          state: archive.state,
+          hasMore: archive.has_more,
+          gaps: archive.gaps,
+          futureProtection: Date.parse(archive.protected_until) > Date.now(),
+        }
+      );
+    })
+    .toEqual({ state: 'sealed', hasMore: true, gaps: [], futureProtection: true });
+
+  const assertComplete = (content: string) => {
+    expect(
+      [...content.matchAll(/^orbitjob-archive-(\d{4}) /gm)].map((marker) => Number(marker[1])),
+    ).toEqual(Array.from({ length: 600 }, (_, index) => index + 1));
+    expect(content.trimEnd().endsWith('# END OF RETAINED LOG EXPORT')).toBe(true);
+    expect(content).not.toContain('# OUTPUT GAP');
+    expect(content).not.toContain('# EXPORT INCOMPLETE');
+  };
+  const publicDownload = await page.request.get(`${path}/download?limit=1000`, { headers });
+  expect(publicDownload.status()).toBe(200);
+  expect(publicDownload.headers()['content-type']).toContain('text/plain');
+  assertComplete(await publicDownload.text());
+
+  const logs = page.getByRole('region', { name: 'Execution logs', exact: true });
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    logs.getByRole('button', { name: 'Download logs', exact: true }).click(),
+  ]);
+  assertComplete(readFileSync((await download.path())!, 'utf8'));
+
+  await logs.getByText('Log actions', { exact: true }).click();
+  await logs.getByRole('button', { name: 'Delete retained logs', exact: true }).click();
+  const deletion = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'DELETE' && new URL(response.url()).pathname === path,
+  );
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete logs', exact: true })
+    .click();
+  const response = await deletion;
+  expect(response.status()).toBe(202);
+  expect(await response.json()).toEqual({ state: 'requested' });
+  await expect
+    .poll(async () => {
+      const archive = await firstPage();
+      return archive && { state: archive.state, records: archive.records };
+    })
+    .toEqual({ state: 'deleted', records: [] });
+  await expect(logs.getByText('Logs deleted', { exact: true })).toBeVisible();
+  const surviving = await readRun(page, active.id);
+  expect(surviving.status()).toBe(200);
+  expect(await surviving.json()).toMatchObject({
+    id: run.id,
+    occurrence_key: run.occurrence_key,
+    phase: 'Succeeded',
+    attempts: run.attempts,
+  });
 });

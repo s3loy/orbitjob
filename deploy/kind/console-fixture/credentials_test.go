@@ -202,6 +202,27 @@ func TestCredentialSetKeepsTenantAuthorityAndGlobalSetupSeparate(t *testing.T) {
 	if state["username"] != main["username"] || state["password"] != main["password"] || state["userId"] != main["userId"] {
 		t.Fatal("primary browser login does not refer to the ordinary tenant profile")
 	}
+	workspace := state["workspaceAccount"].(map[string]any)
+	workspaceID := workspace["userId"].(string)
+	if len(workspaceID) != 26 || strings.Contains(statements, workspace["password"].(string)) ||
+		!slices.Contains(state["userIds"].([]any), any(workspaceID)) {
+		t.Fatal("workspace browser profile must be private and owned for retirement")
+	}
+	workspaceGrants := humanBindings[workspaceID]
+	if len(workspaceGrants) != 2 || owners[workspaceGrants[0]] != o.tenant ||
+		owners[workspaceGrants[1]] != state["foreignTenantId"] {
+		t.Fatal("workspace browser profile requires explicit policies in both workspaces")
+	}
+	for _, id := range workspaceGrants {
+		for _, action := range policy.KnownActions {
+			decision := policy.Evaluate([]policy.Document{policy.ResolveSelf(documents[id], owners[id])},
+				policy.Request{Action: action, Resource: policy.ARN{Tenant: owners[id], Group: "group", Type: strings.SplitN(action, ":", 2)[0], ID: "target"}})
+			want := action == "function:Get" || action == "function:List"
+			if (decision == policy.DecisionAllow) != want {
+				t.Fatalf("workspace browser profile has unexpected grant for %s", action)
+			}
+		}
+	}
 	baseline, err := os.ReadFile("../../../db/migrations/0001_baseline.up.sql")
 	if err != nil {
 		t.Fatal(err)

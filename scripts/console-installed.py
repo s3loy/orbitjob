@@ -19,14 +19,25 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from registry_mirrors import PROFILE_ENV, image_registry, load_profile
+
 ROOT = Path(__file__).resolve().parents[1]
 CONTEXT = "kind-orbitjob-console-e2e"
 NAMESPACE = "orbitjob"
 LABEL = "orbitjob.io/installed-owner"
-SPECS = ["console.spec.ts", "m4.spec.ts", "m4-retrospective.spec.ts",
-         "m4-unknown.spec.ts", "monitoring.spec.ts", "manifest-export.spec.ts",
-         "product.spec.ts", "roadmap.spec.ts", "roadmap-next.spec.ts",
-         "documentation.spec.ts"]
+# Preserve fixture order, including M4 cases that share history.
+SPEC_ORDER = ("console.spec.ts", "m4.spec.ts", "m4-retrospective.spec.ts",
+              "m4-unknown.spec.ts", "monitoring.spec.ts", "manifest-export.spec.ts",
+              "product.spec.ts", "roadmap.spec.ts", "roadmap-next.spec.ts",
+              "documentation.spec.ts")
+TEST_STATUSES = ("passed", "failed", "timedOut", "skipped", "interrupted")
+ASSERTION_MATCHERS = (
+    "toBe", "toBeDefined", "toBeDisabled", "toBeEnabled", "toBeGreaterThan",
+    "toBeGreaterThanOrEqual", "toBeLessThan", "toBeLessThanOrEqual", "toBeNull",
+    "toBeTruthy", "toBeUndefined", "toBeVisible", "toContain", "toContainText",
+    "toEqual", "toHaveAttribute", "toHaveCount", "toHaveLength", "toHaveProperty",
+    "toHaveText", "toHaveURL", "toHaveValue", "toMatch", "toMatchObject",
+)
 
 
 def private_json(path, value):
@@ -164,7 +175,43 @@ def helper(env, command, manifest, *extra):
         print(output.strip(), flush=True)
 
 
+def pull_fixture_image(args, env, image):
+    transport_error = re.compile(
+        r"\bEOF\b|connection reset by peer|i/o timeout|TLS handshake timeout|"
+        r"temporary failure in name resolution|context deadline exceeded", re.IGNORECASE,
+    )
+    for attempt in range(1, 4):
+        result = subprocess.run(args, cwd=ROOT, env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if result.returncode == 0:
+            return
+        transient = transport_error.search(result.stderr) is not None
+        if not transient or attempt == 3:
+            reason = "registry transport error" if transient else "Docker rejected the pull"
+            # Registry and proxy diagnostics can contain private headers or URLs.
+            raise RuntimeError(f"Could not pull fixture image {image}: {reason} (exit {result.returncode})")
+        print(f"Retrying fixture image {image} after a registry transport error "
+              f"({attempt} of 2 retries)", flush=True)
+        time.sleep(attempt * 3)
+
+
+def prepare_cri_image(env, node, image, architecture):
+    inspect = ["docker", "exec", node, "crictl", "inspecti", image]
+    pinned = "@" in image
+    cached = pinned and subprocess.run(inspect, env=env, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE).returncode == 0
+    if not cached:
+        pull_fixture_image(["docker", "exec", node, "crictl", "pull", "--pull-timeout=300s", image], env, image)
+    observed = json.loads(run(inspect, env))
+    if observed["info"]["imageSpec"]["architecture"] != architecture:
+        raise RuntimeError("Fixture image architecture differs from the dedicated node: " + image)
+    if pinned and image not in observed["status"].get("repoDigests", []):
+        raise RuntimeError("Fixture image does not retain its pinned published digest: " + image)
+
+
 def load_images(env):
+    profile_path = env.get(PROFILE_ENV)
+    mirrors = load_profile(profile_path).mirrors if profile_path else {}
     images = set()
     for filename in ("console-jobs.json", "console-workflows.json"):
         items = json.loads((ROOT / "deploy/kind/fixtures" / filename).read_text())["items"]
@@ -173,10 +220,15 @@ def load_images(env):
     architectures = {node["status"]["nodeInfo"]["architecture"] for node in nodes}
     if not nodes or len(architectures) != 1 or not architectures <= {"amd64", "arm64"}:
         raise RuntimeError("Console fixtures require one supported architecture across dedicated kind nodes")
-    platform = "linux/" + architectures.pop()
+    architecture = architectures.pop()
+    platform = "linux/" + architecture
     for image in sorted(images):
         print("Loading fixture image on every dedicated node: " + image, flush=True)
-        run(["docker", "pull", "--platform", platform, image], env)
+        if image_registry(image) in mirrors:
+            for node in nodes:
+                prepare_cri_image(env, node["metadata"]["name"], image, architecture)
+            continue
+        pull_fixture_image(["docker", "pull", "--platform", platform, image], env, image)
         with tempfile.TemporaryDirectory(prefix="console-image-") as folder:
             archive = Path(folder) / "image.tar"
             run(["docker", "image", "save", "-o", str(archive), image], env)
@@ -192,20 +244,15 @@ def load_images(env):
         (ROOT / "internal/core/app/projection/check.go").read_text(), re.MULTILINE)
     if len(probe_images) != 1 or not re.fullmatch(r"curlimages/curl@sha256:[0-9a-f]{64}", probe_images[0]):
         raise RuntimeError("Cannot resolve the Check probe's pinned image from its owning source")
-    probe_image = probe_images[0]
+    job_image = json.loads((ROOT / "deploy/kind/fixtures/console-images.json").read_text())["boundedJob"]
+    if not re.fullmatch(r"docker\.io/library/busybox@sha256:[0-9a-f]{64}", job_image):
+        raise RuntimeError("Bounded Job fixtures require a pinned BusyBox image")
     for node in nodes:
         name = node["metadata"]["name"]
-        print("Preparing Check probe image on dedicated node: " + name, flush=True)
-        # Pull before timed Check execution; missing images must fail preparation.
-        cached = subprocess.run(["docker", "exec", name, "crictl", "inspecti", probe_image],
-                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if cached.returncode:
-            run(["docker", "exec", name, "crictl", "pull", "--pull-timeout=300s", probe_image], env)
-        observed = json.loads(run(["docker", "exec", name, "crictl", "inspecti", probe_image], env))
-        if observed["info"]["imageSpec"]["architecture"] != platform.split("/")[1]:
-            raise RuntimeError("Check probe image architecture differs from the dedicated nodes")
-        if "docker.io/" + probe_image not in observed["status"].get("repoDigests", []):
-            raise RuntimeError("Check probe image does not retain its pinned published digest")
+        # Pull before timed execution; preserve each published index identity in CRI.
+        for image in ("docker.io/" + probe_images[0], job_image):
+            print(f"Preparing pinned fixture image on {name}: {image}", flush=True)
+            prepare_cri_image(env, name, image, architecture)
 
 
 def apply_fixtures(env, state, directory):
@@ -273,9 +320,14 @@ def prepare(env, origin, directory, cluster_uid):
 
 
 def source_manifest():
-    paths = [ROOT / "scripts/console-installed.py", ROOT / "web/package.json",
-             ROOT / "web/package-lock.json", ROOT / "web/installed.config.ts"]
-    for parent in ("web/src", "web/installed-tests", "deploy/kind/console-fixture", "deploy/kind/fixtures"):
+    paths = [ROOT / path for path in (
+        ".dockerignore", ".github/workflows/verification.yml", "Dockerfile", "Makefile", "go.mod", "go.sum",
+        "scripts/console-installed.py", "scripts/registry_mirrors.py", "scripts/registry-mirror-kind.sh",
+        "web/index.html", "web/installed.config.ts", "web/package.json", "web/package-lock.json",
+        "web/tsconfig.json", "web/vite.config.ts",
+    )]
+    for parent in ("api", "charts/orbitjob", "cmd", "db/migrations", "deploy/kind", "internal",
+                   "web/src", "web/public", "web/scripts", "web/installed-tests"):
         paths.extend(p for p in (ROOT / parent).rglob("*") if p.is_file())
     return {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
 
@@ -283,61 +335,208 @@ def source_manifest():
 def report_tests(suites):
     for suite in suites:
         for spec in suite.get("specs", []):
-            yield from spec.get("tests", [])
+            for test in spec.get("tests", []):
+                yield spec, test
         yield from report_tests(suite.get("suites", []))
 
 
-def report_passed(exit_code, report):
-    tests = list(report_tests(report.get("suites", [])))
-    return exit_code == 0 and bool(tests) and not report.get("errors") and all(
-        test.get("expectedStatus") == "passed" and len(test.get("results", [])) == 1
-        and test["results"][0].get("status") == "passed" for test in tests)
+def test_passed(test):
+    results = test.get("results", [])
+    return (test.get("expectedStatus") == "passed" and len(results) == 1
+            and results[0].get("retry") == 0 and results[0].get("status") == "passed")
 
 
-def run_suite(env, origin, directory, state, specs):
+def report_inventory(report):
+    inventory = {}
+    for spec, test in report_tests(report.get("suites", [])):
+        file, spec_id, project = spec.get("file"), spec.get("id"), test.get("projectId")
+        if not all(isinstance(value, str) for value in (file, spec_id, project)) or not file or not spec_id:
+            raise ValueError("Invalid test identity in Playwright report")
+        identity = (file, spec_id, project)
+        if identity in inventory:
+            raise ValueError("Duplicate test identity in Playwright report")
+        inventory[identity] = test
+    return inventory
+
+
+def execute_playwright(args, env, output):
+    output.mkdir(parents=True, exist_ok=True, mode=0o700)
+    report = output / "report.json"
+    report.unlink(missing_ok=True)
+    # Playwright clears its output directory. Keep raw output private and outside it.
+    with output.with_name(output.name + ".log").open("w") as log:
+        result = subprocess.run(["npm", "run", "test:installed", "--", *args], cwd=ROOT / "web",
+                                env=dict(env, ORBITJOB_CONSOLE_REPORT_DIR=str(output)),
+                                stdout=log, stderr=subprocess.STDOUT)
+    try:
+        parsed = json.loads(report.read_text())
+    except (FileNotFoundError, UnicodeError, json.JSONDecodeError):
+        parsed = {}
+    return result.returncode, parsed if isinstance(parsed, dict) else {}
+
+
+def report_stats(stats):
+    if not isinstance(stats, dict):
+        return None
+    # The raw reporter is private. Copy only scalar fields with known formats.
+    safe = {key: stats[key] for key in ("expected", "unexpected", "flaky", "skipped")
+            if type(stats.get(key)) is int and 0 <= stats[key] < 2**31}
+    duration = stats.get("duration")
+    if type(duration) in (int, float) and 0 <= duration < 2**31:
+        safe["duration"] = duration
+    start = stats.get("startTime")
+    if isinstance(start, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", start):
+        safe["startTime"] = start
+    return safe
+
+
+def diagnostic_sources(source):
+    paths = {}
+    for path in source:
+        if path.startswith("web/installed-tests/") and path.endswith(".ts"):
+            paths[path.removeprefix("web/installed-tests/")] = path
+            paths[str(ROOT / path)] = path
+    return paths
+
+
+def diagnostic_location(location, sources):
+    if not isinstance(location, dict) or not isinstance(location.get("file"), str):
+        return None
+    file = sources.get(location["file"])
+    line, column = location.get("line"), location.get("column")
+    if file and all(type(value) is int and 0 < value < 100_000 for value in (line, column)):
+        return {"file": file, "line": line, "column": column}
+    return None
+
+
+def assertion_matcher(message):
+    if not isinstance(message, str):
+        return None
+    first_line = re.sub(r"\x1b\[[0-9;]*m", "", message.split("\n", 1)[0][:500])
+    match = re.match(r"^(?:Error: )?(?:Timed out [0-9]+ms waiting for )?"
+                     r"expect\((?:received|locator|page|response)\)\.(?:(not)\.)?([A-Za-z]+)\(", first_line)
+    if match and match[2] in ASSERTION_MATCHERS:
+        return "not." + match[2] if match[1] else match[2]
+    return None
+
+
+def test_failures(tests, sources):
+    failures = []
+    for index, (spec, test) in enumerate(tests, start=1):
+        if test_passed(test):
+            continue
+        expected = test.get("expectedStatus")
+        failure = {"testIndex": index, "expectedStatus": expected if expected in TEST_STATUSES else "unknown",
+                   "results": []}
+        location = diagnostic_location(spec, sources)
+        if location:
+            failure["definition"] = location
+        for result in test.get("results", []):
+            status = result.get("status")
+            summary = {"status": status if status in TEST_STATUSES else "unknown"}
+            duration = result.get("duration")
+            if type(duration) in (int, float) and -1 <= duration < 2**31:
+                summary["durationMs"] = duration
+            errors = [diagnostic_error(error, sources, result.get("errorLocation") if error_index == 0 else None)
+                      for error_index, error in enumerate(result.get("errors", []))]
+            if not errors and isinstance(result.get("error"), dict):
+                errors.append(diagnostic_error(result["error"], sources, result.get("errorLocation")))
+            if errors:
+                summary["errors"] = errors
+            failure["results"].append(summary)
+        failures.append(failure)
+    return failures
+
+
+def diagnostic_error(error, sources, fallback_location=None):
+    # Never emit arbitrary error text, matcher values, selectors, or test titles.
+    if not isinstance(error, dict):
+        error = {}
+    matcher = assertion_matcher(error.get("message"))
+    entry = {"kind": "assertion", "matcher": matcher} if matcher else {"kind": "error"}
+    location = diagnostic_location(error.get("location"), sources) or diagnostic_location(fallback_location, sources)
+    if location:
+        entry["location"] = location
+    return entry
+
+
+def run_suite(env, origin, directory, state, requested_specs):
     if not state.get("prepared") or state.get("retired"):
         raise RuntimeError("Prepare must complete before running the suite")
     source = source_manifest()
+    diagnostic_paths = diagnostic_sources(source)
     run_directory = directory / "runs" / datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     run_directory.mkdir(parents=True, mode=0o700)
     observed = json.loads(kube(env, "get", "pods", "-o", "json"))
     images = [{"pod": p["metadata"]["name"], "images": [c.get("imageID") for c in p.get("status", {}).get("containerStatuses", [])]}
               for p in observed["items"] if p["metadata"]["name"].startswith("orbitjob-")]
     receipt = {"context": CONTEXT, "clusterUID": state["clusterUID"], "source": source,
-               "images": images, "specs": [], "completeSuite": specs == SPECS, "passed": False}
+               "images": images, "imageEvidence": "Kubernetes container image IDs observed before execution",
+               "specs": [], "completeSuite": False, "passed": False}
     receipt_path = run_directory / "verification.json"
     def record():
         private_json(receipt_path, receipt)
         private_json(directory / "verification.json", receipt)
     record()
+    selected_env = dict(env, ORBITJOB_CONSOLE_CREDENTIALS=str(directory / "credentials.json"),
+                        ORBITJOB_CONSOLE_URL=origin,
+                        ORBITJOB_M3_EVIDENCE=str(run_directory / "monitoring-evidence.json"))
+    exit_code, discovery = execute_playwright(["--list"], selected_env, run_directory / "discovery")
+    inventory = report_inventory(discovery)
+    if exit_code or discovery.get("errors") or not inventory:
+        raise RuntimeError("Installed Console test discovery failed; inspect " + str(run_directory))
+    discovered = {}
+    for identity, test in inventory.items():
+        spec = identity[0]
+        if "web/installed-tests/" + spec not in source:
+            raise RuntimeError("Playwright discovered a test outside the recorded installed suite")
+        discovered.setdefault(spec, {})[identity] = test
+    all_specs = [spec for spec in SPEC_ORDER if spec in discovered]
+    all_specs.extend(sorted(discovered.keys() - set(all_specs)))
+    specs = requested_specs or all_specs
+    if len(set(specs)) != len(specs) or set(specs) - discovered.keys():
+        raise RuntimeError("--spec must name distinct files from the discovered installed suite")
+    receipt["discoveredTests"] = {spec: len(discovered[spec]) for spec in all_specs}
+    record()
     failed_specs = []
     for spec in specs:
-        output = run_directory / "results" / spec.removesuffix(".spec.ts")
-        output.mkdir(parents=True, exist_ok=True, mode=0o700)
-        report = output / "report.json"
-        report.unlink(missing_ok=True)
-        selected_env = dict(env, ORBITJOB_CONSOLE_CREDENTIALS=str(directory / "credentials.json"),
-                            ORBITJOB_CONSOLE_URL=origin, ORBITJOB_CONSOLE_REPORT_DIR=str(output),
-                            ORBITJOB_M3_EVIDENCE=str(directory / "monitoring-evidence.json"))
+        output = run_directory / "results" / spec.removesuffix(".ts")
         print("Running " + spec, flush=True)
-        # Playwright clears its outputDir when starting; keep the process log outside it.
-        with output.with_suffix(".log").open("w") as log:
-            result = subprocess.run(["npm", "run", "test:installed", "--", spec], cwd=ROOT / "web",
-                                    env=selected_env, stdout=log, stderr=subprocess.STDOUT)
-        parsed = json.loads(report.read_text()) if report.exists() else {}
+        file_filter = "^" + re.escape(str(ROOT / "web/installed-tests" / spec)) + "$"
+        exit_code, parsed = execute_playwright([file_filter], selected_env, output)
         tests = list(report_tests(parsed.get("suites", [])))
-        passed = report_passed(result.returncode, parsed)
-        receipt["specs"].append({"file": spec, "exitCode": result.returncode,
-                                 "tests": len(tests), "passed": passed, "stats": parsed.get("stats")})
-        record()
+        try:
+            actual = report_inventory(parsed)
+        except ValueError:
+            actual = {}
+        expected = discovered[spec]
+        missing = expected.keys() - actual.keys()
+        unexpected = actual.keys() - expected.keys()
+        passed = (exit_code == 0 and not parsed.get("errors") and not missing and not unexpected
+                  and all(test.get("expectedStatus") == "passed" for test in expected.values())
+                  and all(test_passed(test) for test in actual.values()))
+        row = {"file": spec, "exitCode": exit_code, "tests": len(tests),
+               "missingTests": len(missing), "unexpectedTests": len(unexpected),
+               "passed": passed, "stats": report_stats(parsed.get("stats"))}
         if not passed:
             failed_specs.append(spec)
+            row["failures"] = test_failures(tests, diagnostic_paths)
+            row["reportErrors"] = len(parsed.get("errors", []))
+        receipt["specs"].append(row)
+        record()
+        if not passed:
+            print(f"Installed Console failure in {spec} (exit {exit_code}, {len(tests)} tests, "
+                  f"{len(missing)} missing, {len(unexpected)} unexpected, "
+                  f"{row['reportErrors']} report errors)", flush=True)
+            for failure in row["failures"]:
+                print(json.dumps(failure, separators=(",", ":")), flush=True)
     if source_manifest() != source:
         raise RuntimeError("Console verification inputs changed during the run")
     if failed_specs:
         raise RuntimeError("Installed Console checks did not pass every test without skips: "
                            + ", ".join(failed_specs) + "; inspect " + str(run_directory))
     receipt["passed"] = True
+    receipt["completeSuite"] = set(specs) == discovered.keys()
     record()
     print("Installed Console checks passed without skipped tests; receipt: " + str(receipt_path))
 
@@ -402,7 +601,7 @@ def main():
     parser.add_argument("--kubeconfig", required=True)
     parser.add_argument("--state-dir", default=str(ROOT / ".runtime/console-installed"))
     parser.add_argument("--port", type=int, default=18081)
-    parser.add_argument("--spec", action="append", choices=SPECS)
+    parser.add_argument("--spec", action="append", help="relative file name from Playwright discovery")
     options = parser.parse_args()
     os.umask(0o077)
     if not 0 <= options.port <= 65535:
@@ -428,7 +627,7 @@ def main():
             if options.command == "prepare":
                 prepare(env, origin, directory, cluster_uid)
             elif options.command == "run":
-                run_suite(env, origin, directory, state, options.spec or SPECS)
+                run_suite(env, origin, directory, state, options.spec)
             else:
                 cleanup(env, origin, directory, state)
     finally:

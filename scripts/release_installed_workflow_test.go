@@ -41,6 +41,9 @@ func validateInstalledVerificationSequence(job releaseJob) (int, error) {
 	for _, command := range commands {
 		found := -1
 		for i, step := range job.Steps {
+			if step.If == "inputs.verify_published_upgrade" && step.Env["ORBITJOB_VERIFY_PUBLISHED_UPGRADE"] == "true" {
+				continue
+			}
 			if strings.Contains(step.Run, command) {
 				if step.If != "" || step.ContinueOnError {
 					return -1, fmt.Errorf("installed verification can skip %q", command)
@@ -168,17 +171,36 @@ exit "$HELM_STATUS"
 
 func TestInstalledVerificationUploadsOnlySanitizedReceipt(t *testing.T) {
 	job := readReleaseWorkflow(t, "verification.yml").Jobs["installation"]
-	uploads := 0
+	uploads := map[string]int{}
 	for _, step := range job.Steps {
 		if !strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
 			continue
 		}
-		uploads++
-		if step.With["path"] != "${{ runner.temp }}/console-installed/verification.json" {
-			t.Fatalf("installed verification may upload private state: %q", step.With["path"])
+		path := step.With["path"]
+		uploads[path]++
+		if path != "${{ runner.temp }}/console-installed/verification.json" && path != "${{ runner.temp }}/published-upgrade.json" {
+			t.Fatalf("installation verification may upload private state: %q", path)
 		}
 	}
-	if uploads != 1 {
-		t.Fatalf("expected one sanitized receipt artifact, got %d", uploads)
+	if len(uploads) != 2 || uploads["${{ runner.temp }}/console-installed/verification.json"] != 1 ||
+		uploads["${{ runner.temp }}/published-upgrade.json"] != 1 {
+		t.Fatalf("expected one sanitized receipt for each installation, got %v", uploads)
 	}
+}
+
+func TestPublishedUpgradeRequiresDedicatedClusterAndReceipt(t *testing.T) {
+	job := readReleaseWorkflow(t, "verification.yml").Jobs["installation"]
+	for _, step := range job.Steps {
+		if step.Env["ORBITJOB_VERIFY_PUBLISHED_UPGRADE"] != "true" {
+			continue
+		}
+		if step.If != "inputs.verify_published_upgrade" || step.ContinueOnError || step.Run != "make kind-verify" ||
+			step.Env["KIND_CLUSTER_NAME"] != "orbitjob-published-upgrade" ||
+			step.Env["KUBECONFIG"] != "${{ runner.temp }}/orbitjob-published-upgrade-kubeconfig" ||
+			step.Env["ORBITJOB_UPGRADE_RECEIPT"] != "${{ runner.temp }}/published-upgrade.json" {
+			t.Fatalf("invalid published upgrade gate: %+v", step)
+		}
+		return
+	}
+	t.Fatal("published upgrade verification step is missing")
 }

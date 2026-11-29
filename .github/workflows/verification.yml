@@ -9,6 +9,12 @@ on:
       verify_documentation:
         default: true
         type: boolean
+      include_benchmark_history:
+        default: false
+        type: boolean
+      verify_published_upgrade:
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -19,9 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Confirm source commit
@@ -50,6 +57,12 @@ jobs:
       - name: Validate Helm chart
         run: make helm-check
 
+      - name: Test installation and mirror tooling
+        run: make test-python
+
+      - name: Check published migration bytes
+        run: bash scripts/check-published-migrations.sh
+
   postgres:
     uses: ./.github/workflows/integration.yml
     with:
@@ -72,6 +85,7 @@ jobs:
       contents: read
     with:
       source_ref: ${{ inputs.source_ref }}
+      include_benchmark_history: ${{ inputs.include_benchmark_history }}
 
   installation:
     name: Installation and real Console
@@ -109,9 +123,10 @@ jobs:
               ;;
           esac
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Isolate Kubernetes configuration
@@ -147,6 +162,30 @@ jobs:
         env:
           KIND_VERSION: ${{ steps.tools.outputs.kind }}
         run: go install "sigs.k8s.io/kind@${KIND_VERSION}"
+
+      - name: Verify upgrade from the published release
+        if: inputs.verify_published_upgrade
+        env:
+          KIND_CLUSTER_NAME: orbitjob-published-upgrade
+          KUBECONFIG: ${{ runner.temp }}/orbitjob-published-upgrade-kubeconfig
+          ORBITJOB_VERIFY_PUBLISHED_UPGRADE: 'true'
+          ORBITJOB_UPGRADE_RECEIPT: ${{ runner.temp }}/published-upgrade.json
+        run: make kind-verify
+
+      - name: Preserve published upgrade receipt
+        if: inputs.verify_published_upgrade
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.0
+        with:
+          name: published-upgrade-verification
+          path: ${{ runner.temp }}/published-upgrade.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Remove disposable upgrade cluster
+        if: always() && inputs.verify_published_upgrade
+        env:
+          KUBECONFIG: ${{ runner.temp }}/orbitjob-published-upgrade-kubeconfig
+        run: kind delete cluster --name orbitjob-published-upgrade
 
       # Pre-create the exact dedicated cluster accepted by the Console harness.
       # kind-verify retains a cluster it did not create, including its images.
@@ -192,8 +231,8 @@ jobs:
           python3 scripts/console-installed.py run \
             --kubeconfig "$KUBECONFIG" --state-dir "$RUNNER_TEMP/console-installed" --port 0
 
-      # The receipt contains source hashes, image IDs and test counts only.
-      # Other state files contain credentials or raw diagnostics and stay private.
+      # The receipt includes source hashes, image IDs, test counts and structural failure details.
+      # Keep raw Playwright reports, logs and fixture credentials private.
       - name: Preserve installed verification receipt
         if: always() && steps.prerequisites.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

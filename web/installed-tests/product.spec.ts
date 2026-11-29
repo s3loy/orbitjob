@@ -2,6 +2,7 @@ import { signInAccount } from './account-support';
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import fixtureImages from '../../deploy/kind/fixtures/console-images.json' with { type: 'json' };
 const state = JSON.parse(readFileSync(process.env.ORBITJOB_CONSOLE_CREDENTIALS!, 'utf8'));
 const evidenceDir = dirname(process.env.ORBITJOB_CONSOLE_CREDENTIALS!);
 const name = `${state.prefix}-ui-${Date.now()}`;
@@ -134,7 +135,9 @@ test('installed workload forms create a manual Job and a paused scheduled Workfl
   await signInAccount(page, state.logsKey);
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(jobName);
   await page.getByRole('combobox', { name: 'Namespace', exact: true }).selectOption('orbitjob');
-  await page.getByRole('textbox', { name: 'Container image', exact: true }).fill('busybox:1.37');
+  await page
+    .getByRole('textbox', { name: 'Container image', exact: true })
+    .fill(fixtureImages.boundedJob);
   await page.getByRole('button', { name: 'Review and save', exact: true }).click();
   await saveDefinition(page, 'jobs', jobName);
   await page.getByRole('link', { name: 'Open job', exact: true }).click();
@@ -157,12 +160,22 @@ test('installed workload forms create a manual Job and a paused scheduled Workfl
   await page.getByRole('combobox', { name: 'Namespace', exact: true }).selectOption('orbitjob');
   await page.getByRole('combobox', { name: 'Trigger mode' }).click();
   await page.getByRole('option', { name: 'Scheduled and manual' }).click();
-  await page.getByRole('textbox', { name: 'Configured schedule', exact: true }).fill('* * * * *');
+  // Asia/Shanghai shares UTC's minute field. Leave time to review before the first start.
+  const startMinute = (new Date().getUTCMinutes() + 30) % 60;
+  await page
+    .getByRole('textbox', { name: 'Configured schedule', exact: true })
+    .fill(`${startMinute} * * * *`);
   await page.getByRole('textbox', { name: 'Time zone', exact: true }).fill('Asia/Shanghai');
   await page
     .getByRole('checkbox', { name: 'Pause automatic starts; manual runs stay available' })
     .check();
+  const previewed = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/v1/workflows/schedule-preview' &&
+      response.request().method() === 'POST',
+  );
   await page.getByRole('button', { name: 'Preview next starts' }).click();
+  expect((await previewed).status()).toBe(200);
   await expect(page.getByText('Times shown in Asia/Shanghai', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Tasks', exact: true }).click();
   await page.getByRole('textbox', { name: 'Task name', exact: true }).fill('first');

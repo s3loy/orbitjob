@@ -29,15 +29,14 @@ type documentationJob struct {
 	Concurrency     yaml.Node         `yaml:"concurrency"`
 	Steps           []struct {
 		releaseStep `yaml:",inline"`
-		ID          string            `yaml:"id"`
-		Env         map[string]string `yaml:"env"`
+		ID          string `yaml:"id"`
 	} `yaml:"steps"`
 }
 
 func TestReleaseDocumentationVerificationPolicy(t *testing.T) {
-	for _, tc := range []struct{ workflow, source, verifyDocs string }{
-		{"release.yml", "${{ needs.resolve.outputs.sha }}", "true"},
-		{"prerelease.yml", "${{ github.sha }}", "false"},
+	for _, tc := range []struct{ workflow, source, verifyDocs, history, upgrade string }{
+		{"release.yml", "${{ needs.resolve.outputs.sha }}", "true", "true", "true"},
+		{"prerelease.yml", "${{ github.sha }}", "", "", ""},
 	} {
 		t.Run(tc.workflow, func(t *testing.T) {
 			workflow := readReleaseWorkflow(t, tc.workflow)
@@ -49,7 +48,8 @@ func TestReleaseDocumentationVerificationPolicy(t *testing.T) {
 			if verify.Uses != "./.github/workflows/verification.yml" || verify.If != "" || verify.ContinueOnError {
 				t.Fatal("image publication verification is missing or conditional")
 			}
-			if verify.With["source_ref"] != tc.source || verify.With["verify_documentation"] != tc.verifyDocs {
+			if verify.With["source_ref"] != tc.source || verify.With["verify_documentation"] != tc.verifyDocs ||
+				verify.With["include_benchmark_history"] != tc.history || verify.With["verify_published_upgrade"] != tc.upgrade {
 				t.Fatalf("unexpected publication verification inputs: %v", verify.With)
 			}
 		})
@@ -63,8 +63,9 @@ func TestReleaseDocumentationVerificationPolicy(t *testing.T) {
 	if !ok || docs.Uses != "./.github/workflows/docs-verification.yml" || docs.If != "inputs.verify_documentation" || docs.ContinueOnError {
 		t.Fatal("release documentation must run when requested and propagate failure")
 	}
-	if docs.With["source_ref"] != "${{ inputs.source_ref }}" || len(docs.With) != 1 {
-		t.Fatal("release documentation must verify only the selected source using the default build without publication artifacts or mutable benchmark history")
+	if docs.With["source_ref"] != "${{ inputs.source_ref }}" ||
+		docs.With["include_benchmark_history"] != "${{ inputs.include_benchmark_history }}" || len(docs.With) != 2 {
+		t.Fatal("release documentation must verify the selected source and honor the historical archive gate")
 	}
 	requireDocumentationReadOnly(t, docs.Permissions)
 }
@@ -164,7 +165,10 @@ func TestReusableDocumentationVerifiesExactSourceWithoutPages(t *testing.T) {
 			t.Fatalf("reusable documentation has publication side effects: %+v", step)
 		}
 		if step.ID == "history" {
-			history = step.If == "inputs.include_benchmark_history" && !step.ContinueOnError && strings.Contains(step.Run, "site/scripts/fetch-benchmark-history.sh")
+			history = step.If == "inputs.include_benchmark_history" && !step.ContinueOnError &&
+				strings.Contains(step.Run, "site/scripts/fetch-benchmark-history.sh") &&
+				strings.Contains(step.Run, `! -s "$archive/data.js" || ! -s "$archive/index.html"`) &&
+				strings.Contains(step.Run, "exit 1")
 		}
 		if step.Run == "npm --prefix site run build" && step.If == "" && !step.ContinueOnError {
 			githubBuild = step.Env["BENCHMARK_ARCHIVE"] == "${{ steps.history.outputs.archive }}"

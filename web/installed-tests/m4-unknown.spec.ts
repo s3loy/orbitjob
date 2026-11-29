@@ -63,7 +63,7 @@ test('native Workflow confirms cancellation after its timed-out stop has trusted
     .toBe('Running');
   const step = await get<RunDetail>(`instances/${detail.steps[0].id}`);
   const hold = `console.orbitjob.io/m4-stop-${run.id}`;
-  const target = holdCancellationJob(step, hold);
+  const target = await holdCancellationJob(step, hold);
   let unknownEvidence: ReturnType<typeof readTrustedCancellationEvidence> | undefined;
   try {
     await page.getByRole('tab', { name: 'Runs', exact: true }).click();

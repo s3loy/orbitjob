@@ -115,7 +115,7 @@ func (b *credentialBuilder) key(name, tenant, group, boundary string, policies [
 	b.keys = append(b.keys, id)
 	b.state[name], b.state[name+"Id"] = plaintext, id
 	if tenant != "" && group == "" && lifecycle == "" {
-		if err := b.human(name, tenant, boundary, policies, plaintext); err != nil {
+		if _, err := b.human(name, tenant, boundary, policies, plaintext); err != nil {
 			return err
 		}
 	}
@@ -124,15 +124,15 @@ func (b *credentialBuilder) key(name, tenant, group, boundary string, policies [
 
 // human provisions the same explicit tenant grants for browser qualification.
 // Group and platform credentials remain API-only fixtures with their own scope.
-func (b *credentialBuilder) human(name, tenant, boundary string, policies []string, key string) error {
+func (b *credentialBuilder) human(name, tenant, boundary string, policies []string, key string) (humanCredential, error) {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
-		return err
+		return humanCredential{}, err
 	}
 	password := base64.RawURLEncoding.EncodeToString(secret)
 	hash, err := account.HashPassword(password)
 	if err != nil {
-		return err
+		return humanCredential{}, err
 	}
 	credential := humanCredential{Username: strings.ToLower(b.owner + "-" + name), Password: password, UserID: scan.GenerateID()}
 	role := account.RoleViewer
@@ -141,27 +141,33 @@ func (b *credentialBuilder) human(name, tenant, boundary string, policies []stri
 	}
 	fmt.Fprintf(&b.sql, "INSERT INTO account_users(id,username,display_name,password_hash,installation_admin) VALUES(%s,%s,%s,%s,%t);\n",
 		quoteSQL(credential.UserID), quoteSQL(credential.Username), quoteSQL("Console "+name), quoteSQL(hash), name == "seedKey")
+	b.membership(credential.UserID, tenant, role, boundary, policies)
+	if key != "" {
+		profiles, ok := b.state["accountsByKey"].(map[string]humanCredential)
+		if !ok {
+			profiles = make(map[string]humanCredential)
+			b.state["accountsByKey"] = profiles
+		}
+		profiles[key] = credential
+	}
+	b.users = append(b.users, credential.UserID)
+	if name == "key" {
+		b.state["username"], b.state["password"], b.state["userId"] = credential.Username, credential.Password, credential.UserID
+	}
+	return credential, nil
+}
+
+func (b *credentialBuilder) membership(userID, tenant, role, boundary string, policies []string) {
 	boundarySQL := "NULL"
 	if boundary != "" {
 		boundarySQL = quoteSQL(boundary)
 	}
 	fmt.Fprintf(&b.sql, "INSERT INTO account_memberships(tenant_id,user_id,role,boundary_policy_id) VALUES(%s,%s,%s,%s);\n",
-		quoteSQL(tenant), quoteSQL(credential.UserID), quoteSQL(role), boundarySQL)
+		quoteSQL(tenant), quoteSQL(userID), quoteSQL(role), boundarySQL)
 	for _, policyID := range policies {
 		fmt.Fprintf(&b.sql, "INSERT INTO account_membership_policies(tenant_id,user_id,policy_id) VALUES(%s,%s,%s);\n",
-			quoteSQL(tenant), quoteSQL(credential.UserID), quoteSQL(policyID))
+			quoteSQL(tenant), quoteSQL(userID), quoteSQL(policyID))
 	}
-	profiles, ok := b.state["accountsByKey"].(map[string]humanCredential)
-	if !ok {
-		profiles = make(map[string]humanCredential)
-		b.state["accountsByKey"] = profiles
-	}
-	profiles[key] = credential
-	b.users = append(b.users, credential.UserID)
-	if name == "key" {
-		b.state["username"], b.state["password"], b.state["userId"] = credential.Username, credential.Password, credential.UserID
-	}
-	return nil
 }
 
 func createCredentialSet(ctx context.Context, o options, execute func(context.Context, options, string) error) error {
@@ -211,6 +217,15 @@ func createCredentialSet(ctx context.Context, o options, execute func(context.Co
 			return err
 		}
 	}
+	workspaceActions := []string{"function:Get", "function:List"}
+	primaryWorkspace := b.policy("workspace-primary", b.tenant, document(grant(workspaceActions, "orbitjob:self:*:function/*")))
+	secondaryWorkspace := b.policy("workspace-secondary", b.foreign, document(grant(workspaceActions, "orbitjob:self:*:function/*")))
+	workspaceAccount, err := b.human("workspace", b.tenant, "", []string{primaryWorkspace}, "")
+	if err != nil {
+		return err
+	}
+	b.membership(workspaceAccount.UserID, b.foreign, account.RoleViewer, "", []string{secondaryWorkspace})
+	b.state["workspaceAccount"] = workspaceAccount
 	b.sql.WriteString("UPDATE account_installation SET claimed_at=clock_timestamp() WHERE singleton AND claimed_at IS NULL;\n")
 	fmt.Fprintf(&b.sql, "INSERT INTO installation_audit_events(event_type,resource_id,details) VALUES('fixture.accounts_prepared',%s,jsonb_build_object('scope','dedicated-installed-verification'));\n", quoteSQL(b.owner))
 	b.sql.WriteString("COMMIT;\n")

@@ -19,6 +19,7 @@ type releaseJob struct {
 	Uses            string            `yaml:"uses"`
 	Needs           []string          `yaml:"needs"`
 	With            map[string]string `yaml:"with"`
+	Env             map[string]string `yaml:"env"`
 	If              string            `yaml:"if"`
 	ContinueOnError bool              `yaml:"continue-on-error"`
 	Steps           []releaseStep     `yaml:"steps"`
@@ -28,6 +29,7 @@ type releaseStep struct {
 	Uses            string            `yaml:"uses"`
 	Run             string            `yaml:"run"`
 	With            map[string]string `yaml:"with"`
+	Env             map[string]string `yaml:"env"`
 	If              string            `yaml:"if"`
 	ContinueOnError bool              `yaml:"continue-on-error"`
 }
@@ -87,33 +89,41 @@ func TestConsoleVerificationIsRequiredByCI(t *testing.T) {
 	if ci.Jobs["console"].Uses != "./.github/workflows/console.yml" || !slices.Contains(ci.Jobs["gate"].Needs, "console") {
 		t.Fatal("CI gate does not require Console verification")
 	}
+	if ci.Jobs["documentation"].Uses != "./.github/workflows/docs-verification.yml" ||
+		!slices.Contains(ci.Jobs["gate"].Needs, "documentation") {
+		t.Fatal("CI gate does not require documentation verification")
+	}
+	requireWorkflowCommand(t, ci.Jobs["test"], "make test-python")
+	requireWorkflowCommand(t, ci.Jobs["test"], "bash scripts/check-published-migrations.sh")
 	console := readReleaseWorkflow(t, "console.yml").Jobs["console"]
 	for _, command := range []string{"npm ci", "npm run check", "npm run format:check", "npm run test:browser"} {
 		requireWorkflowCommand(t, console, command)
 	}
 }
 
-func TestCIGateRejectsFailedOrSkippedConsole(t *testing.T) {
+func TestCIGateRejectsFailedOrSkippedVerification(t *testing.T) {
 	gate := readReleaseWorkflow(t, "ci.yml").Jobs["gate"]
 	var command string
 	for _, step := range gate.Steps {
 		command += step.Run + "\n"
 	}
 	for _, tc := range []struct {
-		docker, console string
-		pass            bool
+		docker, console, docs string
+		pass                  bool
 	}{
-		{"success", "success", true},
-		{"success", "failure", false},
-		{"success", "skipped", false},
-		{"success", "cancelled", false},
-		{"failure", "success", false},
+		{"success", "success", "success", true},
+		{"success", "failure", "success", false},
+		{"success", "skipped", "success", false},
+		{"success", "cancelled", "success", false},
+		{"failure", "success", "success", false},
+		{"success", "success", "failure", false},
+		{"success", "success", "skipped", false},
 	} {
 		cmd := exec.Command("bash", "-e", "-c", command)
-		cmd.Env = append(gateEnvironment("RESULT", "CONSOLE_RESULT"), "RESULT="+tc.docker, "CONSOLE_RESULT="+tc.console)
+		cmd.Env = append(gateEnvironment("RESULT", "CONSOLE_RESULT", "DOCUMENTATION_RESULT"), "RESULT="+tc.docker, "CONSOLE_RESULT="+tc.console, "DOCUMENTATION_RESULT="+tc.docs)
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != tc.pass {
-			t.Fatalf("docker=%s console=%s pass=%v: %v %s", tc.docker, tc.console, tc.pass, err, out)
+			t.Fatalf("docker=%s console=%s docs=%s pass=%v: %v %s", tc.docker, tc.console, tc.docs, tc.pass, err, out)
 		}
 	}
 }

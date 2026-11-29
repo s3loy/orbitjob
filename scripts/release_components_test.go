@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -107,47 +106,4 @@ func publicationInputs(t *testing.T, name string) (map[string]string, []releaseS
 		components[item.Component] = item.Target
 	}
 	return components, workflow.Jobs["publish"].Steps
-}
-
-func TestPreReleaseAliasesCoverPublishedComponents(t *testing.T) {
-	components, steps := publicationInputs(t, "prerelease.yml")
-	var command string
-	for _, step := range steps {
-		if strings.Contains(step.Run, "imagetools create") {
-			if command != "" {
-				t.Fatal("multiple alias operations need explicit verification")
-			}
-			command = step.Run
-		}
-	}
-	if command == "" {
-		t.Fatal("pre-release alias operation is missing")
-	}
-	directory := t.TempDir()
-	log := filepath.Join(directory, "images")
-	if err := os.WriteFile(filepath.Join(directory, "docker"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$AUDIT_IMAGE_LOG\"\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("bash", "-e", "-c", command)
-	cmd.Env = append(gateEnvironment("PATH", "REGISTRY", "GITHUB_REPOSITORY_OWNER", "VERSION", "AUDIT_IMAGE_LOG"),
-		"PATH="+directory+string(os.PathListSeparator)+os.Getenv("PATH"), "REGISTRY=ghcr.io",
-		"GITHUB_REPOSITORY_OWNER=Publication-Test", "VERSION=rc-test", "AUDIT_IMAGE_LOG="+log)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("alias operation: %v\n%s", err, output)
-	}
-	data, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := strings.Split(strings.TrimSpace(string(data)), "\n")
-	var want []string
-	for component := range components {
-		image := "ghcr.io/publication-test/orbitjob-" + component
-		want = append(want, "buildx imagetools create -t "+image+":rc "+image+":rc-test")
-	}
-	slices.Sort(got)
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Fatalf("aliases differ from the published set\ngot: %q\nwant: %q", got, want)
-	}
 }

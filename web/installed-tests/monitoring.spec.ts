@@ -1,8 +1,8 @@
 import { signInAccount } from './account-support';
 import { test, expect, type Page } from '@playwright/test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import type { Budget } from '../src/api/monitoring';
+import type { Alert, Budget } from '../src/api/monitoring';
 const credentials = JSON.parse(readFileSync(process.env.ORBITJOB_CONSOLE_CREDENTIALS!, 'utf8'));
 const prefix = `${credentials.prefix}-monitoring-${Date.now()}`;
 const headers = { Authorization: `Bearer ${credentials.key}` };
@@ -178,13 +178,23 @@ test('Installed M3 executes Checks, records SLI events, evaluates budgets and cr
 
   await page.getByRole('tab', { name: 'History', exact: true }).click();
   await expect(page.locator('tbody tr')).not.toHaveCount(0);
+
+  // Evaluation records the budget and its alert in separate writes.
+  let alerts: Alert[] = [];
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(`/api/v1/slo-alerts?slo_id=${slo.id}`, { headers });
+      expect(response.status()).toBe(200);
+      ({ items: alerts } = await response.json());
+      return alerts.map((alert) => alert.alert_type);
+    })
+    .toContain('fast_burn');
+  const fastBurn = alerts.find((alert) => alert.alert_type === 'fast_burn')!;
   await page.getByRole('tab', { name: 'Alerts', exact: true }).click();
-  await expect(page.getByRole('link', { name: 'fast_burn', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'fast_burn', exact: true }).click();
+  const fastBurnLink = page.getByRole('link', { name: 'Fast burn', exact: true });
+  await expect(fastBurnLink).toHaveAttribute('href', `/console/slo-alerts/${fastBurn.id}`);
+  await fastBurnLink.click();
   await expect(page.getByText('Burn at trigger', { exact: true })).toBeVisible();
-  const alerts = await (
-    await page.request.get(`/api/v1/slo-alerts?slo_id=${slo.id}`, { headers })
-  ).json();
   const get = (path: string) => page.request.get('/api/v1/' + path, { headers });
   const results = await (await get(`check-runs?check_id=${failed.id}`)).json();
   await section(page, 'Checks');
@@ -271,11 +281,13 @@ test('Installed M3 executes Checks, records SLI events, evaluates budgets and cr
     sliId: sli.id,
     sloId: slo.id,
     budget: b,
-    alerts: alerts.items,
+    alerts,
     result: results.items[0],
     pausedVersion: paused.version,
   };
-  writeFileSync(process.env.ORBITJOB_M3_EVIDENCE!, JSON.stringify(evidence, null, 2));
+  writeFileSync(process.env.ORBITJOB_M3_EVIDENCE!, JSON.stringify(evidence, null, 2), {
+    mode: 0o600,
+  });
   await section(page, 'SLOs');
   await page.getByRole('link', { name: zero.name, exact: true }).click();
   await expect(page.getByText('Zero allowance', { exact: true })).toBeVisible();
@@ -343,7 +355,9 @@ test('Installed M3 group evidence stays visible only through its own parents', a
   });
   expect(sliResponse.status()).toBe(201);
   const groupSli = await sliResponse.json();
-  const evidence = JSON.parse(readFileSync(process.env.ORBITJOB_M3_EVIDENCE!, 'utf8'));
+  const evidencePath = process.env.ORBITJOB_M3_EVIDENCE!;
+  expect(existsSync(evidencePath)).toBe(true);
+  const evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
   expect(evidence.result.id).toBeGreaterThan(0);
   expect(evidence.alerts.length).toBeGreaterThan(0);
   expect(evidence.sloId).toBeGreaterThan(0);

@@ -16,12 +16,21 @@ jobs:
     with:
       source_ref: ${{ github.sha }}
 
+  documentation:
+    name: Documentation
+    uses: ./.github/workflows/docs-verification.yml
+    with:
+      source_ref: ${{ github.sha }}
+
   test:
     name: Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -35,12 +44,18 @@ jobs:
       - name: Run tests with race detector
         run: make test-race
 
+      - name: Test installation and mirror tooling
+        run: make test-python
+
+      - name: Check published migration bytes
+        run: bash scripts/check-published-migrations.sh
+
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -67,7 +82,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -84,7 +99,7 @@ jobs:
     needs: [test, coverage, openapi]
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -107,7 +122,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [build]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -135,6 +150,7 @@ jobs:
             name="${pair%%:*}"; target="${pair##*:}"
             echo "==> orbitjob-$name (target $target)"
             docker buildx build --platform "$PLATFORMS" --target "$target" \
+              --output type=cacheonly \
               --cache-from "type=gha,scope=docker-$name" \
               --cache-to "type=gha,mode=max,scope=docker-$name" \
               .
@@ -145,11 +161,12 @@ jobs:
     # the required check for a later dev-to-main pull request at the same SHA.
     name: ${{ github.event_name == 'pull_request' && 'CI / Gate' || 'CI / Post-merge' }}
     if: always()
-    needs: [docker, console]
+    needs: [docker, console, documentation]
     runs-on: ubuntu-latest
     steps:
       - name: Require successful CI
         env:
           RESULT: ${{ needs.docker.result }}
           CONSOLE_RESULT: ${{ needs.console.result }}
-        run: test "$RESULT" = success && test "$CONSOLE_RESULT" = success
+          DOCUMENTATION_RESULT: ${{ needs.documentation.result }}
+        run: test "$RESULT" = success && test "$CONSOLE_RESULT" = success && test "$DOCUMENTATION_RESULT" = success
