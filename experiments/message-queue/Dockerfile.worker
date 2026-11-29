@@ -1,0 +1,4 @@
+FROM scratch
+COPY bin/mq-worker-linux /mq-worker
+USER 65532:65532
+ENTRYPOINT ["/mq-worker"]
