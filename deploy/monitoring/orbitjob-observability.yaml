@@ -67,10 +67,27 @@ spec:
     matchLabels:
       app.kubernetes.io/name: orbitjob-operator
   podMetricsEndpoints:
-    # Numeric portNumber: the operator deployment declares no named
-    # containerPort yet. (Plain targetPort is treated as a name and matches
-    # nothing on prometheus-operator v3.)
-    - portNumber: 8082
+    - port: metrics
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: orbitjob-admission
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: orbitjob-observability
+spec:
+  jobLabel: app.kubernetes.io/name
+  namespaceSelector:
+    matchNames:
+      - orbitjob-system
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orbitjob-admission
+  podMetricsEndpoints:
+    - port: health
       path: /metrics
       interval: 30s
 ---
@@ -190,12 +207,26 @@ spec:
           expr: |
             orbitjob_execution_isolation_collection_success{job="orbitjob-operator"} == 0
               or (time() - orbitjob_execution_isolation_observed_timestamp_seconds{job="orbitjob-operator"} > 180)
+              or (up{job="orbitjob-operator"} == 0)
+              or absent(up{job="orbitjob-operator"})
+              or (up{job="orbitjob-operator"} == 1
+                unless on (job, namespace, pod, instance) orbitjob_execution_isolation_collection_success{job="orbitjob-operator"})
+              or (up{job="orbitjob-operator"} == 1
+                unless on (job, namespace, pod, instance) orbitjob_execution_isolation_observed_timestamp_seconds{job="orbitjob-operator"})
           for: 2m
           labels:
             severity: warning
           annotations:
             summary: "Execution isolation inventory is incomplete or stale"
-            description: "The operator cannot obtain a complete ledger inventory for its configured tenant scopes. Previous counts are retained and must not be interpreted as a current zero-obligation result."
+            description: "Operator scrape or inventory data is missing, failed, or stale. A missing or previous count cannot establish a current zero-obligation result."
+        - alert: OrbitJobAdmissionCertificateExpiring
+          expr: orbitjob_admission_tls_not_after_seconds{job="orbitjob-admission"} - time() < 30 * 24 * 60 * 60
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Admission serving certificate expires within 30 days"
+            description: "Renew the OrbitJob admission TLS cohort before expiry. The Kubernetes API server rejects managed definition writes when the fail-closed webhook cannot serve trusted TLS."
         - alert: PostgresExporterDown
           expr: up{job="orbitjob-postgres-exporter"} == 0
           for: 5m

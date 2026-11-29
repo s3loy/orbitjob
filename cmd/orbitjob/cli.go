@@ -30,11 +30,13 @@ type command func(ctx context.Context, args []string) error
 
 // commands is the dispatch table. Keep it in alphabetical order in usage.
 var commands = map[string]command{
-	"checks": checksCommand,
-	"doctor": doctorCommand,
-	"jobs":   jobsCommand,
-	"runs":   runsCommand,
-	"status": statusCommand,
+	"account": accountCommand,
+	"checks":  checksCommand,
+	"doctor":  doctorCommand,
+	"jobs":    jobsCommand,
+	"runs":    runsCommand,
+	"status":  statusCommand,
+	"version": versionCommand,
 }
 
 const usageText = `usage: orbitjob <command> [options]
@@ -43,8 +45,12 @@ Developer CLI for an OrbitJob installation. Commands talk to the admin API
 over HTTP and to the cluster through kubectl; the CLI never touches the database.
 
 Commands:
+  account initial-password retrieve the generated first-sign-in password
+  account setup            create a first-administrator setup link
+  account recover          create an installation-administrator recovery link
   status          install snapshot from the cluster (helm release, pods,
-                  schema version, CRDs, monitoring)
+                  schema version, CRDs, monitoring); accepts --context NAME
+  version         source version and revision of the local executable
   doctor          full diagnostic bundle: API auth path, cluster RBAC, lease,
                   restart counts; exits non-zero on any [FAIL]
   runs list       list runs (GET /api/v1/instances)

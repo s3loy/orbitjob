@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
+
+const operatorLeaseName = "orbitjob-operator-singleton"
 
 // doctorCommand is the diagnostic bundle: the API auth path end to end, the
 // install snapshot, per-namespace RBAC, the leader lease and restart counts.
@@ -82,14 +86,12 @@ func doctorCommand(ctx context.Context, args []string) error {
 		}
 	}
 
-	// Leader lease: the singleton loops must have a holder.
-	holder, leaseErr := leaseHolder(ctx, kube, namespace, release)
+	// A retained holder identity alone does not establish current leadership.
+	lease, leaseErr := inspectLeaderLease(ctx, kube, namespace, time.Now)
 	if leaseErr != nil {
-		add("[FAIL]", fmt.Sprintf("leader lease: %v", leaseErr))
-	} else if holder == "" {
-		add("[FAIL]", fmt.Sprintf("leader lease orbitjob-operator-singleton: present in namespace %s but no holder", namespace))
+		add("[FAIL]", fmt.Sprintf("leader lease %s: %v", operatorLeaseName, leaseErr))
 	} else {
-		add("[OK]", fmt.Sprintf("leader lease orbitjob-operator-singleton: held by %s", holder))
+		add("[OK]", fmt.Sprintf("leader lease %s: %s", operatorLeaseName, lease))
 	}
 
 	// RBAC: what the current kubeconfig identity may do to the run custom
@@ -177,15 +179,42 @@ func resolveDoctorKey(ctx context.Context, kube kubeRunner, namespace, flagKey s
 	return key, keyFromSecret, nil
 }
 
-// leaseHolder reads the operator's Lease and returns its holderIdentity.
-func leaseHolder(ctx context.Context, kube kubeRunner, namespace, release string) (string, error) {
-	decoded, err := kubeJSON(ctx, kube, "get", "lease", "orbitjob-operator-singleton", "-n", namespace)
+// inspectLeaderLease verifies the recorded renewal using the clock at observation.
+func inspectLeaderLease(ctx context.Context, kube kubeRunner, namespace string, now func() time.Time) (string, error) {
+	raw, err := kube.run(ctx, "get", "lease", operatorLeaseName, "-n", namespace, "--ignore-not-found", "-o", "json")
 	if err != nil {
-		return "", fmt.Errorf("lease orbitjob-operator-singleton not found in namespace %s", namespace)
+		return "", fmt.Errorf("unverified in namespace %s: read failed: %w", namespace, err)
 	}
-	spec, _ := decoded["spec"].(map[string]any)
-	holder, _ := spec["holderIdentity"].(string)
-	return holder, nil
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return "", fmt.Errorf("absent in namespace %s", namespace)
+	}
+	var lease struct {
+		Spec struct {
+			HolderIdentity       string    `json:"holderIdentity"`
+			RenewTime            time.Time `json:"renewTime"`
+			LeaseDurationSeconds int32     `json:"leaseDurationSeconds"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(raw, &lease); err != nil {
+		return "", fmt.Errorf("unverified in namespace %s: invalid Lease response: %w", namespace, err)
+	}
+	spec := lease.Spec
+	holder := strings.TrimSpace(spec.HolderIdentity)
+	if holder == "" || spec.RenewTime.IsZero() || spec.LeaseDurationSeconds <= 0 {
+		return "", fmt.Errorf("unverified in namespace %s: missing holder, renewal time, or positive lease duration", namespace)
+	}
+	observed := now().UTC()
+	renewed := spec.RenewTime.UTC()
+	if renewed.After(observed) {
+		return "", fmt.Errorf("unverified in namespace %s: renewal is ahead of the observation clock", namespace)
+	}
+	expires := renewed.Add(time.Duration(spec.LeaseDurationSeconds) * time.Second)
+	if !observed.Before(expires) {
+		return "", fmt.Errorf("expired in namespace %s at %s; observed %s", namespace,
+			expires.Format(time.RFC3339Nano), observed.Format(time.RFC3339Nano))
+	}
+	return fmt.Sprintf("held by %s; renewed %s; expires %s; observed %s", holder,
+		renewed.Format(time.RFC3339Nano), expires.Format(time.RFC3339Nano), observed.Format(time.RFC3339Nano)), nil
 }
 
 // canI asks the cluster what the current identity may do.

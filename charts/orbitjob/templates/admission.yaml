@@ -3,12 +3,18 @@
 {{- $caCert := "" }}
 {{- $serverCert := "" }}
 {{- $serverKey := "" }}
-{{- if $existing }}
-{{- $caCert = index $existing.data "ca.crt" }}
-{{- $serverCert = index $existing.data "server.crt" }}
-{{- $serverKey = index $existing.data "server.key" }}
+{{- $issued := "" }}
+{{- with $existing }}
+{{- $issued = index (.metadata.annotations | default dict) "orbitjob.io/admission-tls-rotation" | default "" }}
+{{- end }}
+{{- $rotation := index (.Values.admission.tls | default dict) "rotation" | default "" }}
+{{- if and $existing (or (not $rotation) (eq $rotation $issued)) }}
+{{- $caCert = required "admission TLS Secret is missing ca.crt; restore it or set a new admission.tls.rotation" (index ($existing.data | default dict) "ca.crt") }}
+{{- $serverCert = required "admission TLS Secret is missing server.crt; restore it or set a new admission.tls.rotation" (index ($existing.data | default dict) "server.crt") }}
+{{- $serverKey = required "admission TLS Secret is missing server.key; restore it or set a new admission.tls.rotation" (index ($existing.data | default dict) "server.key") }}
 {{- else }}
-{{- $ca := genCA "orbitjob-admission" 3650 }}
+{{- $issued = $rotation }}
+{{- $ca := genCA "orbitjob-admission-ca" 3650 }}
 {{- $cert := genSignedCert "orbitjob-admission" nil (list "orbitjob-admission" (printf "orbitjob-admission.%s.svc" .Release.Namespace) (printf "orbitjob-admission.%s.svc.cluster.local" .Release.Namespace)) 365 $ca }}
 {{- $caCert = $ca.Cert | b64enc }}
 {{- $serverCert = $cert.Cert | b64enc }}
@@ -16,7 +22,11 @@
 {{- end }}
 apiVersion: v1
 kind: Secret
-metadata: {name: orbitjob-admission-tls, namespace: {{ .Release.Namespace }}}
+metadata:
+  name: orbitjob-admission-tls
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    orbitjob.io/admission-tls-rotation: {{ $issued | quote }}
 type: Opaque
 data:
   ca.crt: {{ $caCert }}
@@ -44,6 +54,8 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: orbitjob-admission}
+      annotations:
+        checksum/tls: {{ printf "%s:%s" $caCert $serverCert | sha256sum | quote }}
     spec:
       serviceAccountName: orbitjob-admission
       automountServiceAccountToken: false
@@ -63,8 +75,9 @@ spec:
             - {name: POD_NAMESPACE, value: {{ .Release.Namespace | quote }}}
             - {name: ADMISSION_NATIVE_WRITERS, value: {{ join "," .Values.admission.nativeWriters | quote }}}
           ports: [{name: admission, containerPort: 8443}, {name: health, containerPort: 8084}]
-          readinessProbe: {httpGet: {path: /readyz, port: health}, periodSeconds: 5}
-          livenessProbe: {httpGet: {path: /healthz, port: health}, periodSeconds: 15}
+          startupProbe: {httpGet: {path: /healthz, port: health}, periodSeconds: 5, timeoutSeconds: 3, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /readyz, port: health}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: health}, periodSeconds: 30, timeoutSeconds: 3, failureThreshold: 3}
           resources:
 {{ toYaml .Values.admission.resources | indent 12 }}
           volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]

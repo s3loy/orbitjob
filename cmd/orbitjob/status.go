@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // Cluster object names an install is expected to have. They follow from the
@@ -37,18 +38,53 @@ type statusFlags struct {
 // CheckLine is one diagnostic finding, printed as "<status> <detail>" and
 // shared by status and doctor.
 type CheckLine struct {
-	Status string `json:"status"` // [OK], [FAIL], WARN
-	Detail string `json:"detail"`
-	Failed bool   `json:"-"`
+	Status string        `json:"status"` // [OK], [FAIL], WARN
+	Detail string        `json:"detail"`
+	Target *statusTarget `json:"target,omitempty"`
+	Failed bool          `json:"-"`
+}
+
+type statusTarget struct {
+	Context    string  `json:"context"`
+	Namespace  string  `json:"namespace"`
+	Release    string  `json:"release"`
+	ClusterUID *string `json:"cluster_uid"`
+}
+
+type statusKubeRunner struct {
+	kube    kubeRunner
+	context string
+}
+
+func (k statusKubeRunner) run(ctx context.Context, args ...string) ([]byte, error) {
+	return k.kube.run(ctx, append([]string{"--context", k.context}, args...)...)
+}
+
+func statusContext(ctx context.Context, kube kubeRunner, requested string) (string, error) {
+	args := []string{"config", "current-context"}
+	if requested != "" {
+		args = []string{"config", "get-contexts", requested, "-o", "name"}
+	}
+	out, err := kube.run(ctx, args...)
+	if err != nil {
+		return "", err
+	}
+	selected := strings.TrimRight(string(out), "\r\n")
+	if selected == "" || (requested != "" && selected != requested) {
+		return "", fmt.Errorf("kubectl did not confirm the selected context")
+	}
+	return selected, nil
 }
 
 // statusCommand prints the install snapshot from kubectl only.
 func statusCommand(ctx context.Context, args []string) error {
-	usageLine := "orbitjob status [--namespace NS] [--release NAME] [--monitoring-namespace NS] [--json]"
+	usageLine := "orbitjob status [--context NAME] [--namespace NS] [--release NAME] [--monitoring-namespace NS] [--json]"
 	var conn connFlags
 	var flags statusFlags
+	var requestedContext string
 	fs := flagSet(usageLine)
 	conn.add(fs)
+	fs.StringVar(&requestedContext, "context", "", "Kubernetes context (default: current context in kubeconfig)")
 	fs.StringVar(&flags.namespace, "namespace", "orbitjob-system", "namespace the chart release lives in")
 	fs.StringVar(&flags.release, "release", "orbitjob", "helm release name of the install")
 	fs.StringVar(&flags.monitoringNS, "monitoring-namespace", "monitoring", "namespace the monitoring release lives in")
@@ -60,12 +96,36 @@ func statusCommand(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	lines, failed := inspectInstall(ctx, newKubeRunner(), flags)
+	kube := newKubeRunner()
+	target := statusTarget{Context: requestedContext, Namespace: flags.namespace, Release: flags.release}
+	selectedContext, contextErr := statusContext(ctx, kube, requestedContext)
+	var lines []CheckLine
+	var failed bool
+	if contextErr != nil {
+		lines = []CheckLine{{Status: "[FAIL]", Detail: "Kubernetes context selection failed: " + contextErr.Error(), Failed: true}}
+		failed = true
+	} else {
+		target.Context = selectedContext
+		selected := statusKubeRunner{kube: kube, context: selectedContext}
+		if namespace, err := kubeJSON(ctx, selected, "get", "namespace", "kube-system"); err == nil {
+			metadata, _ := namespace["metadata"].(map[string]any)
+			if uid, ok := metadata["uid"].(string); ok && uid != "" {
+				target.ClusterUID = &uid
+			}
+		}
+		lines, failed = inspectInstall(ctx, selected, flags)
+	}
+	lines[0].Target = &target
 	if conn.json {
 		if err := emitJSON(lines); err != nil {
 			return err
 		}
 	} else {
+		uid := "unverified"
+		if target.ClusterUID != nil {
+			uid = *target.ClusterUID
+		}
+		lines[0].Detail += fmt.Sprintf(" (context %q, cluster UID %s)", target.Context, uid)
 		for _, l := range lines {
 			_, _ = fmt.Fprintf(stdoutWriter, "%s %s\n", l.Status, l.Detail)
 		}

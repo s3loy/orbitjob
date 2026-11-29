@@ -45,13 +45,22 @@ spec:
           ports:
             - name: metrics
               containerPort: {{ .Values.operator.healthPort }}
+          startupProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
           livenessProbe:
             httpGet: {path: /healthz, port: metrics}
             initialDelaySeconds: 10
-            periodSeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
           readinessProbe:
             httpGet: {path: /readyz, port: metrics}
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 5
           resources: {{- toYaml .Values.operator.resources | nindent 12 }}
 {{- end }}

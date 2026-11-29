@@ -40,6 +40,21 @@
         }
       }
     },
+    "admission": {
+      "type": "object",
+      "properties": {
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rotation": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        }
+      }
+    },
     "database": {
       "type": "object",
       "required": ["secretName", "keys"],

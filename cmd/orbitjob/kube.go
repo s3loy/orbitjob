@@ -60,17 +60,18 @@ func kubeJSON(ctx context.Context, kube kubeRunner, args ...string) (map[string]
 	return decoded, nil
 }
 
-// resourceExists reports whether one cluster object is present. A not-found
-// error is a clean no; anything else is surfaced.
+// resourceExists reports whether kubectl returned any object names. An empty
+// list or a not-found error means no match; other errors are surfaced.
 func resourceExists(ctx context.Context, kube kubeRunner, args ...string) (bool, error) {
 	full := append(append([]string{}, args...), "-o", "name")
-	if _, err := kube.run(ctx, full...); err != nil {
+	out, err := kube.run(ctx, full...)
+	if err != nil {
 		if isNotFoundKubeErr(err) {
 			return false, nil
 		}
 		return false, err
 	}
-	return true, nil
+	return len(bytes.TrimSpace(out)) > 0, nil
 }
 
 // isNotFoundKubeErr matches kubectl's "not found" failure without depending on

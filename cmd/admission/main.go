@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	adminpostgres "orbitjob/internal/admin/store/postgres"
 	"orbitjob/internal/admission"
 	"orbitjob/internal/operator"
@@ -38,6 +41,19 @@ func run() error {
 	if namespace == "" {
 		return fmt.Errorf("POD_NAMESPACE is required")
 	}
+	certificate, err := tls.LoadX509KeyPair("/tls/server.crt", "/tls/server.key")
+	if err != nil {
+		return fmt.Errorf("load admission TLS certificate: %w", err)
+	}
+	ca, err := os.ReadFile("/tls/ca.crt")
+	if err != nil {
+		return fmt.Errorf("read admission TLS trust bundle: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(ca) {
+		return fmt.Errorf("invalid admission TLS trust bundle")
+	}
+	verify := x509.VerifyOptions{DNSName: "orbitjob-admission." + namespace + ".svc", Roots: roots}
 	dsn := os.Getenv("RUNTIME_DSN")
 	if dsn == "" {
 		return fmt.Errorf("RUNTIME_DSN is required")
@@ -57,10 +73,19 @@ func run() error {
 		}
 	}
 	handler := admission.Server{Namespaces: mapping, DefinitionWriter: "system:serviceaccount:" + namespace + ":orbitjob-admin-api", NativeWriters: native, Definitions: adminpostgres.DefinitionOperations{DB: db}}
-	server := &http.Server{Addr: ":8443", Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
+	server := &http.Server{Addr: ":8443", Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate}}}
 	health := http.NewServeMux()
+	prometheus.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "orbitjob_admission_tls_not_after_seconds",
+		Help: "Expiry time of the loaded admission serving certificate, in Unix seconds.",
+	}, func() float64 { return float64(certificate.Leaf.NotAfter.Unix()) }))
+	health.Handle("/metrics", promhttp.Handler())
 	health.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	health.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := certificate.Leaf.Verify(verify); err != nil {
+			http.Error(w, "admission TLS certificate cannot be verified", http.StatusServiceUnavailable)
+			return
+		}
 		check, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
 		if db.PingContext(check) != nil {
@@ -75,7 +100,7 @@ func run() error {
 	})
 	probe := &http.Server{Addr: ":8084", Handler: health, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
 	errorsCh := make(chan error, 2)
-	go func() { errorsCh <- server.ListenAndServeTLS("/tls/server.crt", "/tls/server.key") }()
+	go func() { errorsCh <- server.ListenAndServeTLS("", "") }()
 	go func() { errorsCh <- probe.ListenAndServe() }()
 	select {
 	case <-ctx.Done():

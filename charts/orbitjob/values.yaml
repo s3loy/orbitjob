@@ -32,6 +32,8 @@ admission:
   enabled: true
   replicas: 2
   image: {repository: orbitjob-admission, tag: "", pullPolicy: ""}
+  # Set a new identifier to issue a new serving certificate and CA once.
+  tls: {rotation: ""}
   # Native writers are trusted administrators with their own review process.
   # Ordinary clients use the checked definition API.
   nativeWriters: []
