@@ -32,6 +32,13 @@ const key = z.object({
   key_prefix: z.string(),
   created_at: z.string(),
   revoked_at: z.string().nullable().optional(),
+  access: z
+    .object({
+      policy_ids: z.array(z.string()),
+      boundary_policy_id: z.string().optional(),
+      resource_group_id: z.string().optional(),
+    })
+    .optional(),
 });
 const policy = z.object({
   id: z.string(),

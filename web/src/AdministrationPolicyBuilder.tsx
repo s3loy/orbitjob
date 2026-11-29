@@ -25,6 +25,13 @@ export function AdministrationPolicyBuilder({
 }) {
   const [message, setMessage] = useState('');
   const guided = guidedPolicy(value);
+  const templateEntry =
+    guided &&
+    Object.entries(policyTemplates).find(
+      ([, template]) =>
+        template.actions.length === guided.actions.length &&
+        template.actions.every((action) => guided.actions.includes(action)),
+    );
   function format() {
     try {
       const formatted = formatPolicyDocument(value);
@@ -63,19 +70,14 @@ export function AdministrationPolicyBuilder({
             Task template
             <select
               aria-label="Policy task template"
-              value={
-                Object.entries(policyTemplates).find(
-                  ([, template]) =>
-                    template.actions.length === guided.actions.length &&
-                    template.actions.every((action) => guided.actions.includes(action)),
-                )?.[0] ?? 'custom'
-              }
+              value={templateEntry?.[0] ?? (guided.actions.length ? 'custom' : '')}
               onChange={(event) => {
                 const template =
                   policyTemplates[event.target.value as keyof typeof policyTemplates];
-                if (template) onChange(policyDocument(template.actions, guided.scope));
+                onChange(policyDocument(template?.actions ?? [], guided.scope));
               }}
             >
+              <option value="">No template</option>
               {Object.entries(policyTemplates).map(([id, template]) => (
                 <option key={id} value={id}>
                   {template.name}
@@ -87,19 +89,21 @@ export function AdministrationPolicyBuilder({
             </select>
           </label>
           <Text as="p" size="2" color="gray">
-            {Object.values(policyTemplates).find(
-              (template) =>
-                template.actions.length === guided.actions.length &&
-                template.actions.every((action) => guided.actions.includes(action)),
-            )?.description ?? 'Only the checked actions will be included.'}
+            {templateEntry?.[1].description ??
+              (guided.actions.length
+                ? 'Only the checked actions will be included.'
+                : 'No actions selected. Set the resource scope, then select actions or choose a template.')}
           </Text>
           <details className="admin-advanced">
-            <summary>Review and adjust {guided.actions.length} explicit actions</summary>
+            <summary>
+              {guided.actions.length
+                ? `Review and adjust ${guided.actions.length} explicit actions`
+                : 'Choose actions'}
+            </summary>
             <div className="admin-action-options">
               {guidedActions.map((action) => (
                 <label key={action}>
                   <Checkbox
-                    disabled={guided.actions.length === 1 && guided.actions.includes(action)}
                     checked={guided.actions.includes(action)}
                     onCheckedChange={(checked) =>
                       onChange(

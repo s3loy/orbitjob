@@ -17,6 +17,10 @@ export function workspaceName(identity?: Identity | null, fallback = '') {
   );
 }
 
+export function workspaceLabel(workspace: { name: string; slug: string }) {
+  return workspace.slug ? `${workspace.name} (${workspace.slug})` : workspace.name;
+}
+
 export function shortID(value: string) {
   return value.length > 12 ? `${value.slice(0, 4)}…${value.slice(-6)}` : value;
 }

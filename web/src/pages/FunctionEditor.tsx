@@ -1,7 +1,7 @@
 import { randomUUID } from '../uuid';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Flex, Heading, Select, Text, TextArea, TextField } from '@radix-ui/themes';
+import { Button, Flex, Heading, Select, Table, Text, TextArea, TextField } from '@radix-ui/themes';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { useSession } from '../session';
 import { ErrorState, Loading, PageHeading } from '../components';
@@ -10,26 +10,95 @@ import { returnState, useBack } from '../monitoring-state';
 import { M4Action } from '../m4-actions';
 import {
   functionInput,
+  functionInputChanges,
   reconcileFunctionDraft,
   saveFunctionDraft,
   setFunctionDraft,
   useFunctionDraft,
 } from '../function-management-state';
-import type { FunctionInput } from '../api/m4';
+import type { FunctionDefinition, FunctionInput } from '../api/m4';
 import { ContainerImageField } from '../ContainerImageField';
 import { observationDelay } from '../api/transport';
 import { useAdministrationAuthenticationError } from '../administration-state';
 import { withCredential } from '../credential-requests';
 import { useObservationWindow } from '../observation-window';
-import { M4Time, ContainerEntries } from '../m4-ui';
+import { M4Notice, M4Time, ContainerEntries } from '../m4-ui';
 import '../manifest.css';
 import { ExecutionResourcesFields } from '../ExecutionResourcesFields';
+import { useFunctionUpdateAccess } from '../function-update-access';
+
+const functionFieldLabels: Record<keyof FunctionInput, string> = {
+  name: 'Name',
+  description: 'Description',
+  image: 'Image',
+  status: 'Invocations',
+  command: 'Command',
+  args: 'Arguments',
+  timeout_seconds: 'Timeout (seconds)',
+  retry_limit: 'Retries after the first attempt',
+  execution_policy_version: 'Execution policy version',
+  retry_safe: 'Safe to repeat',
+  resources: 'Resources',
+  history_success: 'Successful invocations to retain',
+  history_failed: 'Failed invocations to retain',
+  labels: 'Labels',
+};
+
+function functionReviewValue(
+  field: keyof FunctionInput,
+  value: FunctionInput[keyof FunctionInput],
+) {
+  if (field === 'status' && typeof value === 'string')
+    return value === 'paused' ? 'Paused' : value === 'active' ? 'Enabled' : value;
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (Array.isArray(value))
+    return (
+      <ContainerEntries entries={value} empty={field === 'command' ? 'Image default' : 'None'} />
+    );
+  if (value && typeof value === 'object') return <code>{JSON.stringify(value)}</code>;
+  return value === undefined || value === null || value === '' ? 'Not configured' : value;
+}
+
+function FunctionChanges({ saved, draft }: { saved: FunctionDefinition; draft: FunctionInput }) {
+  const changes = functionInputChanges(saved, draft);
+  return (
+    <section aria-label="Function configuration changes">
+      <Heading as="h3" size="2" weight="medium">
+        Configuration changes
+      </Heading>
+      {changes.length ? (
+        <Table.Root className="ledger-table m4-records" size="1">
+          <Table.Header>
+            <Table.Row>
+              <Table.ColumnHeaderCell>Field</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Saved version {saved.version}</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Proposed value</Table.ColumnHeaderCell>
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {changes.map(({ field, before, after }) => (
+              <Table.Row key={field}>
+                <Table.RowHeaderCell>{functionFieldLabels[field]}</Table.RowHeaderCell>
+                <Table.Cell>{functionReviewValue(field, before)}</Table.Cell>
+                <Table.Cell>{functionReviewValue(field, after)}</Table.Cell>
+              </Table.Row>
+            ))}
+          </Table.Body>
+        </Table.Root>
+      ) : (
+        <Text as="p" size="2">
+          No configuration values differ from saved version {saved.version}.
+        </Text>
+      )}
+    </section>
+  );
+}
 
 export function FunctionEditor() {
   const { id = 'new' } = useParams();
   const location = useLocation();
   const back = useBack(id === 'new' ? '/functions' : `/functions/${id}`);
-  const { client, generation } = useSession();
+  const { client, generation, mode } = useSession();
   const rejected = useAdministrationAuthenticationError(client);
   const observation = useObservationWindow();
   const cache = useQueryClient();
@@ -48,19 +117,29 @@ export function FunctionEditor() {
     else if (review) reviewHeading.current?.focus();
   }, [review, saveOutcome]);
   const input = draft.input;
-  const locked = Boolean(rejected || draft.pending || draft.unknown || draft.saved);
   const existing = useQuery({
     queryKey: ['function-edit', generation, id],
     queryFn: () => withCredential(client!, () => client!.functionDefinition(id)),
-    enabled: !rejected && id !== 'new' && !draft.expectedVersion,
+    enabled: !rejected && id !== 'new' && (mode === 'live' || !draft.expectedVersion),
   });
+  const reviewBaseline =
+    !existing.error && existing.data?.version === draft.expectedVersion ? existing.data : undefined;
+  const updateAccess = useFunctionUpdateAccess(existing.data, !rejected);
+  const recoveringSave = Boolean(draft.pending || draft.unknown || draft.saved);
+  const checkingAccess = (mode === 'live' && existing.isLoading) || updateAccess.checking;
+  const locked = Boolean(rejected || recoveringSave || checkingAccess || updateAccess.denied);
   useEffect(() => {
     if (existing.data && !draft.expectedVersion && !draft.pending && !draft.unknown)
-      setFunctionDraft(client!, id, {
-        ...draft,
-        input: functionInput(existing.data),
-        expectedVersion: existing.data.version,
-      });
+      setFunctionDraft(
+        client!,
+        id,
+        {
+          ...draft,
+          input: functionInput(existing.data),
+          expectedVersion: existing.data.version,
+        },
+        'pristine',
+      );
   }, [client, id, existing.data, draft]);
   const readiness = useQuery({
     queryKey: ['function-saved', generation, draft.saved?.id, draft.saved?.version],
@@ -83,11 +162,17 @@ export function FunctionEditor() {
   async function reloadCurrent() {
     try {
       const current = await withCredential(client!, () => client!.functionDefinition(id));
-      setFunctionDraft(client!, id, {
-        input: functionInput(current),
-        expectedVersion: current.version,
-        requestID: randomUUID(),
-      });
+      cache.setQueryData(['function-edit', generation, id], current);
+      setFunctionDraft(
+        client!,
+        id,
+        {
+          input: functionInput(current),
+          expectedVersion: current.version,
+          requestID: randomUUID(),
+        },
+        'pristine',
+      );
       setReview(false);
       setLocalError(undefined);
       setLabelsError(false);
@@ -102,6 +187,7 @@ export function FunctionEditor() {
     setFunctionDraft(client!, id, {
       ...draft,
       input: { ...input, [key]: value },
+      requestID: randomUUID(),
       error: undefined,
     });
     setReview(false);
@@ -156,7 +242,20 @@ export function FunctionEditor() {
       </section>
     );
   }
-  if (id !== 'new' && !draft.expectedVersion)
+  if (id !== 'new' && !recoveringSave && updateAccess.denied)
+    return (
+      <>
+        <Back to={back}>Back to Function</Back>
+        <PageHeading title={existing.data?.name ?? `Function #${id}`} />
+        <M4Notice title="Function update access required">
+          You can review the saved configuration with your current access.
+        </M4Notice>
+        <Link className="record-link" to={`/functions/${id}?tab=configuration`}>
+          View saved configuration
+        </Link>
+      </>
+    );
+  if (id !== 'new' && !recoveringSave && (!draft.expectedVersion || checkingAccess))
     return (
       <>
         <Back to={back}>Back to Function</Back>
@@ -195,6 +294,12 @@ export function FunctionEditor() {
             <Text as="p" size="2" color="gray" mt="2">
               {draft.saved.name}
             </Text>
+            {draft.reconciled && (
+              <Text as="p" size="2" color="gray" mt="2">
+                The stored version matches the submitted configuration. The check only read the
+                current definition.
+              </Text>
+            )}
             {!observationError &&
               (saved?.version !== draft.saved.version ||
                 draft.saved.status === 'paused' ||
@@ -270,10 +375,12 @@ export function FunctionEditor() {
               variant="ghost"
               disabled={!!rejected}
               onClick={() => {
-                setFunctionDraft(client!, id, {
-                  input: functionInput(),
-                  requestID: randomUUID(),
-                });
+                setFunctionDraft(
+                  client!,
+                  id,
+                  { input: functionInput(), requestID: randomUUID() },
+                  'pristine',
+                );
                 setReview(false);
               }}
             >
@@ -463,6 +570,7 @@ export function FunctionEditor() {
                       setFunctionDraft(client!, id, {
                         ...draft,
                         labelsText: event.target.value,
+                        requestID: randomUUID(),
                         error: undefined,
                       });
                       setLocalError(undefined);
@@ -534,6 +642,16 @@ export function FunctionEditor() {
               <Heading as="h2" size="3" weight="medium" ref={reviewHeading} tabIndex={-1}>
                 Review before saving
               </Heading>
+              {id !== 'new' &&
+                (reviewBaseline ? (
+                  <FunctionChanges saved={reviewBaseline} draft={input} />
+                ) : (
+                  <Text as="p" size="2" role="status">
+                    Saved version {draft.expectedVersion} is unavailable for comparison. Keep
+                    editing to return to the draft. Reloading the current definition discards these
+                    edits.
+                  </Text>
+                ))}
               <Facts
                 rows={[
                   ['Function', input.name],
@@ -597,7 +715,7 @@ export function FunctionEditor() {
                 <Button
                   type="button"
                   size="2"
-                  disabled={draft.pending || !!rejected}
+                  disabled={locked}
                   onClick={async () => {
                     const result = await saveFunctionDraft(client!, id);
                     if (result) {

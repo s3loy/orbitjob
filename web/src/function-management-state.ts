@@ -1,9 +1,11 @@
 import { randomUUID } from './uuid';
 import { useSyncExternalStore } from 'react';
+import { z } from 'zod';
 import type { Client } from './api/transport';
-import type { FunctionDefinition, FunctionInput } from './api/m4';
+import { functionSchema, type FunctionDefinition, type FunctionInput } from './api/m4';
 import { uncertain } from './m4-state';
 import { withCredential } from './credential-requests';
+import { readWorkflowDraft, writeWorkflowDraft } from './workflow-draft-storage';
 
 export type FunctionDraft = {
   input: FunctionInput;
@@ -14,9 +16,35 @@ export type FunctionDraft = {
   unknown?: boolean;
   error?: Error;
   saved?: FunctionDefinition;
+  reconciled?: boolean;
 };
 type Store = { values: Map<string, FunctionDraft>; listeners: Set<() => void> };
 const stores = new WeakMap<Client, Store>();
+const retainedFunction = z.object({
+  input: functionSchema.pick({
+    name: true,
+    description: true,
+    status: true,
+    image: true,
+    command: true,
+    args: true,
+    timeout_seconds: true,
+    retry_limit: true,
+    execution_policy_version: true,
+    retry_safe: true,
+    resources: true,
+    history_success: true,
+    history_failed: true,
+    labels: true,
+  }),
+  labelsText: z.string().optional(),
+  expectedVersion: z.number().int().positive().optional(),
+  requestID: z.string().uuid(),
+  unknown: z.boolean().optional(),
+  saved: functionSchema.optional(),
+  reconciled: z.boolean().optional(),
+});
+
 function store(client: Client) {
   let value = stores.get(client);
   if (!value) {
@@ -43,18 +71,46 @@ export function functionInput(item?: FunctionDefinition): FunctionInput {
     labels: item?.labels ?? {},
   };
 }
+
+function normalizeFunctionInput(input: FunctionInput): FunctionInput {
+  return { ...input, name: input.name.trim(), image: input.image.trim() };
+}
+
+export function functionInputChanges(saved: FunctionDefinition, draft: FunctionInput) {
+  const before = normalizeFunctionInput(functionInput(saved));
+  const after = normalizeFunctionInput(draft);
+  return (Object.keys(before) as (keyof FunctionInput)[])
+    .filter((field) => canonical(before[field]) !== canonical(after[field]))
+    .map((field) => ({ field, before: before[field], after: after[field] }));
+}
 export function getFunctionDraft(client: Client, key: string): FunctionDraft {
   const value = store(client);
   let draft = value.values.get(key);
   if (!draft) {
-    draft = { input: functionInput(), requestID: randomUUID() };
+    const restored = retainedFunction.safeParse(readWorkflowDraft(client, 'function:' + key));
+    draft = restored.success ? restored.data : { input: functionInput(), requestID: randomUUID() };
     value.values.set(key, draft);
   }
   return draft;
 }
-export function setFunctionDraft(client: Client, key: string, draft: FunctionDraft) {
+export function setFunctionDraft(
+  client: Client,
+  key: string,
+  draft: FunctionDraft,
+  snapshot?: 'pristine',
+) {
   const value = store(client);
   value.values.set(key, draft);
+  writeWorkflowDraft(client, 'function:' + key, {
+    input: draft.input,
+    labelsText: draft.labelsText,
+    expectedVersion: draft.expectedVersion,
+    requestID: draft.requestID,
+    unknown: draft.unknown || draft.pending,
+    saved: draft.saved,
+    reconciled: draft.reconciled,
+    pristine: snapshot === 'pristine' || undefined,
+  });
   value.listeners.forEach((listener) => listener());
 }
 export function useFunctionDraft(client: Client, key: string) {
@@ -69,11 +125,8 @@ export function useFunctionDraft(client: Client, key: string) {
 }
 export async function saveFunctionDraft(client: Client, key: string) {
   let draft = getFunctionDraft(client, key);
-  if (draft.pending) return;
-  draft = {
-    ...draft,
-    input: { ...draft.input, name: draft.input.name.trim(), image: draft.input.image.trim() },
-  };
+  if (draft.pending || draft.saved || (key !== 'new' && draft.unknown)) return;
+  draft = { ...draft, input: normalizeFunctionInput(draft.input) };
   setFunctionDraft(client, key, { ...draft, pending: true, error: undefined });
   try {
     const saved =
@@ -120,7 +173,7 @@ export async function reconcileFunctionDraft(client: Client, key: string) {
       pending: false,
       unknown: !matches,
       ...(matches
-        ? { saved: current, error: undefined }
+        ? { saved: current, reconciled: true, error: undefined }
         : {
             error: new Error(
               'The stored configuration does not confirm this save. Review the current definition before making another change.',

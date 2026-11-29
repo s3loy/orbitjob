@@ -103,20 +103,24 @@ test('an interrupted route module preserves navigation, receipts and drafts unti
   await expect(page.getByLabel('Timeout in seconds', { exact: true })).toHaveValue('777');
   await navigate(page, 'Checks');
   await expect(recovery).toBeVisible();
-  await recovery.getByText('Reload options', { exact: true }).click();
+  await expect(recovery).toContainText('record pending or unknown request IDs and receipts');
   await expect(recovery).toContainText(
-    'Reloading discards changes kept only in this tab and clears Activity',
+    'Reloading clears Activity and any changes held only in memory',
   );
-  await expect(recovery).toContainText('Your sign-in is restored');
-  await expect(recovery).toContainText('record any pending or unknown request IDs and receipts');
+  await expect(recovery).toContainText('Reopen the editor to recover drafts stored in this tab');
+  await expect(recovery.getByRole('link', { name: 'Open workspace' })).toBeVisible();
   expect(state.documents).toBe(1);
   expect(state.triggers).toBe(1);
   expect(moduleRequests).toBe(1);
-  await recovery.getByRole('button', { name: 'Reload and clear local state', exact: true }).click();
+  await recovery.getByRole('button', { name: 'Reload page', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checks', exact: true })).toBeVisible();
   await expect(page.locator('details.operation-activity')).toHaveCount(0);
   await signIn(page, 'page_recovery_fixture_key');
   await expect(page.getByRole('heading', { name: 'Checks', exact: true })).toBeVisible();
+  await navigate(page, 'Jobs');
+  await page.getByRole('link', { name: job.name, exact: true }).click();
+  await page.getByRole('link', { name: 'Edit definition', exact: true }).click();
+  await expect(page.getByLabel('Timeout in seconds', { exact: true })).toHaveValue('777');
   expect(moduleRequests).toBeGreaterThan(1);
   expect(state.documents).toBe(2);
   expect(state.triggers).toBe(1);

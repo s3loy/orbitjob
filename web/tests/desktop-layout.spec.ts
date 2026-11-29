@@ -64,6 +64,11 @@ test.describe('Compact desktop panel', () => {
 
   test('keeps table actions readable and access management reachable', async ({ page }) => {
     await openDemo(page);
+    const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+    const entryPoints = navigation.getByRole('link');
+    await expect(entryPoints).toHaveCount(8);
+    for (const link of await entryPoints.all()) await expect(link).toBeInViewport({ ratio: 1 });
+    await expect(page.getByLabel('Current workspace')).toHaveText('Commerce Operations');
     const firstRow = page.locator('.jobs-table tbody tr').first();
     const trigger = firstRow.getByRole('button', { name: 'Trigger billing-reconciliation' });
     await expect(trigger).toBeVisible();
@@ -93,6 +98,15 @@ test.describe('Compact desktop panel', () => {
   });
 });
 
+test('keeps workspace management visible in a short desktop window', async ({ page }) => {
+  await page.setViewportSize({ width: 901, height: 600 });
+  await openDemo(page);
+  for (const name of ['Administration', 'Workspace']) {
+    await expect(page.getByRole('link', { name, exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  await expect(page.getByLabel('Current workspace')).toBeInViewport();
+});
+
 test.describe('Direct authoring entry', () => {
   test.use({ viewport: { width: 1710, height: 1000 }, deviceScaleFactor: 2 });
 
@@ -118,6 +132,21 @@ test.describe('Direct authoring entry', () => {
   });
 });
 
+test('keeps the live job preview beside the form at a laptop width', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 768 });
+  await openDemo(page, '/manifests/job');
+  const general = page.getByRole('textbox', { name: 'Name', exact: true });
+  const preview = page.getByRole('region', { name: 'How this Job will run', exact: true });
+  await expect(general).toBeInViewport();
+  await expect(preview.getByRole('heading', { name: 'How this Job will run' })).toBeInViewport();
+  await expect(preview).toContainText('hello-orbitjob');
+  const fieldBox = await general.boundingBox();
+  const previewBox = await preview.boundingBox();
+  expect(fieldBox!.x + fieldBox!.width).toBeLessThan(previewBox!.x);
+  await expect(page.getByRole('link', { name: 'Preview how this job will run' })).toBeHidden();
+  await fitsViewport(page);
+});
+
 test.describe('Touch and dark layout', () => {
   test.use({
     viewport: { width: 390, height: 844 },
@@ -125,6 +154,30 @@ test.describe('Touch and dark layout', () => {
     hasTouch: true,
     colorScheme: 'dark',
     deviceScaleFactor: 2,
+  });
+
+  test('shows the schedule beside a contained Trigger target at 320px', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await openDemo(page);
+    const entryPoints = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link');
+    await expect(entryPoints).toHaveCount(8);
+    for (const link of await entryPoints.all()) await expect(link).toBeInViewport({ ratio: 1 });
+    await expect(page.getByLabel('Current workspace')).toBeVisible();
+    const firstRow = page.getByRole('row').filter({
+      has: page.getByRole('link', { name: 'billing-reconciliation', exact: true }),
+    });
+    await expect(
+      firstRow.getByText('Every hour', { exact: true }).filter({ visible: true }),
+    ).toBeVisible();
+    const trigger = firstRow.getByRole('button', { name: 'Trigger billing-reconciliation' });
+    expect(
+      await trigger.evaluate((button) => {
+        const control = button.getBoundingClientRect();
+        const cell = button.closest('td')!.getBoundingClientRect();
+        return control.height >= 44 && control.left >= cell.left && control.right <= cell.right;
+      }),
+    ).toBe(true);
+    await fitsViewport(page);
   });
 
   test('keeps a usable Trigger target and its confirmation in view', async ({ page }) => {

@@ -17,6 +17,7 @@ export const sourceControlSchema = z.object({
   execution_paused: z.boolean(),
   tombstoned: z.boolean(),
   can_manage: z.boolean(),
+  manage_permission: z.object({ action: z.string(), resource: z.string() }).optional(),
   actor: z.string().optional(),
   updated_at: z.string().optional(),
 });

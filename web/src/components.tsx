@@ -37,7 +37,15 @@ export function PhaseBadge({ phase }: { phase: string }) {
     </span>
   );
 }
-export function ErrorState({ error, retry }: { error: Error; retry?: () => void }) {
+export function ErrorState({
+  error,
+  retry,
+  forbiddenHelp,
+}: {
+  error: Error;
+  retry?: () => void;
+  forbiddenHelp?: ReactNode;
+}) {
   const location = useLocation();
   if (error.name === 'AbortError') return null;
   const authentication = error instanceof APIError && error.status === 401;
@@ -81,7 +89,7 @@ export function ErrorState({ error, retry }: { error: Error; retry?: () => void 
           <Text as="span" size="1" style={{ display: 'block', marginTop: 8 }}>
             {authentication
               ? 'Sign in again to continue.'
-              : 'Ask your workspace administrator for access to this action.'}
+              : (forbiddenHelp ?? 'Ask your workspace administrator for access to this action.')}
           </Text>
         )}
         {authentication && location.pathname !== '/connection' && (
@@ -242,10 +250,18 @@ export function RunTable({
               <Table.Cell>
                 <PhaseBadge phase={run.phase} />
               </Table.Cell>
-              <Table.Cell className="hide-mobile">{run.trigger}</Table.Cell>
+              <Table.Cell className="hide-mobile">
+                {run.trigger}
+                {run.scheduled_for && (
+                  <Text as="p" size="1" color="gray" className="tabular">
+                    Scheduled for{' '}
+                    <time dateTime={run.scheduled_for}>{when(run.scheduled_for, 'UTC')}</time>
+                  </Text>
+                )}
+              </Table.Cell>
               <Table.Cell>
-                <Text size="2" className="tabular">
-                  {when(run.created_at)}
+                <Text size="2" className="tabular" asChild>
+                  <time dateTime={run.created_at}>{when(run.created_at, 'UTC')}</time>
                 </Text>
               </Table.Cell>
             </Table.Row>

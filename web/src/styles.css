@@ -358,18 +358,19 @@ summary {
 .operation-activity > summary {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  min-height: 44px;
+  padding: 12px;
   color: var(--console-ink);
   list-style: none;
 }
-.operation-activity > summary::after {
-  content: 'Show';
-  margin-left: auto;
-  color: var(--console-link);
+.activity-chevron {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  color: var(--console-muted);
 }
-.operation-activity[open] > summary::after {
-  content: 'Hide';
+.operation-activity[open] .activity-chevron {
+  transform: rotate(180deg);
 }
 .activity-count {
   margin-left: 5px;
@@ -377,7 +378,8 @@ summary {
   color: var(--console-muted);
 }
 .activity-caption {
-  color: var(--console-muted);
+  color: var(--console-warn);
+  overflow-wrap: anywhere;
 }
 .operation-activity-content {
   max-height: min(45vh, 380px);
@@ -390,11 +392,6 @@ summary {
 }
 .operation-activity-content .trigger-receipt-list {
   gap: 10px;
-}
-@media (max-width: 600px) {
-  .activity-caption {
-    display: none;
-  }
 }
 .run-meta {
   display: flex;
@@ -883,10 +880,6 @@ summary {
   border-top: 1px solid var(--console-line);
   margin-top: 30px;
   padding-top: 24px;
-}
-.monitoring-table .record-link {
-  color: var(--console-ink);
-  font-weight: 500;
 }
 @media (max-width: 600px) {
   .budget-metrics {

@@ -13,6 +13,11 @@ export const id = z.union([
   z.string().regex(/^[1-9]\d*$/),
 ]);
 const date = z.string().datetime({ offset: true });
+export const schedulePreviewSchema = z.object({
+  time_zone: z.string(),
+  calculated_at: date,
+  upcoming: z.array(date).min(1),
+});
 export const jobSchema = z.object({
   id,
   tenant_id: z.string(),
@@ -35,11 +40,18 @@ export const jobDetailSchema: z.ZodType<JobDetail> = z.object({
   spec_hash: z.string(),
   timeout_seconds: z.number(),
   retry_max_attempts: z.number(),
+  schedule_preview: schedulePreviewSchema.optional(),
   job_template: z.object({
     image: z.string(),
     command: z.array(z.string()).optional(),
     args: z.array(z.string()).optional(),
     backoff_limit: z.number(),
+    resources: z
+      .object({
+        requests: z.record(z.string(), z.string()).optional(),
+        limits: z.record(z.string(), z.string()).optional(),
+      })
+      .optional(),
   }),
 });
 export const runSchema = z.object({
@@ -56,11 +68,15 @@ export const runSchema = z.object({
   phase: z.string(),
   attempt: z.number().int(),
   max_attempts: z.number().int(),
+  scheduled_for: date.nullable().optional(),
   created_at: date,
   updated_at: date,
 }) satisfies z.ZodType<Run>;
 export const runDetailSchema: z.ZodType<RunDetail> = z.object({
   ...runSchema.shape,
+  parent_workflow: z.object({ run_id: id, revision_id: id }).optional(),
+  check_result_id: id.optional(),
+  recorded_job: jobDetailSchema.optional(),
   attempts: z.array(
     z.object({
       id,
@@ -70,6 +86,7 @@ export const runDetailSchema: z.ZodType<RunDetail> = z.object({
       kubernetes_job_name: z.string(),
       kubernetes_job_uid: z.string().nullable().optional(),
       observed_resource_version: z.string().nullable().optional(),
+      worker_nodes: z.array(z.string()).optional(),
       owner_run_uid: z.string().nullable().optional(),
       execution_unknown_since: date.nullable().optional(),
       execution_unknown_reason: z.string().nullable().optional(),

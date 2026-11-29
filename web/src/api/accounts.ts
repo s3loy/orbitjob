@@ -2,6 +2,15 @@ import { z } from 'zod';
 import { APIError, retryDelay } from './transport';
 
 export const accountEvents = new EventTarget();
+
+export function requiresRecentAuthentication(error: unknown): boolean {
+  return (
+    error instanceof APIError &&
+    error.status === 403 &&
+    error.code.toLowerCase() === 'recent_auth_required'
+  );
+}
+
 const userSchema = z.object({
   id: z.string(),
   username: z.string(),
@@ -11,6 +20,7 @@ const userSchema = z.object({
 export const sessionSchema = z.object({
   authenticated: z.boolean(),
   initialized: z.boolean(),
+  recovery_contact: z.string().optional(),
   user: userSchema.optional(),
   expires_at: z.string().optional(),
   csrf_token: z.string().optional(),
@@ -21,7 +31,23 @@ export const sessionSchema = z.object({
 });
 export type AccountSnapshot = z.infer<typeof sessionSchema>;
 export type AccountUser = z.infer<typeof userSchema> & { status?: string };
-export type Member = { user: AccountUser; tenant_id: string; role: string; status: string };
+type DirectoryAccountUser = AccountUser & { password_setup_pending?: boolean };
+export type Member = {
+  user: AccountUser;
+  tenant_id: string;
+  role: string;
+  status: string;
+  policy_ids?: string[];
+  boundary_policy_id?: string;
+};
+export type MemberAccessEvent = {
+  id: string;
+  created_at: string;
+  actor_username?: string;
+  recorded_access: boolean;
+  role?: string;
+  status?: string;
+};
 export type AccountSession = {
   id: string;
   created_at: string;
@@ -30,6 +56,7 @@ export type AccountSession = {
   current: boolean;
 };
 export type OneTimeLink = { token: string; expires_at: string };
+type PasswordResetLink = OneTimeLink & { password_setup_pending?: boolean };
 
 export function accountClient() {
   let csrfToken = '';
@@ -83,7 +110,10 @@ export function accountClient() {
         retryDelay(response.headers.get('Retry-After')),
       );
     }
-    if (method === 'PATCH' && /^\/(members|users)\//.test(path))
+    if (
+      (method === 'PATCH' && /^\/(members|users)\//.test(path)) ||
+      (method === 'POST' && path === '/members')
+    )
       accountEvents.dispatchEvent(new Event('refresh'));
     return body as T;
   }
@@ -117,19 +147,45 @@ export function accountClient() {
     revoke: (id: string) => request<void>(`/sessions/${encodeURIComponent(id)}`, 'DELETE'),
     members: (tenant: string) =>
       request<{ items: Member[] }>(`/members?tenant_id=${encodeURIComponent(tenant)}`),
-    invite: (tenant_id: string, role: string, username?: string) =>
+    memberAccessHistory: (tenant: string, id: string) =>
+      request<{ items: MemberAccessEvent[]; has_more: boolean }>(
+        `/members/${encodeURIComponent(id)}/access-history?tenant_id=${encodeURIComponent(tenant)}`,
+      ),
+    addMember: (tenant_id: string, role: string, username: string, policy_ids: string[]) =>
+      request<Member>('/members', 'POST', { tenant_id, role, username, policy_ids }),
+    invite: (tenant_id: string, role: string, username?: string, policy_ids?: string[]) =>
       request<OneTimeLink>('/invitations', 'POST', {
         tenant_id,
         role,
         ...(username ? { username } : {}),
+        ...(policy_ids?.length ? { policy_ids } : {}),
       }),
-    updateMember: (id: string, tenant_id: string, changes: { role?: string; status?: string }) =>
-      request<void>(`/members/${encodeURIComponent(id)}`, 'PATCH', { tenant_id, ...changes }),
-    resetMember: (id: string, tenant_id: string) =>
-      request<OneTimeLink>(`/members/${encodeURIComponent(id)}/password-reset`, 'POST', {
+    updateMember: (
+      id: string,
+      tenant_id: string,
+      changes: { role?: string; status?: string; policy_ids?: string[] },
+      observed?: Member,
+    ) =>
+      request<void>(`/members/${encodeURIComponent(id)}`, 'PATCH', {
         tenant_id,
+        ...changes,
+        ...(observed && {
+          expected_access: {
+            role: observed.role,
+            status: observed.status,
+            policy_ids: observed.policy_ids ?? [],
+            boundary_policy_id: observed.boundary_policy_id,
+          },
+        }),
       }),
-    users: () => request<{ items: AccountUser[] }>('/users'),
+    users: () => request<{ items: DirectoryAccountUser[] }>('/users'),
+    provisionUser: (username: string, display_name: string) =>
+      request<{ user: AccountUser; password_setup: OneTimeLink }>('/users', 'POST', {
+        username,
+        display_name,
+      }),
+    resetUser: (id: string) =>
+      request<PasswordResetLink>(`/users/${encodeURIComponent(id)}/password-reset`, 'POST'),
     updateUser: (id: string, changes: { status?: string; installation_admin?: boolean }) =>
       request<void>(`/users/${encodeURIComponent(id)}`, 'PATCH', changes),
   };

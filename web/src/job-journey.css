@@ -44,10 +44,10 @@
 .job-first-run {
   margin-block: 12px;
 }
-@media (min-width: 1380px) {
+@media (min-width: 1240px) {
   .job-authoring-layout {
-    grid-template-columns: minmax(0, 1fr) 340px;
-    gap: 28px;
+    grid-template-columns: minmax(0, 1fr) clamp(304px, 24vw, 340px);
+    gap: 24px;
   }
   .job-authoring-preview {
     position: sticky;

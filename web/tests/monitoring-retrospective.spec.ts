@@ -97,12 +97,58 @@ test('Failed SLI preflight keeps a retryable draft; an uncertain POST blocks dup
   await expect(page.getByRole('alert')).toContainText('Preflight unavailable');
   await expect(create).toBeEnabled();
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('retained-draft');
-  await expect(page.getByText('Creation was not confirmed.', { exact: false })).toHaveCount(0);
+  const unconfirmed = page.getByRole('region', { name: 'Unconfirmed monitoring creation' });
+  await expect(unconfirmed).toHaveCount(0);
   expect(writes).toBe(0);
   await create.click();
   await expect(page.getByRole('alert')).toContainText('Creation outcome unknown');
   await expect(create).toBeDisabled();
-  await expect(page.getByText('Creation was not confirmed.', { exact: false })).toBeVisible();
+  await expect(unconfirmed).toContainText('retained-draft');
+  expect(writes).toBe(1);
+});
+
+test('a Check creation with a lost response stays locked after reload and finds the submitted name', async ({
+  page,
+}) => {
+  const fixture = demoClient();
+  const name = 'recover-the-check';
+  const check = { ...(await fixture.check('1')), name };
+  fixture.dispose();
+  let writes = 0;
+  await page.route('**/api/v1/checks*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname !== '/api/v1/checks') return route.fallback();
+    if (route.request().method() === 'POST') {
+      writes++;
+      return route.abort('connectionreset');
+    }
+    return route.fulfill({
+      json: {
+        items:
+          writes && url.searchParams.get('search') === name && !url.searchParams.get('status')
+            ? [check]
+            : [],
+      },
+    });
+  });
+  await page.goto('/console/checks?search=older-check&status=paused');
+  await signIn(page);
+  const newCheck = page.getByRole('button', { name: 'New check', exact: true });
+  await newCheck.click();
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByLabel('URL', { exact: true }).fill('http://check.test/healthz');
+  await page.getByRole('button', { name: 'Create check', exact: true }).click();
+  await expect(page.getByText('Creation was not confirmed for', { exact: false })).toBeVisible();
+  await page.reload();
+  await newCheck.click();
+  const unconfirmed = page.getByRole('region', { name: 'Unconfirmed monitoring creation' });
+  await expect(unconfirmed).toContainText(name);
+  await expect(page.getByRole('button', { name: 'Create check', exact: true })).toBeDisabled();
+  await unconfirmed.getByRole('button', { name: 'Find submitted name' }).click();
+  await expect(page.getByLabel('Search records')).toHaveValue(name);
+  await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
+  await newCheck.click();
+  await expect(unconfirmed).toContainText(name);
   expect(writes).toBe(1);
 });
 
@@ -152,6 +198,74 @@ test('Denied related definitions retain a return path and at-risk budgets use th
   await expect(
     page.getByRole('heading', { name: 'Payments API availability', exact: true }),
   ).toBeVisible();
+});
+
+test('a burn alert leads to recorded budget state even when the allowed events are zero', async ({
+  page,
+}, testInfo) => {
+  const fixture = demoClient();
+  const objective = await fixture.slo('23');
+  const alert = { ...(await fixture.alert('31')), id: 91, slo_id: objective.id, burn_rate: 999999 };
+  fixture.dispose();
+  const exhausted = {
+    window_start: '2026-11-26T12:00:00Z',
+    window_end: '2026-11-26T13:00:00Z',
+    budget_total: 0,
+    budget_consumed: 1,
+    budget_remaining: -1,
+    burn_rate: 999999,
+    status: 'exhausted',
+  };
+  const history = [
+    exhausted,
+    {
+      ...exhausted,
+      window_start: '2026-11-26T11:00:00Z',
+      window_end: exhausted.window_start,
+      budget_consumed: 0,
+      budget_remaining: 0,
+      burn_rate: 0,
+      status: 'unevaluated',
+    },
+    {
+      ...exhausted,
+      window_start: '2026-11-26T10:00:00Z',
+      window_end: '2026-11-26T11:00:00Z',
+      budget_consumed: 0,
+      budget_remaining: 0,
+      burn_rate: 0,
+      status: 'healthy',
+    },
+  ];
+  await page.route('**/api/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.startsWith('/api/v1/auth/') || path === '/api/v1/identity') return route.fallback();
+    if (path === '/api/v1/slo-alerts/91') return route.fulfill({ json: alert });
+    if (path === '/api/v1/slos/23') return route.fulfill({ json: objective });
+    if (path === '/api/v1/slos/23/budget') return route.fulfill({ json: exhausted });
+    if (path === '/api/v1/slos/23/budgets') return route.fulfill({ json: { items: history } });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('/console/slo-alerts/91');
+  await signIn(page);
+  const alertDetails = page.getByRole('region', { name: 'Alert details' });
+  await expect(alertDetails).toContainText('Fast burn');
+  await page.screenshot({ path: testInfo.outputPath('alert.png') });
+  await expect.soft(alertDetails.getByText('At reporting limit', { exact: true })).toBeVisible();
+  await alertDetails.getByRole('link', { name: 'SLO #23', exact: true }).click();
+  const currentBudget = page.getByRole('region', { name: 'Current error budget' });
+  await expect(currentBudget.getByRole('heading', { name: 'Zero allowance' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('current-budget.png') });
+  await expect.soft(currentBudget.getByText('Exhausted', { exact: true })).toBeVisible();
+  await expect(currentBudget.getByText('Not comparable', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'History', exact: true }).click();
+  const historyTable = page.getByRole('table');
+  await expect(historyTable.getByRole('row')).toHaveCount(4);
+  await page.screenshot({ path: testInfo.outputPath('history.png') });
+  const stateCells = historyTable.locator('tbody td[data-label="State"]');
+  await expect(stateCells).toHaveText(['Exhausted', 'Unevaluated', 'Healthy']);
+  await page.getByRole('link', { name: 'Back to Alert', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Alert #91', exact: true })).toBeVisible();
 });
 
 test('Missing direct result links name their fallback collection accurately', async ({ page }) => {

@@ -264,10 +264,12 @@ export function demoClient(): Client {
             (j) =>
               `${j.name} ${j.namespace}`.toLowerCase().includes(search.toLowerCase()) &&
               (!filter.namespace || filter.namespace === j.namespace) &&
-              (!filter.source_uid || filter.source_uid === j.source_uid),
+              (!filter.source_uid || filter.source_uid === j.source_uid) &&
+              (!filter.schedule || Boolean(j.schedule) === (filter.schedule === 'with')),
           )
           .slice(offset, offset + (filter.limit ?? PAGE_SIZE)),
       ),
+    supportsJobScheduleFilter: () => answer(true),
     job: (id: ID) => answer(jobs.find((job) => String(job.id) === String(id)) ?? missing()),
     runs: (filter: RunFilter = {}) => {
       advance();
@@ -278,6 +280,7 @@ export function demoClient(): Client {
           (!filter.created_before ||
             timestampNanos(run.created_at)! < timestampNanos(filter.created_before)!) &&
           (!filter.phase || run.phase === filter.phase) &&
+          (!filter.trigger || run.trigger === filter.trigger) &&
           (!filter.source_uid || run.source_uid === filter.source_uid) &&
           (!filter.occurrence_key || run.occurrence_key === filter.occurrence_key),
       );
@@ -285,11 +288,13 @@ export function demoClient(): Client {
         items.slice(filter.offset ?? 0, (filter.offset ?? 0) + (filter.limit ?? PAGE_SIZE)),
       );
     },
+    supportsRunTriggerFilter: () => answer(true),
     runSummary: (filter = {}) => {
       advance();
       const rows = runs.filter(
         (r) =>
           (!filter.phase || r.phase === filter.phase) &&
+          (!filter.trigger || r.trigger === filter.trigger) &&
           (!filter.source_uid || r.source_uid === filter.source_uid) &&
           (!filter.occurrence_key || r.occurrence_key === filter.occurrence_key) &&
           (!filter.created_from ||
@@ -349,6 +354,10 @@ export function demoClient(): Client {
       await answer(undefined);
     },
     supportsCorrelation: () => answer(true),
+    runHistorySupport: () => answer({ correlation: true, timeWindow: true }),
+    supportsWorkflowCorrelation: () => answer(true),
+    supportsFunctionCorrelation: () => answer(true),
+    supportsCheckResultWindow: () => answer(false),
     dispose: () => {
       disposed = true;
     },

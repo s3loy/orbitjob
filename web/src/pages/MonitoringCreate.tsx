@@ -12,6 +12,7 @@ import {
   recordMonitoringCreation,
   monitoringDraftScope,
   monitoringDraft,
+  retainMonitoringSubmission,
   updateMonitoringDraft,
   resetMonitoringDraft,
   useMonitoringDraft,
@@ -71,7 +72,7 @@ export function MonitoringCreate({
   resource: Resource;
   authorizationError?: Error;
 }) {
-  const { client } = useSession();
+  const { client, generation } = useSession();
   const rejected = useAdministrationAuthenticationError(client);
   const denied = rejected ?? authorizationError;
   const cache = useQueryClient();
@@ -102,6 +103,18 @@ export function MonitoringCreate({
           client={client!}
           authorizationError={denied}
           close={() => setOpen(false)}
+          findSubmittedName={(name) => {
+            const params = new URLSearchParams(location.search);
+            for (const field of ['create', 'status', 'page', 'offset']) params.delete(field);
+            params.set('search', name);
+            const search = params.toString();
+            void cache.invalidateQueries({
+              queryKey: ['monitoring', generation, resource],
+              refetchType: search === location.search.slice(1) ? 'active' : 'none',
+            });
+            setOpen(false);
+            navigate({ pathname: location.pathname, search }, { state: location.state });
+          }}
           created={async (id) => {
             await cache.invalidateQueries({ queryKey: ['monitoring'] });
             if (!alive.current) return;
@@ -120,22 +133,28 @@ function CreateForm({
   client,
   close,
   created,
+  findSubmittedName,
   authorizationError,
 }: {
   resource: Resource;
   client: NonNullable<ReturnType<typeof useSession>['client']>;
   close: () => void;
   created: (id: number | string) => Promise<void>;
+  findSubmittedName: (name: string) => void;
   authorizationError?: Error;
 }) {
   const location = useLocation();
   const singular = resource === 'checks' ? 'check' : resource === 'slis' ? 'SLI' : 'SLO';
   const scope = monitoringDraftScope(resource, location.search);
-  const { values, pending, sourceKind, selectedSource, uncertain, error } = useMonitoringDraft(
-    client,
-    scope,
-  );
+  const { values, pending, sourceKind, selectedSource, uncertain, restoredSubmission, error } =
+    useMonitoringDraft(client, scope);
   const [discard, setDiscard] = useState(false);
+  const feedback = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (authorizationError || error || uncertain || discard) {
+      feedback.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [authorizationError, error, uncertain, discard]);
   const setSourceKind = (sourceKind: MonitoringSourceKind) =>
     updateMonitoringDraft(client, scope, { sourceKind });
   const setSelectedSource = (selectedSource: MonitoringSource | undefined) =>
@@ -167,6 +186,7 @@ function CreateForm({
       required?: boolean;
       maxLength?: number;
       placeholder?: string;
+      'aria-describedby'?: string;
     } = {},
   ) {
     return (
@@ -293,20 +313,27 @@ function CreateForm({
         };
       }
       if (authorization.current) return;
-      writeAttempted = true;
-      const result = await withCredential(client, () => client.create(resource, payload));
+      const result = await withCredential(client, () => {
+        retainMonitoringSubmission(client, scope, shared.name);
+        writeAttempted = true;
+        return client.create(resource, payload);
+      });
       recordMonitoringCreation(client, { resource, id: String(result.id), name: shared.name });
       completed = true;
       resetMonitoringDraft(client, scope);
       if (alive.current) await created(result.id);
     } catch (cause) {
       if (!completed) {
+        const uncertain =
+          writeAttempted &&
+          (!(cause instanceof APIError) ||
+            cause.status === 0 ||
+            cause.status >= 500 ||
+            cause.code === 'INVALID_RESPONSE');
+        if (writeAttempted && !uncertain) retainMonitoringSubmission(client, scope);
         updateMonitoringDraft(client, scope, {
           error: cause instanceof Error ? cause : new Error('Creation failed'),
-          uncertain:
-            writeAttempted &&
-            cause instanceof APIError &&
-            (cause.status === 0 || cause.status >= 500 || cause.code === 'INVALID_RESPONSE'),
+          uncertain,
         });
       }
     } finally {
@@ -339,6 +366,7 @@ function CreateForm({
         <div className="monitoring-sheet-body">
           <fieldset
             disabled={pending || uncertain || Boolean(authorizationError)}
+            hidden={restoredSubmission}
             className="monitoring-form"
           >
             <fieldset className="monitoring-field-group">
@@ -402,6 +430,7 @@ function CreateForm({
                       type: 'number',
                       min: 1,
                       required: true,
+                      'aria-describedby': 'check-timeout-help',
                     })}
                     {input('retry', 'Retry limit', {
                       type: 'number',
@@ -410,6 +439,9 @@ function CreateForm({
                       required: true,
                     })}
                   </div>
+                  <Text as="p" id="check-timeout-help" size="1" color="gray">
+                    This limit applies to the HTTP request and to the probe Job, including startup.
+                  </Text>
                   <details className="advanced-details">
                     <summary>Time zone</summary>
                     {input('timezone', 'Timezone', { required: true, maxLength: 64 })}
@@ -572,35 +604,51 @@ function CreateForm({
               </>
             )}
           </fieldset>
-          {authorizationError ? (
-            <ErrorState error={authorizationError} />
-          ) : (
-            error && <ErrorState error={error} />
-          )}
-          {uncertain && (
-            <Text as="p" size="1" color="gray">
-              Creation was not confirmed. Close and refresh the list to check whether it was saved.
-              This draft stays locked when reopened to prevent a duplicate creation.
-            </Text>
-          )}
-          {discard && (
-            <section className="operation-notice" aria-label="Discard unconfirmed monitoring draft">
-              <Text as="p" size="2">
-                The server may have created this {singular}. Check the list before discarding this
-                draft. Discarding does not undo a saved resource; creating again may duplicate it.
-              </Text>
-              <Flex gap="3" mt="3" wrap="wrap">
-                <Button type="button" size="1" variant="soft" onClick={() => setDiscard(false)}>
-                  Keep draft
+          <div ref={feedback}>
+            {authorizationError ? (
+              <ErrorState error={authorizationError} />
+            ) : (
+              error && <ErrorState error={error} />
+            )}
+            {uncertain && (
+              <section className="operation-notice" aria-label="Unconfirmed monitoring creation">
+                <Text as="p" size="2">
+                  Creation was not confirmed for <strong>{values.name.trim()}</strong>. Find the
+                  submitted name and check the saved configuration before creating another resource.
+                </Text>
+                <Button
+                  type="button"
+                  size="1"
+                  variant="outline"
+                  mt="3"
+                  onClick={() => findSubmittedName(values.name.trim())}
+                >
+                  Find submitted name
                 </Button>
-                <Button type="button" size="1" color="red" onClick={discardDraft}>
-                  Discard unconfirmed draft
-                </Button>
-              </Flex>
-            </section>
-          )}
+              </section>
+            )}
+            {discard && (
+              <section
+                className="operation-notice"
+                aria-label="Discard unconfirmed monitoring draft"
+              >
+                <Text as="p" size="2">
+                  The server may have created this {singular}. Check the list before discarding this
+                  draft. Discarding does not undo a saved resource; creating again may duplicate it.
+                </Text>
+                <Flex gap="3" mt="3" wrap="wrap">
+                  <Button type="button" size="1" variant="soft" onClick={() => setDiscard(false)}>
+                    Keep draft
+                  </Button>
+                  <Button type="button" size="1" color="red" onClick={discardDraft}>
+                    Discard unconfirmed draft
+                  </Button>
+                </Flex>
+              </section>
+            )}
+          </div>
         </div>
-        <Flex gap="3" justify="end" className="monitoring-sheet-actions" wrap="wrap">
+        <Flex justify="end" className="monitoring-sheet-actions" wrap="wrap">
           <Button
             type="button"
             size="1"

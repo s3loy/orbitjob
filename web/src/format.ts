@@ -1,4 +1,4 @@
-export function when(value?: string | null) {
+export function when(value?: string | null, timeZone?: 'UTC') {
   if (!value) return 'Not recorded';
   return new Date(value).toLocaleString(undefined, {
     month: 'short',
@@ -7,6 +7,8 @@ export function when(value?: string | null) {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
+    timeZone,
+    timeZoneName: timeZone ? 'short' : undefined,
   });
 }
 

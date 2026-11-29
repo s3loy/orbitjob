@@ -3,6 +3,7 @@ import { Button, Flex, Select, Text, TextArea, TextField } from '@radix-ui/theme
 import type { LogParent, LogSnapshot } from './api/definitions';
 import { ErrorState } from './components';
 import { useSession } from './session';
+import { when } from './format';
 import './manifest.css';
 import { defaultLogAttempt, type RecordedAttempt } from './attempt-choice';
 import {
@@ -74,6 +75,8 @@ function LogView({ parent, attempt, attempts, lastAttempt }: AttemptLogsProps) {
     <details
       className="m4-section attempt-log-disclosure"
       aria-label="Attempt logs"
+      id="attempt-job-evidence"
+      tabIndex={-1}
       open={expanded}
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
@@ -81,6 +84,9 @@ function LogView({ parent, attempt, attempts, lastAttempt }: AttemptLogsProps) {
       <Text as="p" size="1" color="gray" mb="3">
         Read the latest available container output for one attempt. Access requires log permission;
         output disappears when the container is removed and stays only in this open view.
+        {
+          ' The snapshot also shows a reported Pod scheduling blocker or the retained Job’s final failure reason.'
+        }
       </Text>
       {parent.kind === 'function' && attempt === undefined && !attempts && (
         <Text as="p" size="1" color="gray" mb="3">
@@ -178,14 +184,36 @@ function LogView({ parent, attempt, attempts, lastAttempt }: AttemptLogsProps) {
       {(rejectedCredential || error) && <ErrorState error={(rejectedCredential ?? error)!} />}
       {snapshot && (
         <>
+          {snapshot.scheduling && (
+            <section className="operation-notice" aria-label="Pod scheduling evidence">
+              <Text as="p" size="2" weight="medium">
+                Pod waiting for scheduling
+              </Text>
+              {snapshot.scheduling.reason && (
+                <Text as="p" size="2">
+                  {snapshot.scheduling.reason}
+                </Text>
+              )}
+              {snapshot.scheduling.message && (
+                <Text as="p" size="2">
+                  {snapshot.scheduling.message}
+                </Text>
+              )}
+              <Text as="p" size="1" color="gray">
+                Pod <code>{snapshot.scheduling.pod_name}</code>
+                {snapshot.scheduling.last_transition &&
+                  ` · Condition since ${when(snapshot.scheduling.last_transition, 'UTC')}`}
+              </Text>
+            </section>
+          )}
           <Text as="p" size="1" color="gray" role="status" mb="3">
             {snapshot.state === 'ready'
               ? `Snapshot from ${snapshot.container}, attempt ${snapshot.attempt}.`
               : snapshot.state === 'starting'
                 ? 'The task container has not started.'
                 : snapshot.state === 'absent'
-                  ? 'No retained log source is available for this attempt.'
-                  : 'The log source is currently unavailable.'}{' '}
+                  ? 'Container logs are unavailable for this Attempt.'
+                  : 'Container logs are temporarily unavailable.'}{' '}
             {snapshot.reason}
           </Text>
           {snapshot.truncated && (

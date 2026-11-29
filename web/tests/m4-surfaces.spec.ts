@@ -1,12 +1,13 @@
 import { signIn } from './support';
 import { ulid } from 'ulid';
-import { expect, test, type Page } from './support';
+import { expect, fixtureIdentity, test, type Page } from './support';
 import type {
   FunctionDefinition,
   FunctionRun,
   WorkflowDetail,
   WorkflowRunDetail,
 } from '../src/api/m4';
+import { demoClient } from '../src/api/demo';
 
 const timestamp = '2026-10-19T01:20:30Z';
 const workflow: WorkflowDetail = {
@@ -183,6 +184,90 @@ test('Current workflow tasks retain numeric zero and any-rule meaning, without e
   await expect(page.getByLabel('Search workflows')).toHaveValue('billing');
 });
 
+test('a current Workflow task opens only the Job projection matching its live reference', async ({
+  page,
+}) => {
+  await live(page);
+  const demo = demoClient();
+  const [sample] = await demo.jobs(0);
+  const detail = await demo.job(sample.id);
+  demo.dispose();
+  const job = {
+    ...sample,
+    tenant_id: fixtureIdentity.tenant_id,
+    name: 'billing-publish',
+    namespace: 'orbitjob',
+    generation: 7,
+    source_kind: 'kubernetes',
+  };
+  const reads: URLSearchParams[] = [];
+  let matches = [
+    { ...job, generation: 6 },
+    { ...job, id: 999, namespace: 'other' },
+  ];
+  await page.route(
+    (url) => url.pathname === '/api/v1/definitions/jobs/orbitjob/billing-publish',
+    (route) =>
+      route.fulfill({
+        json: {
+          kind: 'jobs',
+          name: job.name,
+          namespace: job.namespace,
+          uid: job.source_uid,
+          generation: job.generation,
+          resource_version: '12',
+          spec_json: '{}',
+          manifest_digest: 'checked-uid',
+          last_request_id: '',
+          last_manifest_digest: '',
+        },
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === '/api/v1/jobs',
+    (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (!query.has('source_uid')) return route.fallback();
+      reads.push(query);
+      return route.fulfill({ json: { items: matches } });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === `/api/v1/jobs/${job.id}`,
+    (route) => route.fulfill({ json: { ...detail, ...job, source_mode: 'kubernetes' } }),
+  );
+  await nav(page, 'Workflows');
+  await page.getByRole('link', { name: 'billing-close', exact: true }).click();
+  await page.getByRole('button', { name: /publish billing-publish/ }).click();
+  const task = page.getByRole('region', { name: 'Selected task', exact: true });
+  const find = task.getByRole('button', { name: 'Find current Job definition', exact: true });
+  const open = task.getByRole('link', { name: 'Open current Job definition', exact: true });
+  await find.click();
+  await expect(task).toContainText(
+    'A matching active Job revision is unavailable for the current definition.',
+  );
+  await expect(open).toHaveCount(0);
+  matches = [job];
+  await find.click();
+  await open.click();
+  await expect(page.getByRole('heading', { name: 'billing-publish', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Definition', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const back = page.getByRole('link', { name: 'Back to Workflow', exact: true });
+  const target = new URL((await back.getAttribute('href'))!, page.url());
+  expect(target.pathname).toBe('/console/workflows/412');
+  expect(target.searchParams.get('task')).toBe('publish');
+  expect(target.searchParams.get('workspace')).toBe(fixtureIdentity.tenant_id);
+  await back.click();
+  await expect(task.getByRole('heading', { name: 'publish', exact: true })).toBeVisible();
+  expect(reads.map((query) => [query.get('namespace'), query.get('source_uid')])).toEqual([
+    ['orbitjob', job.source_uid],
+    ['orbitjob', job.source_uid],
+  ]);
+});
+
 test('Historical workflow steps preserve pinned revision and recover from independent step denial', async ({
   page,
 }) => {
@@ -291,8 +376,154 @@ test('Function history uses UUID detail routing, terminal null timing and limit-
       .filter({ has: page.locator('dt', { hasText: /^Latest attempt duration$/ }) }),
   ).toHaveText('Latest attempt durationNot recorded');
   expect(seen.filter((p) => p.startsWith('/api/v1/instances'))).toEqual([]);
+  await page.getByRole('link', { name: 'Open current function', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Configuration', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const originalInvocation = page.getByRole('link', { name: 'Back to Invocation', exact: true });
+  await expect(originalInvocation).toHaveAttribute(
+    'href',
+    `/console/functions/27/runs/${outcome.run_id}`,
+  );
+  await originalInvocation.click();
+  await expect(page).toHaveURL(new RegExp(`/functions/27/runs/${outcome.run_id}$`));
   await page.getByRole('link', { name: 'Back to Invocations', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'History limit', exact: true })).toHaveText('50');
+});
+
+test('a historical Function shows retained container inputs and preserves the missing-data state', async ({
+  page,
+}) => {
+  await live(page);
+  let retained = true;
+  const path = `/api/v1/functions/27/runs/${outcome.run_id}`;
+  await page.route(
+    (url) => url.pathname === path,
+    (route) =>
+      route.fulfill({
+        json: {
+          ...outcome,
+          ...(retained
+            ? {
+                revision_id: 202,
+                definition_version: 1,
+                recorded_inputs: {
+                  image: 'registry.example.invalid/worker:v1',
+                  command: ['echo'],
+                  args: ['old-input'],
+                },
+              }
+            : {}),
+        },
+      }),
+  );
+  await page.goto(path.replace('/api/v1/', '/console/'));
+  await signIn(page, 'otj_m4_fixture_not_a_real_key');
+  const recorded = page.locator('details[aria-label="Recorded container configuration"]');
+  await recorded.locator('summary').click();
+  await expect(recorded).toContainText('registry.example.invalid/worker:v1');
+  await expect(recorded).toContainText('"echo"');
+  await expect(recorded).toContainText('"old-input"');
+  await expect(recorded).not.toContainText(fn.image);
+  retained = false;
+  await page.reload();
+  await signIn(page, 'otj_m4_fixture_not_a_real_key');
+  await recorded.locator('summary').click();
+  await expect(recorded).toContainText(
+    'Recorded container inputs are unavailable for this invocation.',
+  );
+  await expect(recorded).not.toContainText(fn.image);
+});
+
+test('an invocation opens only its uniquely matched execution Run and can return', async ({
+  page,
+}) => {
+  await live(page);
+  const demo = demoClient();
+  const run = await demo.run('1042');
+  demo.dispose();
+  const matched = { ...run, source_uid: 'function-27', occurrence_key: 'recorded-occurrence' };
+  const invocationPath = `/api/v1/functions/27/runs/${outcome.run_id}`;
+  const reads: URLSearchParams[] = [];
+  let matches = [{ ...matched, occurrence_key: 'another-occurrence' }];
+  let denied = false;
+  await page.route('**/openapi.json', (route) =>
+    route.fulfill({
+      json: {
+        paths: {
+          '/api/v1/instances': {
+            get: {
+              parameters: ['source_uid', 'occurrence_key'].map((name) => ({ name, in: 'query' })),
+            },
+          },
+        },
+      },
+    }),
+  );
+  await page.route(
+    (url) => url.pathname === invocationPath,
+    (route) => route.fulfill({ json: { ...outcome, occurrence_key: matched.occurrence_key } }),
+  );
+  await page.route(
+    (url) => url.pathname === '/api/v1/instances',
+    (route) => {
+      reads.push(new URL(route.request().url()).searchParams);
+      return denied
+        ? route.fulfill({
+            status: 403,
+            json: { error: { code: 'FORBIDDEN', message: 'Run listing denied' } },
+          })
+        : route.fulfill({ json: { items: matches } });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === '/api/v1/instances/1042',
+    (route) => route.fulfill({ json: matched }),
+  );
+  const invocationURL = invocationPath.replace('/api/v1/', '/console/');
+  await page.goto(invocationURL);
+  await signIn(page, 'otj_m4_fixture_not_a_real_key');
+  const find = page.getByRole('button', { name: 'Find execution Run', exact: true });
+  const open = page.getByRole('link', { name: 'Open execution Run #1042', exact: true });
+  const executionFact = page.locator('.fact-pair').filter({
+    has: page.getByText('Execution Run', { exact: true }),
+  });
+  const retry = executionFact.getByRole('button', { name: 'Try again', exact: true });
+  await expect(find).toBeVisible();
+  expect(reads).toHaveLength(0);
+  await find.click();
+  await expect(page.getByText(/Automatic linking is disabled/)).toBeVisible();
+  await expect(open).toHaveCount(0);
+  matches = [matched, { ...matched, id: 1043 }];
+  await retry.click();
+  await expect.poll(() => reads.length).toBe(2);
+  await expect(page.getByText(/Automatic linking is disabled/)).toBeVisible();
+  await expect(open).toHaveCount(0);
+  matches = [];
+  await retry.click();
+  await expect(
+    page.getByText('No matching execution Run was found.', { exact: true }),
+  ).toBeVisible();
+  matches = [matched];
+  await find.click();
+  await open.click();
+  const back = page.getByRole('link', { name: 'Back to Invocation', exact: true });
+  await expect(back).toHaveAttribute('href', invocationURL);
+  await back.click();
+  await expect(page.getByRole('heading', { name: /^Invocation / })).toBeVisible();
+  denied = true;
+  await page.reload();
+  await signIn(page, 'otj_m4_fixture_not_a_real_key');
+  await find.click();
+  await expect(executionFact.getByRole('alert')).toContainText('Run listing denied');
+  await expect(open).toHaveCount(0);
+  expect(reads).toHaveLength(5);
+  for (const query of reads) {
+    expect(query.get('source_uid')).toBe(matched.source_uid);
+    expect(query.get('occurrence_key')).toBe(matched.occurrence_key);
+    expect(query.get('limit')).toBe('2');
+  }
 });
 
 test('Function history denial leaves definition and configuration independently usable', async ({

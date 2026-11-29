@@ -30,7 +30,20 @@ for (const variant of ['recovered', 'unavailable', 'empty'] as const)
         : variant === 'empty'
           ? []
           : null;
-    const outcome = { ...original, attempts, last_attempt: variant === 'recovered' ? 2 : null };
+    const outcome = {
+      ...original,
+      triggered_at: '2026-11-27T07:20:30.000125+08:00',
+      started_at: variant === 'recovered' ? '2026-11-26T23:20:30.299312Z' : original.started_at,
+      finished_at:
+        variant === 'recovered'
+          ? '2026-11-26T23:20:42.925846Z'
+          : variant === 'empty'
+            ? null
+            : '2026-11-26T23:20:00Z',
+      duration_ms: variant === 'recovered' ? 12_626 : original.duration_ms,
+      attempts,
+      last_attempt: variant === 'recovered' ? 2 : null,
+    };
     const reads: number[] = [];
     await page.route('**/api/v1/**', (route) => {
       if (new URL(route.request().url()).pathname.startsWith('/api/v1/auth/'))
@@ -64,6 +77,14 @@ for (const variant of ['recovered', 'unavailable', 'empty'] as const)
     await expect(
       page.getByRole('heading', { name: 'Execution outcome', exact: true }),
     ).toBeVisible();
+    const elapsed = page.locator('.fact-pair').filter({
+      has: page.getByText('Trigger to recorded finish', { exact: true }),
+    });
+    await expect(elapsed.locator('dd')).toHaveText(
+      variant === 'recovered' ? '12,925 ms' : 'Not recorded',
+    );
+    if (variant === 'recovered')
+      await expect(page.getByText('12,626 ms', { exact: true })).toBeVisible();
     const logs = page.locator('details[aria-label="Attempt logs"]');
     await expect(logs).not.toHaveAttribute('open', '');
     await logs.locator(':scope > summary').click();

@@ -1,24 +1,140 @@
-import { useState } from 'react';
-import { Button, Flex, Heading, Table, Text } from '@radix-ui/themes';
+import { Flex, Heading, Table, Text } from '@radix-ui/themes';
+import { useQuery } from '@tanstack/react-query';
 import type { WorkflowRunDetail } from './api/m4';
+import { withCredential } from './credential-requests';
 import { Empty, PhaseBadge } from './components';
 import { Facts, Raw } from './monitoring-ui';
 import { M4Notice } from './m4-ui';
+import { ReadOnlyWorkflowGraph } from './ReadOnlyWorkflowGraph';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { forwardState } from './monitoring-state';
+import { useSession } from './session';
+import { workspaceID } from './workspace';
 
 import {
   hasPinnedGraph,
-  pinnedTaskLayers,
   stepsForTask,
   workflowDecisionReason,
   workflowOutcomeConflict,
 } from './workflow-history-state';
-export function PinnedWorkflowGraph({ run }: { run: WorkflowRunDetail }) {
-  const [selected, setSelected] = useState('');
+const STEP_ACCESS_BATCH_SIZE = 32;
+const MAX_STEP_ACCESS_PROBES = 64;
+
+export function useWorkflowStepAccess(
+  steps: WorkflowRunDetail['steps'] | undefined,
+  enabled: boolean,
+) {
+  const { client, generation, identity, mode, targetTenant } = useSession();
+  const tenant = workspaceID(identity, targetTenant);
+  const group = identity?.group_id || '*';
+  const ids = [...new Set(steps?.map((step) => String(step.id)))]
+    .slice(0, MAX_STEP_ACCESS_PROBES)
+    .sort();
+  return useQuery({
+    queryKey: ['workflow-step-access', generation, tenant, group, ids],
+    enabled: enabled && mode === 'live' && !!client && !!tenant && ids.length > 0,
+    queryFn: async () => {
+      const denied = new Set<string>();
+      for (let start = 0; start < ids.length; start += STEP_ACCESS_BATCH_SIZE) {
+        const batch = ids.slice(start, start + STEP_ACCESS_BATCH_SIZE);
+        const probes = batch.map((id) => ({
+          action: 'instance:Get',
+          resource: `orbitjob:${tenant}:${group}:instance/${id}`,
+        }));
+        const access = await withCredential(client!, () => client!.identity(probes, tenant));
+        for (const [index, probe] of probes.entries()) {
+          if (
+            access.capabilities.some(
+              ({ action, resource, allowed }) =>
+                action === probe.action && resource === probe.resource && !allowed,
+            )
+          ) {
+            denied.add(batch[index]);
+          }
+        }
+      }
+      return denied;
+    },
+  });
+}
+
+export function WorkflowStepLink({
+  id,
+  denied,
+  inGraph = false,
+}: {
+  id: WorkflowRunDetail['steps'][number]['id'];
+  denied: boolean;
+  inGraph?: boolean;
+}) {
+  const location = useLocation();
+  const label = inGraph ? `Step #${id}` : `#${id}`;
+  return denied ? (
+    <>
+      {label}{' '}
+      <Text size="1" color="gray">
+        Run read access required
+      </Text>
+    </>
+  ) : (
+    <Link
+      className="record-link"
+      to={`/runs/${id}`}
+      state={forwardState(location)}
+      aria-label={inGraph ? `Step #${id} logs and attempts` : undefined}
+    >
+      {label}
+    </Link>
+  );
+}
+
+export function PinnedWorkflowGraph({
+  run,
+  deniedStepIds,
+}: {
+  run: WorkflowRunDetail;
+  deniedStepIds: ReadonlySet<string> | undefined;
+}) {
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const selected = params.get('task');
   const tasks = hasPinnedGraph(run) ? run.tasks! : [];
-  const task = tasks.find((candidate) => candidate.name === selected) ?? tasks[0];
+  const pinnedTaskNames = new Set(tasks.map(({ name }) => name));
+  const task =
+    tasks.find((candidate) => candidate.name === selected) ??
+    tasks.find((candidate) => {
+      const step = stepsForTask(run, candidate.name).at(-1);
+      return (
+        Boolean(step && ['Failed', 'ExecutionUnknown', 'CancelUnknown'].includes(step.phase)) ||
+        run.task_decisions?.[candidate.name]?.reason === 'missing_job_reference'
+      );
+    }) ??
+    tasks[0];
   const steps = task ? stepsForTask(run, task.name) : [];
   const decision = task ? run.task_decisions?.[task.name] : undefined;
+  const snapshot = task && run.snapshot_version === 1 ? run.task_snapshots?.[task.name] : undefined;
+  const jobRevision =
+    snapshot?.source_uid && snapshot.name === task?.job_ref ? snapshot.revision_id : undefined;
   const decisions = Object.entries(run.task_decisions ?? {});
+  function taskSelection(name: string) {
+    const next = new URLSearchParams(params);
+    next.set('task', name);
+    return next;
+  }
+  function selectTask(name: string) {
+    setParams(taskSelection(name), {
+      replace: true,
+      state: location.state,
+      preventScrollReset: true,
+    });
+  }
+  function recordedOutcome(name: string, includeSkipReason = false) {
+    const skipped = run.task_decisions?.[name];
+    if (skipped?.skipped)
+      return includeSkipReason ? `Skipped (${workflowDecisionReason(skipped.reason)})` : 'Skipped';
+    const step = stepsForTask(run, name).at(-1);
+    return step ? <PhaseBadge phase={step.phase} /> : 'No recorded step';
+  }
   return (
     <section aria-label="Pinned workflow history">
       <Flex gap="3" wrap="wrap" align="center">
@@ -54,42 +170,13 @@ export function PinnedWorkflowGraph({ run }: { run: WorkflowRunDetail }) {
         </Empty>
       ) : (
         <div className="m4-task-workspace">
-          <div className="m4-dag" role="group" aria-label="Pinned revision tasks">
-            {pinnedTaskLayers(tasks).map((layer, index) => (
-              <div className="m4-dag-stage" key={index}>
-                {layer.map((node) => {
-                  const recorded = stepsForTask(run, node.name);
-                  const skipped = run.task_decisions?.[node.name];
-                  return (
-                    <Button
-                      key={node.name}
-                      color="gray"
-                      variant="outline"
-                      size="2"
-                      className="m4-task"
-                      aria-pressed={task.name === node.name}
-                      onClick={() => setSelected(node.name)}
-                    >
-                      <span className="m4-task-name">{node.name}</span>
-                      <span>{node.job_ref}</span>
-                      <span>
-                        {node.depends_on.length
-                          ? `After ${node.depends_on.join(', ')}`
-                          : 'No dependencies'}
-                      </span>
-                      <span>
-                        {skipped?.skipped
-                          ? `Skipped (${workflowDecisionReason(skipped.reason)})`
-                          : recorded.length
-                            ? recorded.map((step) => step.phase).join(', ')
-                            : 'No recorded step'}
-                      </span>
-                    </Button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
+          <ReadOnlyWorkflowGraph
+            tasks={tasks}
+            selected={task.name}
+            onSelect={selectTask}
+            label="Pinned revision tasks"
+            outcome={recordedOutcome}
+          />
           <section className="m4-task-detail" aria-label="Selected pinned task">
             <Heading as="h3" size="3" weight="medium">
               {task.name}
@@ -97,7 +184,45 @@ export function PinnedWorkflowGraph({ run }: { run: WorkflowRunDetail }) {
             <Facts
               rows={[
                 ['Referenced Job', <code>{task.job_ref}</code>],
-                ['Dependencies', task.depends_on.join(', ') || 'None'],
+                ['Pinned Job revision', jobRevision === undefined ? null : `#${jobRevision}`],
+                [
+                  'Dependencies',
+                  task.depends_on.length ? (
+                    <ul className="m4-container-entries">
+                      {task.depends_on.map((name) => (
+                        <Flex
+                          asChild
+                          key={name}
+                          gap="2"
+                          justify="between"
+                          align="center"
+                          wrap="wrap"
+                        >
+                          <li>
+                            {pinnedTaskNames.has(name) ? (
+                              <Link
+                                className="record-link"
+                                to={{ search: `?${taskSelection(name)}` }}
+                                state={location.state}
+                                replace
+                                preventScrollReset
+                              >
+                                {name}
+                              </Link>
+                            ) : (
+                              <span>{name}</span>
+                            )}
+                            <Text size="1" color="gray">
+                              {recordedOutcome(name, true)}
+                            </Text>
+                          </li>
+                        </Flex>
+                      ))}
+                    </ul>
+                  ) : (
+                    'None'
+                  ),
+                ],
                 [
                   'Recorded decision',
                   decision
@@ -112,7 +237,18 @@ export function PinnedWorkflowGraph({ run }: { run: WorkflowRunDetail }) {
                     <ul className="m4-container-entries">
                       {steps.map((step) => (
                         <li key={String(step.id)}>
-                          Step #{step.id} <PhaseBadge phase={step.phase} />
+                          <WorkflowStepLink
+                            id={step.id}
+                            denied={deniedStepIds?.has(String(step.id)) ?? false}
+                            inGraph
+                          />{' '}
+                          <PhaseBadge phase={step.phase} />
+                          {step.attempt > 0 && (
+                            <>
+                              {' '}
+                              · {step.attempt} {step.attempt === 1 ? 'attempt' : 'attempts'}
+                            </>
+                          )}
                         </li>
                       ))}
                     </ul>

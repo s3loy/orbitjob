@@ -1,6 +1,7 @@
 import { SourceControlPanel } from '../SourceControlPanel';
 import { forwardState, returnState, useBack } from '../monitoring-state';
-import { Flex, Heading, Select, Table, Tabs, Text, TextField } from '@radix-ui/themes';
+import { useState } from 'react';
+import { Button, Flex, Heading, Select, Table, Tabs, Text, TextField } from '@radix-ui/themes';
 import { Search } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
@@ -11,11 +12,19 @@ import { Back, BudgetView, Facts, Raw, Refresh, ResourceActions, State } from '.
 import { MonitoringCreate } from './MonitoringCreate';
 import { MonitoringReceipts } from '../MonitoringReceipts';
 import { MonitoringSourceLink } from '../MonitoringSourceLink';
+import { CopyWorkspaceLink, SharedWorkspaceLink, WorkspaceLinkGuard } from '../SharedWorkspaceLink';
+import { WorkspaceReference } from '../WorkspaceReference';
+import { workspaceID } from '../workspace';
+import { HistoryWindow } from '../HistoryWindow';
+import { queryWindow } from '../api/query-window';
 import { when } from '../format';
-import type { Resource } from '../api/monitoring';
+import type { Budget, Resource } from '../api/monitoring';
 import { APIError } from '../api/transport';
 import { useAdministrationAuthenticationError } from '../administration-state';
+import { useCollectionCreateAccess } from '../collection-create-access';
 import { withCredential } from '../credential-requests';
+import { budgetReasonLabel, burnRateLabel, burnRateReportingLimit } from '../monitoring-budget';
+import { copyText } from '../clipboard';
 import '../monitoring.css';
 
 function windowLabel(type: string, duration: string) {
@@ -25,14 +34,79 @@ function windowLabel(type: string, duration: string) {
       ? 'Calendar quarter'
       : `${duration} rolling`;
 }
+function monitoringLabel(value: string) {
+  if (value === 'http_health') return 'HTTP health';
+  return (value[0]?.toUpperCase() ?? '') + value.slice(1).replaceAll('_', ' ');
+}
+
+function recordedID(params: URLSearchParams, name: string) {
+  const value = params.get(name) ?? '';
+  return /^[1-9]\d{0,18}$/.test(value) ? value : '';
+}
+
+const durationComparisons = new Map([
+  ['==', 'equal to'],
+  ['!=', 'different from'],
+  ['<', 'under'],
+  ['<=', 'at most'],
+  ['>', 'over'],
+  ['>=', 'at least'],
+]);
+
+function indicatorRule(criteria: Record<string, unknown>, type: string) {
+  const keys = Object.keys(criteria);
+  if (!keys.length) {
+    if (type === 'availability') return 'Successful runs';
+    if (type === 'custom') return 'All recorded outcomes';
+    return;
+  }
+  if (keys.some((key) => key !== 'status' && key !== 'duration_ms')) return;
+  const status = criteria.status;
+  if ('status' in criteria && status !== 'success' && status !== 'failed') return;
+  const outcome =
+    status === 'success' ? 'Successful runs' : status === 'failed' ? 'Failed runs' : 'Runs';
+  if (!('duration_ms' in criteria)) return outcome;
+  const duration = criteria.duration_ms;
+  const condition = typeof duration === 'number' ? { op: '==', value: duration } : duration;
+  if (
+    !condition ||
+    typeof condition !== 'object' ||
+    !('op' in condition) ||
+    !('value' in condition)
+  )
+    return;
+  const { op, value } = condition;
+  if (typeof op !== 'string' || typeof value !== 'number' || !Number.isFinite(value) || value < 0)
+    return;
+  const comparison = durationComparisons.get(op);
+  if (comparison) return `${outcome} with recorded duration ${comparison} ${value} ms`;
+}
+
 export function MonitoringList({ resource }: { resource: Resource | 'slo-alerts' }) {
-  const { client, generation } = useSession();
+  const session = useSession();
+  const { client, generation } = session;
   const rejected = useAdministrationAuthenticationError(client);
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const offset = pageOffset(params);
   const limit = pageLimit(params);
   const search = params.get('search') ?? '';
+  const groups = resource === 'checks' ? params.getAll('resource_group_id') : [];
+  const group = groups[0];
+  const badGroup =
+    groups.length > 1 || (group !== undefined && !/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(group));
+  const groupUnavailable = group !== undefined && session.mode === 'demo';
+  const workspaceIDs = group ? params.getAll('workspace') : [];
+  const sharedWorkspace =
+    workspaceIDs.length === 1
+      ? session.account?.workspaces.find((entry) => entry.id === workspaceIDs[0])
+      : undefined;
+  const needsWorkspace =
+    workspaceIDs.length > 0 &&
+    (!sharedWorkspace ||
+      sharedWorkspace.id !== workspaceID(session.identity, session.targetTenant));
+  const checkCreation = useCollectionCreateAccess('check', resource === 'checks' && !group);
+  const checkCreateAvailable = !checkCreation.checking && checkCreation.allowed !== false;
   const supportedStatuses =
     resource === 'checks'
       ? ['active', 'paused']
@@ -42,30 +116,36 @@ export function MonitoringList({ resource }: { resource: Resource | 'slo-alerts'
   const status = supportedStatuses.includes(params.get('status') ?? '')
     ? params.get('status')!
     : '';
-  const filter = { limit, offset, status, ...(resource !== 'slo-alerts' ? { search } : {}) };
+  const filter = {
+    limit,
+    offset,
+    status,
+    ...(resource !== 'slo-alerts' ? { search } : {}),
+    ...(group ? { resource_group_id: group } : {}),
+  };
   const query = useQuery({
     queryKey: ['monitoring', generation, resource, filter],
-    enabled: !rejected,
+    enabled: !rejected && !badGroup && !groupUnavailable && !needsWorkspace,
     queryFn: () =>
       withCredential(client!, async () => {
         if (resource === 'checks')
           return (await client!.checks(filter)).map((i) => ({
             id: i.id,
             name: i.name,
-            type: i.check_type.replaceAll('_', ' '),
+            type: '',
             state: i.status,
             detail: i.status === 'active' && i.next_run_at ? when(i.next_run_at) : 'Not scheduled',
-            extra: i.schedule_type,
+            extra: monitoringLabel(i.schedule_type),
             reference: null,
           }));
         if (resource === 'slis')
           return (await client!.slis(filter)).map((i) => ({
             id: i.id,
             name: i.name,
-            type: i.sli_type,
+            type: monitoringLabel(i.sli_type),
             state: '',
-            detail: i.source_type,
-            extra: i.aggregation,
+            detail: monitoringLabel(i.source_type),
+            extra: monitoringLabel(i.aggregation),
             reference: null,
           }));
         if (resource === 'slos')
@@ -81,10 +161,10 @@ export function MonitoringList({ resource }: { resource: Resource | 'slo-alerts'
         return (await client!.alerts(filter)).map((i) => ({
           id: i.id,
           name: `Alert #${i.id}`,
-          type: i.alert_type.replaceAll('_', ' '),
+          type: monitoringLabel(i.alert_type),
           state: i.status,
           detail: when(i.triggered_at),
-          extra: `${i.burn_rate}×`,
+          extra: burnRateLabel(i.burn_rate),
           reference: { to: `/slos/${i.slo_id}`, name: `SLO #${i.slo_id}` },
         }));
       }),
@@ -105,6 +185,22 @@ export function MonitoringList({ resource }: { resource: Resource | 'slo-alerts'
     }
     setParams(next, { replace: true, state: location.state });
   }
+  if (badGroup || groupUnavailable)
+    return (
+      <>
+        <PageHeading title="Checks" />
+        <ErrorState
+          error={
+            new Error(
+              groupUnavailable
+                ? 'Open a resource group link in its installation.'
+                : 'The Checks link has an invalid resource group ID.',
+            )
+          }
+        />
+      </>
+    );
+  if (needsWorkspace) return <SharedWorkspaceLink subject="Checks" target={sharedWorkspace} />;
   return (
     <>
       <PageHeading
@@ -120,21 +216,29 @@ export function MonitoringList({ resource }: { resource: Resource | 'slo-alerts'
         action={
           <Flex gap="2">
             <Refresh run={() => query.refetch()} busy={query.isFetching || !!rejected} />
-            {resource !== 'slo-alerts' && (
-              <MonitoringCreate
-                resource={resource}
-                authorizationError={
-                  rejected ??
-                  (query.error instanceof APIError && query.error.status === 401
-                    ? query.error
-                    : undefined)
-                }
-              />
-            )}
+            {resource !== 'slo-alerts' &&
+              !group &&
+              (resource !== 'checks' || checkCreateAvailable) && (
+                <MonitoringCreate
+                  resource={resource}
+                  authorizationError={
+                    rejected ??
+                    (query.error instanceof APIError && query.error.status === 401
+                      ? query.error
+                      : undefined)
+                  }
+                />
+              )}
           </Flex>
         }
       />
       {resource !== 'slo-alerts' && <MonitoringReceipts resource={resource} />}
+      {group && (
+        <Flex gap="2" align="center" wrap="wrap">
+          <Text size="2">Resource group</Text>
+          <WorkspaceReference value={group} label="Resource group ID" />
+        </Flex>
+      )}
       {resource !== 'checks' && (
         <nav className="module-tabs monitoring-tabs" aria-label="SLO sections">
           {[
@@ -212,10 +316,12 @@ export function MonitoringList({ resource }: { resource: Resource | 'slo-alerts'
                 ? 'Return to an earlier page.'
                 : resource === 'slo-alerts'
                   ? 'Alerts appear when an objective exceeds its burn threshold.'
-                  : 'Use New to create the first record.'}
+                  : group
+                    ? 'There are no checks in this resource group.'
+                    : 'Use New to create the first record.'}
         </Empty>
       ) : (
-        <Table.Root className="ledger-table monitoring-table" size="1">
+        <Table.Root className="ledger-table monitoring-table monitoring-records" size="1">
           <Table.Header>
             <Table.Row>
               <Table.ColumnHeaderCell className="monitor-name">
@@ -227,7 +333,9 @@ export function MonitoringList({ resource }: { resource: Resource | 'slo-alerts'
                       ? 'Indicator'
                       : 'Alert'}
               </Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell
+                className={resource === 'slos' ? 'monitoring-number' : undefined}
+              >
                 {resource === 'checks' ? 'Scheduling' : resource === 'slos' ? 'Target' : 'Type'}
               </Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>
@@ -247,7 +355,9 @@ export function MonitoringList({ resource }: { resource: Resource | 'slo-alerts'
                       : 'Triggered'}
               </Table.ColumnHeaderCell>
               {resource === 'slo-alerts' && (
-                <Table.ColumnHeaderCell>Burn at trigger</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell className="monitoring-number">
+                  Burn at trigger
+                </Table.ColumnHeaderCell>
               )}
               {(resource === 'slo-alerts' || resource === 'slos') && (
                 <Table.ColumnHeaderCell className="hide-mobile">
@@ -267,15 +377,18 @@ export function MonitoringList({ resource }: { resource: Resource | 'slo-alerts'
                   >
                     {i.name}
                   </Link>
+                  <span className="monitoring-row-meta">{i.detail}</span>
                 </Table.RowHeaderCell>
-                <Table.Cell>
+                <Table.Cell className={resource === 'slos' ? 'monitoring-number' : undefined}>
                   {resource === 'checks' ? <State value={i.state} /> : i.type}
                 </Table.Cell>
                 <Table.Cell>
                   {resource === 'checks' ? i.extra : i.state ? <State value={i.state} /> : i.extra}
                 </Table.Cell>
                 <Table.Cell className="hide-mobile">{i.detail}</Table.Cell>
-                {resource === 'slo-alerts' && <Table.Cell>{i.extra}</Table.Cell>}
+                {resource === 'slo-alerts' && (
+                  <Table.Cell className="monitoring-number">{i.extra}</Table.Cell>
+                )}
                 {i.reference && (
                   <Table.Cell className="hide-mobile">
                     <Link
@@ -317,16 +430,72 @@ export function CheckView() {
   const status = ['pending', 'running', 'success', 'failed'].includes(params.get('status') ?? '')
     ? params.get('status')!
     : '';
+  const alertID = recordedID(params, 'alert_id');
+  const objectiveID = recordedID(params, 'alert_slo_id');
+  const indicatorID = recordedID(params, 'alert_sli_id');
+  const hasRange = params.has('created_from') || params.has('created_before');
+  const rangeSupport = useQuery({
+    queryKey: ['monitoring', generation, 'check-result-window'],
+    queryFn: () => withCredential(client!, () => client!.supportsCheckResultWindow()),
+    enabled: !rejected && tab === 'results',
+    retry: false,
+  });
+  const range = rangeSupport.data === true && !rangeSupport.isError ? queryWindow(params) : {};
   const query = useQuery({
     queryKey: ['monitoring', generation, 'check', id],
     queryFn: () => withCredential(client!, () => client!.check(id)),
     enabled: !rejected,
   });
-  const results = useQuery({
-    queryKey: ['monitoring', generation, 'check-results', id, limit, offset, status],
+  const alertContext = useQuery({
+    queryKey: [
+      'monitoring',
+      generation,
+      'check-alert-context',
+      id,
+      alertID,
+      objectiveID,
+      indicatorID,
+    ],
+    enabled:
+      !rejected &&
+      !query.error &&
+      String(query.data?.id) === id &&
+      Boolean(alertID && objectiveID && indicatorID) &&
+      tab === 'results',
+    retry: false,
+    staleTime: 0,
     queryFn: () =>
-      withCredential(client!, () => client!.checkResults({ check_id: id, limit, offset, status })),
-    enabled: !rejected && Boolean(query.data) && tab === 'results',
+      withCredential(client!, async () => {
+        const alert = await client!.alert(alertID);
+        if (String(alert.id) !== alertID || String(alert.slo_id) !== objectiveID) return null;
+        const objective = await client!.slo(objectiveID);
+        if (String(objective.id) !== objectiveID || String(objective.sli_id) !== indicatorID)
+          return null;
+        const indicator = await client!.sli(indicatorID);
+        return String(indicator.id) === indicatorID &&
+          indicator.source_config.source_uid === `check-${id}`
+          ? alert
+          : null;
+      }),
+  });
+  const linkedAlert = alertContext.error || alertContext.isFetching ? undefined : alertContext.data;
+  const resultFilter = {
+    check_id: id,
+    limit,
+    offset,
+    status,
+    created_from: range.created_from,
+    created_before: range.created_before,
+  };
+  const results = useQuery({
+    queryKey: ['monitoring', generation, 'check-results', resultFilter],
+    queryFn: () => withCredential(client!, () => client!.checkResults(resultFilter)),
+    enabled:
+      !rejected &&
+      Boolean(query.data) &&
+      tab === 'results' &&
+      !range.error &&
+      (!hasRange || !rangeSupport.isPending),
   });
   if (rejected)
     return (
@@ -346,6 +515,36 @@ export function CheckView() {
       </>
     );
   const item = query.data;
+  const nextScheduled =
+    item.status === 'active' && item.next_run_at !== '0001-01-01T00:00:00Z'
+      ? item.next_run_at
+      : undefined;
+  const resultsFiltered = Boolean(status || range.created_from || range.created_before);
+  function changeResultStatus(value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set('status', value);
+    else next.delete('status');
+    next.delete('page');
+    next.delete('offset');
+    setParams(next, { state: location.state });
+  }
+  const resultStatus = (
+    <Select.Root
+      size="1"
+      value={status || '__all__'}
+      onValueChange={(value) => changeResultStatus(value === '__all__' ? '' : value)}
+    >
+      <Select.Trigger aria-label="Result status" />
+      <Select.Content>
+        <Select.Item value="__all__">All results</Select.Item>
+        {['pending', 'running', 'success', 'failed'].map((s) => (
+          <Select.Item value={s} key={s}>
+            {s[0].toUpperCase() + s.slice(1)}
+          </Select.Item>
+        ))}
+      </Select.Content>
+    </Select.Root>
+  );
   return (
     <>
       <MonitoringReceipts resource="checks" id={id} />
@@ -365,7 +564,8 @@ export function CheckView() {
             <Refresh
               run={() => {
                 void query.refetch();
-                if (tab === 'results') void results.refetch();
+                if (results.isEnabled) void results.refetch();
+                if (alertContext.isEnabled) void alertContext.refetch();
               }}
             />
             <ResourceActions
@@ -380,7 +580,7 @@ export function CheckView() {
       />
       <SourceControlPanel kind="checks" id={String(item.id)} />
       <Tabs.Root
-        className="job-tabs"
+        className="job-tabs monitoring-detail-tabs"
         value={tab}
         onValueChange={(v) => {
           const p = new URLSearchParams(params);
@@ -393,47 +593,92 @@ export function CheckView() {
           <Tabs.Trigger value="configuration">Configuration</Tabs.Trigger>
         </Tabs.List>
         <Tabs.Content className="tab-content" value="results">
-          <Flex align="center" mb="3">
-            <Select.Root
-              size="1"
-              value={status || '__all__'}
-              onValueChange={(v) => {
-                const p = new URLSearchParams(params);
-                p.set('status', v === '__all__' ? '' : v);
-                p.delete('page');
-                setParams(p, { state: location.state });
-              }}
-            >
-              <Select.Trigger aria-label="Result status" />
-              <Select.Content>
-                <Select.Item value="__all__">All results</Select.Item>
-                {['pending', 'running', 'success', 'failed'].map((s) => (
-                  <Select.Item value={s} key={s}>
-                    {s[0].toUpperCase() + s.slice(1)}
-                  </Select.Item>
-                ))}
-              </Select.Content>
-            </Select.Root>
-          </Flex>
-          {results.isPending ? (
+          <Text as="p" size="2" color="gray" mb="3" role="status" aria-label="Check schedule">
+            {nextScheduled ? (
+              <>
+                <Text weight="medium">Next scheduled</Text>{' '}
+                <time dateTime={nextScheduled}>{when(nextScheduled, 'UTC')}</time>. Refresh to check
+                for recorded results.
+              </>
+            ) : item.status === 'paused' ? (
+              'Schedule paused.'
+            ) : (
+              'Next scheduled time not recorded.'
+            )}
+          </Text>
+          {linkedAlert && (
+            <section className="operation-notice" aria-label="Alert investigation">
+              Alert #{linkedAlert.id} triggered at{' '}
+              <time dateTime={linkedAlert.triggered_at}>{linkedAlert.triggered_at}</time>.
+              {rangeSupport.data === true && !rangeSupport.isError
+                ? ' Choose a recorded-time range to review nearby results from the objective’s current Check.'
+                : ' Review nearby results from the objective’s current Check.'}{' '}
+              The alert records an aggregate burn rate.
+            </section>
+          )}
+          {rangeSupport.data === true && !rangeSupport.isError ? (
+            <HistoryWindow
+              params={params}
+              change={(p) => setParams(p, { state: location.state })}
+              timestamp="Recorded time"
+              leading={resultStatus}
+            />
+          ) : (
+            <>
+              <Flex align="center" mb="3">
+                {resultStatus}
+              </Flex>
+              {hasRange && !rangeSupport.isPending && (
+                <div className="operation-notice" role="status">
+                  Recorded-time filtering is unavailable on this installation. The results below use
+                  the selected status and no time limits.
+                </div>
+              )}
+            </>
+          )}
+          {range.error ? (
+            <Empty title="Check the recorded time range">{range.error}</Empty>
+          ) : results.isPending ? (
             <Loading />
           ) : results.error ? (
             <ErrorState error={results.error} retry={() => void results.refetch()} />
           ) : (
             <>
               {!results.data.length ? (
-                <Empty title="No recorded results">
-                  Wait for a scheduled execution, then refresh.
+                <Empty title={resultsFiltered ? 'No matching results' : 'No recorded results'}>
+                  {resultsFiltered
+                    ? 'Change the selected filters to review other results.'
+                    : item.status === 'active'
+                      ? 'Wait for a scheduled execution, then refresh.'
+                      : item.status === 'paused'
+                        ? 'The schedule is paused.'
+                        : 'Refresh to check for newly recorded results.'}
+                  {status && (
+                    <>
+                      {' '}
+                      <Button
+                        size="1"
+                        variant="ghost"
+                        color="blue"
+                        ml="2"
+                        onClick={() => changeResultStatus('')}
+                      >
+                        Clear status filter
+                      </Button>
+                    </>
+                  )}
                 </Empty>
               ) : (
-                <Table.Root className="ledger-table" size="1">
+                <Table.Root className="ledger-table monitoring-records" size="1">
                   <Table.Header>
                     <Table.Row>
                       <Table.ColumnHeaderCell>Result</Table.ColumnHeaderCell>
                       <Table.ColumnHeaderCell>State</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell>Duration</Table.ColumnHeaderCell>
+                      <Table.ColumnHeaderCell className="monitoring-number">
+                        Duration
+                      </Table.ColumnHeaderCell>
                       <Table.ColumnHeaderCell className="hide-mobile">
-                        Recorded
+                        Recorded (UTC)
                       </Table.ColumnHeaderCell>
                     </Table.Row>
                   </Table.Header>
@@ -448,14 +693,15 @@ export function CheckView() {
                           >
                             #{r.id}
                           </Link>
+                          <span className="monitoring-row-meta">{when(r.created_at, 'UTC')}</span>
                         </Table.RowHeaderCell>
                         <Table.Cell>
                           <State value={r.status} />
                         </Table.Cell>
-                        <Table.Cell>
+                        <Table.Cell className="monitoring-number">
                           {r.duration_ms == null ? 'Not recorded' : `${r.duration_ms} ms`}
                         </Table.Cell>
-                        <Table.Cell className="hide-mobile">{when(r.created_at)}</Table.Cell>
+                        <Table.Cell className="hide-mobile">{when(r.created_at, 'UTC')}</Table.Cell>
                       </Table.Row>
                     ))}
                   </Table.Body>
@@ -478,7 +724,7 @@ export function CheckView() {
                 ...(item.description
                   ? ([['Description', item.description]] as [string, string][])
                   : []),
-                ['Check type', item.check_type.replaceAll('_', ' ')],
+                ['Check type', monitoringLabel(item.check_type)],
                 ['URL', String(item.check_config.url ?? 'Not recorded')],
                 ['Method', String(item.check_config.method ?? 'GET')],
                 ['Expected status', String(item.check_config.expected_status ?? 200)],
@@ -527,9 +773,18 @@ export function CheckView() {
   );
 }
 export function CheckResultView() {
+  return (
+    <WorkspaceLinkGuard subject="Check result">
+      <CheckResultDetail />
+    </WorkspaceLinkGuard>
+  );
+}
+
+function CheckResultDetail() {
   const location = useLocation();
   const { id = '' } = useParams();
-  const { client, generation } = useSession();
+  const { client, generation, account, identity, targetTenant } = useSession();
+  const [copiedRun, setCopiedRun] = useState<{ id: string; copied: boolean }>();
   const rejected = useAdministrationAuthenticationError(client);
   const query = useQuery({
     queryKey: ['monitoring', generation, 'result', id],
@@ -537,10 +792,11 @@ export function CheckResultView() {
     enabled: !rejected,
   });
   const back = useBack(query.data ? `/checks/${query.data.check_id}` : '/checks');
+  const backLabel = back.startsWith('/runs/') ? 'Back to Run' : 'Back to Check results';
   if (rejected)
     return (
       <>
-        <Back to={back}>Back to Check results</Back>
+        <Back to={back}>{backLabel}</Back>
         <ErrorState error={rejected} />
       </>
     );
@@ -548,19 +804,26 @@ export function CheckResultView() {
   if (query.error)
     return (
       <>
-        <Back to={back}>Back to Check results</Back>
+        <Back to={back}>{backLabel}</Back>
         <ErrorState error={query.error} retry={() => void query.refetch()} />
       </>
     );
   const item = query.data;
+  const schedule = item.scheduled_at === '0001-01-01T00:00:00Z' ? '' : item.scheduled_at;
+  const activeWorkspace = workspaceID(identity, targetTenant);
+  const workspace = account?.workspaces.find(
+    (entry) => entry.id === activeWorkspace && entry.id === item.tenant_id,
+  );
+  const executionPath = item.execution_run_id ? `/runs/${item.execution_run_id}` : '';
   return (
     <>
-      <Back to={back}>Back to Check results</Back>
+      <Back to={back}>{backLabel}</Back>
       <PageHeading
         title={`Result #${item.id}`}
         action={
-          <Flex align="center" gap="3">
+          <Flex align="center" gap="3" wrap="wrap">
             <State value={item.status} />
+            {workspace && <CopyWorkspaceLink workspace={workspace.id} subject="Check result" />}
             <Refresh run={() => query.refetch()} busy={query.isFetching} />
           </Flex>
         }
@@ -586,13 +849,61 @@ export function CheckResultView() {
                 Check #{item.check_id}
               </Link>,
             ],
-            ['Scheduled', when(item.scheduled_at)],
-            ['Started', item.started_at ? when(item.started_at) : 'Not recorded'],
-            ['Finished', item.finished_at ? when(item.finished_at) : 'Not recorded'],
+            [
+              'Execution run ID',
+              item.run_id ? (
+                <>
+                  <Flex align="center" gap="3" wrap="wrap">
+                    <code>{item.run_id}</code>
+                    <Button
+                      type="button"
+                      size="1"
+                      color="gray"
+                      variant="ghost"
+                      aria-label="Copy execution run ID"
+                      onClick={() =>
+                        void copyText(item.run_id).then((copied) =>
+                          setCopiedRun({ id: item.run_id, copied }),
+                        )
+                      }
+                    >
+                      Copy ID
+                    </Button>
+                  </Flex>
+                  {copiedRun?.id === item.run_id && (
+                    <Text as="p" size="1" role="status">
+                      {copiedRun.copied
+                        ? 'Execution run ID copied.'
+                        : 'Select the execution run ID above and copy it.'}
+                    </Text>
+                  )}
+                </>
+              ) : null,
+            ],
+            ['Scheduled', when(schedule, 'UTC')],
+            ['Started', when(item.started_at, 'UTC')],
+            ['Finished', when(item.finished_at, 'UTC')],
+            ['Recorded', when(item.created_at, 'UTC')],
             ['Duration', item.duration_ms == null ? 'Not recorded' : `${item.duration_ms} ms`],
             ['Severity', item.severity || 'Not recorded'],
           ]}
         />
+        {item.recorded_probe && (
+          <section className="attempt-evidence" aria-label="Recorded HTTP probe">
+            <Heading as="h2" size="3">
+              Recorded HTTP probe
+            </Heading>
+            <Facts
+              rows={[
+                ['Check version', String(item.recorded_probe.check_version)],
+                ['Probe revision', `#${item.recorded_probe.revision_id}`],
+                ['Method', item.recorded_probe.method],
+                ['Expected HTTP status', String(item.recorded_probe.expected_status)],
+                ['Timeout', `${item.recorded_probe.timeout_seconds} s`],
+              ]}
+            />
+          </section>
+        )}
         <section className="attempt-evidence">
           <Text size="2" weight="medium">
             Response and evaluation
@@ -609,6 +920,32 @@ export function CheckResultView() {
           ) : (
             <Text as="p" size="2" color="gray" mt="2">
               No evaluation details recorded.
+            </Text>
+          )}
+          {executionPath && back.split('?')[0] !== executionPath && (
+            <Flex mt="3" direction="column" align="start" gap="1">
+              <Link className="record-link" to={executionPath} state={forwardState(location)}>
+                Open execution Run #{item.execution_run_id}
+              </Link>
+              {item.status === 'failed' && (
+                <Text size="2" color="gray">
+                  Review Execution output and the recorded attempts for the failure evidence.
+                </Text>
+              )}
+            </Flex>
+          )}
+          {item.status === 'failed' && !Object.keys(item.output).length && (
+            <Text as="p" size="2" mt="3">
+              {!item.recorded_probe && 'Recorded probe settings are unavailable. '}
+              For a future probe, verify the expected status and reachability from the workload
+              network.{' '}
+              <Link
+                className="record-link"
+                to={`/checks/${item.check_id}?tab=configuration`}
+                state={forwardState(location)}
+              >
+                Review current check settings
+              </Link>
             </Text>
           )}
         </section>
@@ -629,6 +966,9 @@ export function SLOView() {
   const tab = ['history', 'alerts'].includes(params.get('tab') ?? '')
     ? params.get('tab')!
     : 'budget';
+  const budgetID = recordedID(params, 'budget_id');
+  const selectedBudget = tab === 'history' && params.has('budget_id');
+  const invalidBudget = selectedBudget && !budgetID;
   const query = useQuery({
     queryKey: ['monitoring', generation, 'slo', id],
     queryFn: () => withCredential(client!, () => client!.slo(id)),
@@ -640,10 +980,16 @@ export function SLOView() {
     enabled: !rejected && Boolean(query.data) && tab === 'budget',
   });
   const history = useQuery({
-    queryKey: ['monitoring', generation, 'budgets', id, limit, offset],
-    queryFn: () => withCredential(client!, () => client!.budgets(id, { limit, offset })),
-    enabled: !rejected && Boolean(query.data) && tab === 'history',
+    queryKey: ['monitoring', generation, 'budgets', id, limit, offset, budgetID],
+    queryFn: () =>
+      withCredential(client!, () =>
+        client!.budgets(id, budgetID ? { budget_id: budgetID, limit: 1 } : { limit, offset }),
+      ),
+    enabled: !rejected && Boolean(query.data) && tab === 'history' && !invalidBudget,
   });
+  const historyRows = budgetID
+    ? history.data?.filter((row) => String(row.id) === budgetID)
+    : history.data;
   const alerts = useQuery({
     queryKey: ['monitoring', generation, 'alerts', id, limit, offset],
     queryFn: () => withCredential(client!, () => client!.alerts({ slo_id: id, limit, offset })),
@@ -667,6 +1013,18 @@ export function SLOView() {
       </>
     );
   const item = query.data;
+  const alertID = recordedID(params, 'alert_id');
+  const indicatorSearch = alertID
+    ? new URLSearchParams({ alert_id: alertID, alert_slo_id: String(item.id) }).toString()
+    : '';
+  function budgetHistorySearch(id?: Budget['id']) {
+    const next = new URLSearchParams(params);
+    next.delete('page');
+    next.delete('offset');
+    if (id) next.set('budget_id', String(id));
+    else next.delete('budget_id');
+    return `?${next}`;
+  }
   return (
     <>
       <MonitoringReceipts resource="slos" id={id} />
@@ -674,11 +1032,11 @@ export function SLOView() {
       <PageHeading
         title={item.name}
         action={
-          <Flex align="center" gap="3">
+          <Flex align="center" gap="3" wrap="wrap">
             <State value={item.status} />
             <Link
               className="record-link monitoring-next-action"
-              to={`/slis/${item.sli_id}`}
+              to={{ pathname: `/slis/${item.sli_id}`, search: indicatorSearch }}
               state={forwardState(location)}
             >
               SLI #{item.sli_id}
@@ -687,7 +1045,7 @@ export function SLOView() {
               run={() => {
                 void query.refetch();
                 if (tab === 'budget') void budget.refetch();
-                if (tab === 'history') void history.refetch();
+                if (tab === 'history' && !invalidBudget) void history.refetch();
                 if (tab === 'alerts') void alerts.refetch();
               }}
             />
@@ -702,12 +1060,13 @@ export function SLOView() {
         }
       />
       <Tabs.Root
-        className="job-tabs"
+        className="job-tabs monitoring-detail-tabs"
         value={tab}
         onValueChange={(v) => {
           const p = new URLSearchParams(params);
           p.delete('page');
           p.delete('offset');
+          p.delete('budget_id');
           p.set('tab', v);
           setParams(p, { state: location.state });
         }}
@@ -719,7 +1078,7 @@ export function SLOView() {
             </Tabs.Trigger>
           ))}
         </Tabs.List>
-        <Tabs.Content value="budget" className="tab-content">
+        <Tabs.Content value="budget" className="tab-content monitoring-budget-content">
           {budget.isPending ? (
             <Loading />
           ) : budget.error ? (
@@ -746,58 +1105,107 @@ export function SLOView() {
           </section>
         </Tabs.Content>
         <Tabs.Content value="history" className="tab-content">
-          {history.isPending ? (
+          {selectedBudget && (
+            <Link
+              className="record-link"
+              to={{ search: budgetHistorySearch() }}
+              state={location.state}
+            >
+              Back to budget history
+            </Link>
+          )}
+          {invalidBudget ? (
+            <Empty title="Invalid budget window">Open budget history to select a record.</Empty>
+          ) : history.isPending ? (
             <Loading />
           ) : history.error ? (
-            <ErrorState error={history.error} retry={() => void history.refetch()} />
+            <ErrorState
+              error={history.error}
+              retry={() => void history.refetch()}
+              forbiddenHelp="Budget history requires slo:ListBudgets on this objective in the selected workspace."
+            />
           ) : (
             <>
-              {!history.data.length ? (
+              {selectedBudget && historyRows?.length === 1 && (
+                <Heading as="h2" size="3" weight="medium" mt="3" mb="3">
+                  Budget window #{budgetID}
+                </Heading>
+              )}
+              {!historyRows?.length && selectedBudget ? (
+                <Empty title="Budget window unavailable">
+                  Open budget history to check which windows are available.
+                </Empty>
+              ) : !historyRows?.length ? (
                 <Empty title="No budget history">
                   Recorded windows will appear after evaluation.
                 </Empty>
               ) : (
-                <Table.Root className="ledger-table budget-history" size="1">
+                <Table.Root className="ledger-table budget-history monitoring-records" size="1">
                   <Table.Header>
                     <Table.Row>
-                      {['Window', 'Allowed', 'Consumed', 'Remaining', 'State'].map((h) => (
-                        <Table.ColumnHeaderCell key={h}>{h}</Table.ColumnHeaderCell>
+                      <Table.ColumnHeaderCell>Window</Table.ColumnHeaderCell>
+                      {['Allowed', 'Consumed', 'Remaining'].map((label) => (
+                        <Table.ColumnHeaderCell className="monitoring-number" key={label}>
+                          {label}
+                        </Table.ColumnHeaderCell>
                       ))}
+                      <Table.ColumnHeaderCell>State</Table.ColumnHeaderCell>
                     </Table.Row>
                   </Table.Header>
                   <Table.Body>
-                    {history.data.map((b, index) => (
-                      <Table.Row key={`${b.window_start}:${index}`}>
+                    {historyRows.map((b, index) => (
+                      <Table.Row key={b.id ?? `${b.window_start}:${index}`}>
                         <Table.RowHeaderCell data-label="Window">
                           <Text size="1">
-                            {when(b.window_start)}
+                            {b.id && !selectedBudget ? (
+                              <Link
+                                className="record-link"
+                                to={{ search: budgetHistorySearch(b.id) }}
+                                state={location.state}
+                              >
+                                <time dateTime={b.window_start}>{when(b.window_start, 'UTC')}</time>
+                              </Link>
+                            ) : (
+                              <time dateTime={b.window_start}>{when(b.window_start, 'UTC')}</time>
+                            )}
                             <br />
-                            to {when(b.window_end)}
+                            to <time dateTime={b.window_end}>{when(b.window_end, 'UTC')}</time>
                           </Text>
                         </Table.RowHeaderCell>
-                        <Table.Cell data-label="Allowed">{b.budget_total}</Table.Cell>
-                        <Table.Cell data-label="Consumed">{b.budget_consumed}</Table.Cell>
+                        <Table.Cell data-label="Allowed" className="monitoring-number">
+                          {b.budget_total}
+                        </Table.Cell>
+                        <Table.Cell data-label="Consumed" className="monitoring-number">
+                          {b.budget_consumed}
+                        </Table.Cell>
                         <Table.Cell
                           data-label="Remaining"
-                          className={b.budget_remaining < 0 ? 'failure' : ''}
+                          className={`monitoring-number${b.budget_remaining < 0 ? ' failure' : ''}`}
                         >
                           {b.budget_remaining}
                         </Table.Cell>
                         <Table.Cell data-label="State">
-                          {b.budget_total > 0 ? <State value={b.status} /> : 'Not comparable'}
+                          <State value={b.status} />
+                          {b.status === 'unevaluated' && budgetReasonLabel(b.evaluation_reason) && (
+                            <Text as="p" size="1" color="gray">
+                              {budgetReasonLabel(b.evaluation_reason)}
+                            </Text>
+                          )}
                         </Table.Cell>
                       </Table.Row>
                     ))}
                   </Table.Body>
                 </Table.Root>
               )}
-              <Paging
-                limit={limit}
-                setLimit={(n) => setParams(pageLimitParams(params, n), { state: location.state })}
-                offset={offset}
-                count={history.data.length}
-                setOffset={(n) => setParams(pageParams(params, n), { state: location.state })}
-              />
+              {!selectedBudget && (
+                <Paging
+                  limit={limit}
+                  setLimit={(n) => setParams(pageLimitParams(params, n), { state: location.state })}
+                  offset={offset}
+                  count={historyRows?.length ?? 0}
+                  setOffset={(n) => setParams(pageParams(params, n), { state: location.state })}
+                />
+              )}
             </>
           )}
         </Tabs.Content>
@@ -813,12 +1221,15 @@ export function SLOView() {
                   Alerts are created and resolved by evaluation.
                 </Empty>
               ) : (
-                <Table.Root className="ledger-table" size="1">
+                <Table.Root className="ledger-table monitoring-records" size="1">
                   <Table.Header>
                     <Table.Row>
-                      {['Alert', 'State', 'Burn at trigger', 'Triggered'].map((h) => (
-                        <Table.ColumnHeaderCell key={h}>{h}</Table.ColumnHeaderCell>
-                      ))}
+                      <Table.ColumnHeaderCell>Alert</Table.ColumnHeaderCell>
+                      <Table.ColumnHeaderCell>State</Table.ColumnHeaderCell>
+                      <Table.ColumnHeaderCell className="monitoring-number">
+                        Burn at trigger
+                      </Table.ColumnHeaderCell>
+                      <Table.ColumnHeaderCell>Triggered</Table.ColumnHeaderCell>
                     </Table.Row>
                   </Table.Header>
                   <Table.Body>
@@ -830,13 +1241,15 @@ export function SLOView() {
                             to={`/slo-alerts/${a.id}`}
                             state={forwardState(location)}
                           >
-                            {a.alert_type}
+                            {monitoringLabel(a.alert_type)}
                           </Link>
                         </Table.RowHeaderCell>
                         <Table.Cell>
                           <State value={a.status} />
                         </Table.Cell>
-                        <Table.Cell>{a.burn_rate}×</Table.Cell>
+                        <Table.Cell className="monitoring-number">
+                          {burnRateLabel(a.burn_rate)}
+                        </Table.Cell>
                         <Table.Cell>{when(a.triggered_at)}</Table.Cell>
                       </Table.Row>
                     ))}
@@ -869,7 +1282,7 @@ export function SLOView() {
 }
 export function SLIView() {
   const { id = '' } = useParams();
-  const { client, generation } = useSession();
+  const { client, generation, mode } = useSession();
   const rejected = useAdministrationAuthenticationError(client);
   const back = useBack('/slis');
   const location = useLocation();
@@ -878,6 +1291,7 @@ export function SLIView() {
     queryFn: () => withCredential(client!, () => client!.sli(id)),
     enabled: !rejected,
   });
+  const createObjective = useCollectionCreateAccess('slo', Boolean(query.data));
   if (rejected)
     return (
       <>
@@ -897,6 +1311,18 @@ export function SLIView() {
     );
   const item = query.data;
   const source = item.source_config.source_uid;
+  const rule = indicatorRule(item.good_event_criteria, item.sli_type);
+  const params = new URLSearchParams(location.search);
+  const alertID = recordedID(params, 'alert_id');
+  const objectiveID = recordedID(params, 'alert_slo_id');
+  const checkSearch =
+    alertID && objectiveID
+      ? new URLSearchParams({
+          alert_id: alertID,
+          alert_slo_id: objectiveID,
+          alert_sli_id: String(item.id),
+        }).toString()
+      : '';
   return (
     <>
       <MonitoringReceipts resource="slis" id={id} />
@@ -905,20 +1331,24 @@ export function SLIView() {
         title={item.name}
         action={
           <Flex align="center" gap="3" wrap="wrap">
-            <Link
-              className="text-link monitoring-next-action"
-              to={`/slos?create=1&sli_id=${item.id}`}
-              state={forwardState(location)}
-            >
-              Create objective
-            </Link>
+            {!createObjective.checking && createObjective.allowed !== false && (
+              <Link
+                className="text-link monitoring-next-action"
+                to={`/slos?create=1&sli_id=${item.id}`}
+                state={forwardState(location)}
+              >
+                Create objective
+              </Link>
+            )}
             <Refresh run={() => query.refetch()} busy={query.isFetching} />
-            <ResourceActions
-              resource="slis"
-              item={item}
-              refresh={() => query.refetch()}
-              back={back}
-            />
+            {(mode === 'demo' || item.can_delete === true) && (
+              <ResourceActions
+                resource="slis"
+                item={item}
+                refresh={() => query.refetch()}
+                back={back}
+              />
+            )}
           </Flex>
         }
       />
@@ -928,9 +1358,21 @@ export function SLIView() {
             ...(item.description
               ? ([['Description', item.description]] as [string, string][])
               : []),
-            ['Type', item.sli_type],
-            ['Aggregation', item.aggregation],
-            ['Monitoring source', <MonitoringSourceLink value={source} />],
+            ['Type', monitoringLabel(item.sli_type)],
+            ['Aggregation', monitoringLabel(item.aggregation)],
+            [
+              'Monitoring source',
+              <MonitoringSourceLink value={source} checkSearch={checkSearch} />,
+            ],
+            ...(rule ? ([['Good execution rule', rule]] as [string, string][]) : []),
+            ...(item.active_from
+              ? ([
+                  [
+                    'Measurement starts',
+                    <time dateTime={item.active_from}>{when(item.active_from, 'UTC')}</time>,
+                  ],
+                ] as [string, React.ReactNode][])
+              : []),
           ]}
         />
         <Raw value={item.good_event_criteria} label="Good-event criteria" />
@@ -949,8 +1391,18 @@ export function SLIView() {
   );
 }
 export function AlertView() {
+  return (
+    <WorkspaceLinkGuard subject="Alert">
+      <AlertDetail />
+    </WorkspaceLinkGuard>
+  );
+}
+
+function AlertDetail() {
   const { id = '' } = useParams();
-  const { client, generation } = useSession();
+  const { client, generation, account, identity, targetTenant } = useSession();
+  const activeWorkspace = workspaceID(identity, targetTenant);
+  const workspace = account?.workspaces.find((entry) => entry.id === activeWorkspace);
   const rejected = useAdministrationAuthenticationError(client);
   const back = useBack('/slo-alerts');
   const location = useLocation();
@@ -975,6 +1427,11 @@ export function AlertView() {
       </>
     );
   const item = query.data;
+  const budgetSearch = new URLSearchParams({
+    tab: 'history',
+    budget_id: String(item.budget_id),
+    alert_id: String(item.id),
+  }).toString();
   return (
     <>
       <Back to={back}>Back to Alerts</Back>
@@ -983,6 +1440,7 @@ export function AlertView() {
         action={
           <Flex align="center" gap="3">
             <State value={item.status} />
+            {workspace && <CopyWorkspaceLink workspace={workspace.id} subject="Alert" />}
             <Refresh run={() => query.refetch()} busy={query.isFetching} />
           </Flex>
         }
@@ -990,22 +1448,38 @@ export function AlertView() {
       <section className="monitoring-details" aria-label="Alert details">
         <Facts
           rows={[
-            ['Type', item.alert_type.replaceAll('_', ' ')],
+            ['Type', monitoringLabel(item.alert_type)],
             [
               'Objective',
               <Link
                 className="record-link"
-                to={`/slos/${item.slo_id}`}
+                to={{ pathname: `/slos/${item.slo_id}`, search: `alert_id=${item.id}` }}
                 state={forwardState(location)}
               >
                 SLO #{item.slo_id}
               </Link>,
             ],
-            ['Burn at trigger', `${item.burn_rate}×`],
+            [
+              'Recorded budget',
+              <Link
+                className="record-link"
+                to={{ pathname: `/slos/${item.slo_id}`, search: budgetSearch }}
+                state={forwardState(location)}
+              >
+                Budget window #{item.budget_id}
+              </Link>,
+            ],
+            ['Burn at trigger', burnRateLabel(item.burn_rate)],
             ['Triggered', when(item.triggered_at)],
             ['Resolved', item.resolved_at ? when(item.resolved_at) : 'Not resolved'],
           ]}
         />
+        {item.burn_rate === burnRateReportingLimit && (
+          <Text as="p" size="2" color="gray">
+            Burn at or above the reporting limit uses the same recorded value as failures against
+            zero allowed events.
+          </Text>
+        )}
         <Raw value={item} label="Alert details" />
       </section>
     </>

@@ -54,6 +54,12 @@ export type M4HistoryFilter = {
   created_from?: string;
   created_before?: string;
 };
+type OccurrenceHistoryFilter = M4HistoryFilter & { occurrence_key?: string };
+const workflowRequestStatusSchema = z.object({
+  state: z.string(),
+  blocking_reason: z.string().optional(),
+}) satisfies z.ZodType<S['WorkflowRequestStatus']>;
+export type WorkflowRequestStatus = S['WorkflowRequestStatus'];
 export interface M4Client {
   workflows(filter?: number | M4ListFilter): Promise<Workflow[]>;
   previewWorkflowSchedule(input: {
@@ -62,15 +68,24 @@ export interface M4Client {
     count?: number;
   }): Promise<{ time_zone: string; upcoming: string[] }>;
   workflow(id: string): Promise<WorkflowDetail>;
-  workflowRuns(id: string, filter?: number | M4HistoryFilter): Promise<WorkflowRun[]>;
+  workflowRuns(id: string, filter?: number | OccurrenceHistoryFilter): Promise<WorkflowRun[]>;
+  workflowRunRequest(
+    id: string,
+    occurrence: string,
+  ): Promise<{ items: WorkflowRun[]; request_status?: WorkflowRequestStatus }>;
   workflowRun(id: string, runId: string): Promise<WorkflowRunDetail>;
   triggerWorkflow(id: string, key: string): Promise<M4Receipt>;
   cancelWorkflow(id: string, runId: string): Promise<CancelReceipt>;
   functions(filter?: number | M4ListFilter): Promise<FunctionDefinition[]>;
   functionDefinition(id: string): Promise<FunctionDefinition>;
-  functionRuns(id: string, filter?: number | M4HistoryFilter): Promise<FunctionRun[]>;
+  functionRuns(id: string, filter?: number | OccurrenceHistoryFilter): Promise<FunctionRun[]>;
   functionRun(id: string, runId: string): Promise<FunctionRun>;
-  invokeFunction(id: string, key: string, expectedVersion?: number): Promise<M4Receipt>;
+  invokeFunction(
+    id: string,
+    key: string,
+    expectedVersion?: number,
+    waitSeconds?: number,
+  ): Promise<M4Receipt>;
   createFunction(input: FunctionInput, key: string): Promise<FunctionDefinition>;
   updateFunction(
     id: string,
@@ -196,6 +211,15 @@ export const functionRunSchema = z.object({
   run_id: z.string(),
   occurrence_key: z.string().nullable().optional(),
   function_id: id,
+  revision_id: id.optional(),
+  definition_version: id.optional(),
+  recorded_inputs: z
+    .object({
+      image: z.string(),
+      command: z.array(z.string()),
+      args: z.array(z.string()),
+    })
+    .optional(),
   status: z.string(),
   triggered_at: date,
   started_at: date.nullable().optional(),
@@ -229,7 +253,7 @@ export function m4Client(request: Request, pageSize: number): M4Client {
   const list = async <T>(
     path: string,
     schema: z.ZodType<T>,
-    filter: number | M4ListFilter | M4HistoryFilter = 0,
+    filter: number | M4ListFilter | OccurrenceHistoryFilter = 0,
   ) => {
     const input = typeof filter === 'number' ? { offset: filter } : filter;
     const params = new URLSearchParams({
@@ -241,6 +265,8 @@ export function m4Client(request: Request, pageSize: number): M4Client {
       params.set('created_from', input.created_from);
     if ('created_before' in input && input.created_before)
       params.set('created_before', input.created_before);
+    if ('occurrence_key' in input && input.occurrence_key)
+      params.set('occurrence_key', input.occurrence_key);
     return (await request(`${path}?${params}`, z.object({ items: z.array(schema) }))).items;
   };
   return {
@@ -255,6 +281,14 @@ export function m4Client(request: Request, pageSize: number): M4Client {
     workflows: (offset) => list('/api/v1/workflows', workflowSchema, offset),
     workflow: (id) => request(wf(id), workflowDetailSchema),
     workflowRuns: (id, offset) => list(`${wf(id)}/runs`, workflowRunSchema, offset),
+    workflowRunRequest: (id, occurrence) =>
+      request(
+        `${wf(id)}/runs?${new URLSearchParams({ limit: '2', offset: '0', occurrence_key: occurrence })}`,
+        z.object({
+          items: z.array(workflowRunSchema),
+          request_status: workflowRequestStatusSchema.optional(),
+        }),
+      ),
     workflowRun: (id, runId) => request(`${wf(id)}/runs/${part(runId)}`, workflowRunDetailSchema),
     triggerWorkflow: (id, key) => request(`${wf(id)}/runs`, receiptSchema, 'POST', key),
     cancelWorkflow: (id, runId) =>
@@ -271,12 +305,14 @@ export function m4Client(request: Request, pageSize: number): M4Client {
       ).items;
     },
     functionRun: (id, runId) => request(`${fn(id)}/runs/${part(runId)}`, functionRunSchema),
-    invokeFunction: (id, key, expectedVersion) =>
+    invokeFunction: (id, key, expectedVersion, waitSeconds = 0) =>
       request(
-        `${fn(id)}/invoke?wait_seconds=0${expectedVersion ? `&expected_version=${expectedVersion}` : ''}`,
+        `${fn(id)}/invoke?wait_seconds=${waitSeconds}${expectedVersion ? `&expected_version=${expectedVersion}` : ''}`,
         receiptSchema,
         'POST',
         key,
+        undefined,
+        waitSeconds ? waitSeconds * 1_000 + 15_000 : undefined,
       ),
     createFunction: (input, key) =>
       request('/api/v1/functions', functionSchema, 'POST', key, input),

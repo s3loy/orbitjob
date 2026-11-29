@@ -2,28 +2,60 @@ import './job-run-workspace.css';
 import { AttemptLogs } from './AttemptLogs';
 import { when } from './format';
 import { Box, Button, Flex, Heading, Text, Tooltip } from '@radix-ui/themes';
-import { useState } from 'react';
 import type { RunDetail } from './api/contracts';
 import { PhaseBadge } from './components';
 import { attemptTiming, duration, timelineModel } from './timeline';
-const clock = (value: number) => new Date(value).toLocaleTimeString(undefined, { hour12: false });
+const clock = (value: number) =>
+  new Date(value).toLocaleTimeString(undefined, {
+    hour12: false,
+    timeZone: 'UTC',
+    timeZoneName: 'short',
+  });
 
-export function AttemptTimeline({ run }: { run: RunDetail }) {
+export function AttemptTimeline({
+  run,
+  attempt,
+  onAttempt,
+  onViewArchive,
+  showContainerLogs = true,
+}: {
+  run: RunDetail;
+  attempt: number;
+  onAttempt(number: number): void;
+  onViewArchive?(number: number): void;
+  showContainerLogs?: boolean;
+}) {
   const model = timelineModel(run);
-  const [chosen, setChosen] = useState<number | null>(null);
-  const selected =
-    model.attempts.find((attempt) => attempt.attempt_number === chosen) ?? model.attempts.at(-1);
+  const latest = model.attempts.at(-1);
+  const selected = attempt
+    ? model.attempts.find((record) => record.attempt_number === attempt)
+    : latest;
   if (!selected)
     return (
       <Box id="attempt-diagnostics" className="empty-state" tabIndex={-1}>
         <Heading as="h2" size="3" weight="medium">
-          No attempt recorded yet
+          {attempt ? `Attempt ${attempt} details unavailable` : 'No attempt recorded yet'}
         </Heading>
         <Text as="p" size="2" color="gray" mt="2">
-          Refresh to check whether this run has started an attempt.
+          {attempt
+            ? 'This Attempt is absent from the recorded timeline.'
+            : 'Refresh to check whether this run has started an attempt.'}
         </Text>
+        {attempt > 0 && model.attempts.length > 0 && (
+          <Button variant="outline" size="1" mt="3" onClick={() => onAttempt(0)}>
+            Show latest recorded attempt
+          </Button>
+        )}
       </Box>
     );
+  const recovery =
+    run.phase === 'Succeeded' &&
+    selected.phase === 'Failed' &&
+    latest?.phase === 'Succeeded' &&
+    latest.attempt_number === run.attempt &&
+    latest.attempt_number > selected.attempt_number
+      ? latest
+      : undefined;
   const timing = attemptTiming(selected, run.updated_at);
   return (
     <>
@@ -37,14 +69,52 @@ export function AttemptTimeline({ run }: { run: RunDetail }) {
           <Heading as="h2" size="3" weight="medium">
             Attempt {selected.attempt_number}
           </Heading>
-          <PhaseBadge phase={selected.phase} />
+          <Flex align="center" gap="3">
+            {onViewArchive && (
+              <Button
+                size="1"
+                variant="outline"
+                onClick={() => onViewArchive(selected.attempt_number)}
+              >
+                View retained output
+              </Button>
+            )}
+            <PhaseBadge phase={selected.phase} />
+          </Flex>
         </Flex>
+        {recovery && (
+          <Flex className="operation-notice" gap="3" mt="3" align="center" wrap="wrap">
+            <Text as="p" size="2">
+              <strong>Run succeeded on Attempt {recovery.attempt_number}.</strong>
+              {recovery.completed_at && (
+                <>
+                  {' '}
+                  That Attempt completed at{' '}
+                  <time dateTime={recovery.completed_at}>{when(recovery.completed_at, 'UTC')}</time>
+                  .
+                </>
+              )}
+            </Text>
+            <Button
+              size="1"
+              variant="outline"
+              color="gray"
+              onClick={(event) => {
+                event.currentTarget.closest<HTMLElement>('section')?.focus({ preventScroll: true });
+                onAttempt(recovery.attempt_number);
+              }}
+            >
+              Inspect successful Attempt
+            </Button>
+          </Flex>
+        )}
         {model.attempts.length > 1 && (
           <label className="run-attempt-picker">
             <span>Inspect attempt</span>
             <select
+              aria-label="Inspect attempt"
               value={selected.attempt_number}
-              onChange={(event) => setChosen(Number(event.target.value))}
+              onChange={(event) => onAttempt(Number(event.target.value))}
             >
               {model.attempts.map((attempt) => (
                 <option key={String(attempt.id)} value={attempt.attempt_number}>
@@ -56,25 +126,40 @@ export function AttemptTimeline({ run }: { run: RunDetail }) {
         )}
         {selected.execution_unknown_since && (
           <Text as="p" size="2" color="gray" mt="2" role="status">
-            Execution uncertain since {when(selected.execution_unknown_since)}.
+            Execution uncertain since {when(selected.execution_unknown_since, 'UTC')}.
             {selected.execution_unknown_reason
               ? ` Reason: ${selected.execution_unknown_reason}.`
               : ''}{' '}
             Missing workload evidence does not confirm termination.
           </Text>
         )}
+        <Text as="p" size="1" color="gray" mt="3">
+          Attempt timing includes dispatch and container setup.
+          {onViewArchive &&
+            ' In retained output, check Scheduling and preparation and Exit result for evidence of how the attempt progressed.'}
+        </Text>
         <div className="attempt-facts">
           <div>
-            <label>Started</label>
-            {when(selected.started_at)}
+            <label>Attempt start</label>
+            {when(selected.started_at, 'UTC')}
           </div>
           <div>
-            <label>Completed</label>
-            {when(selected.completed_at)}
+            <label>Attempt end</label>
+            {when(selected.completed_at, 'UTC')}
           </div>
           <div>
-            <label>{timing?.active ? 'Elapsed at observation' : 'Duration'}</label>
+            <label>{timing?.active ? 'Attempt elapsed at observation' : 'Attempt duration'}</label>
             {timing ? duration(timing.duration) : 'Not recorded'}
+          </div>
+          <div>
+            <label>Worker nodes</label>
+            {selected.worker_nodes?.length ? (
+              <span className="mono">{selected.worker_nodes.join(', ')}</span>
+            ) : selected.completed_at ? (
+              'Not recorded'
+            ) : (
+              'Awaiting recorded evidence'
+            )}
           </div>
         </div>
         <details>
@@ -91,11 +176,13 @@ export function AttemptTimeline({ run }: { run: RunDetail }) {
           </dl>
         </details>
       </section>
-      <AttemptLogs
-        key={String(selected.id)}
-        parent={{ kind: 'instance', run: String(run.id) }}
-        attempt={selected.attempt_number}
-      />
+      {showContainerLogs && (
+        <AttemptLogs
+          key={String(selected.id)}
+          parent={{ kind: 'instance', run: String(run.id) }}
+          attempt={selected.attempt_number}
+        />
+      )}
       {model.attempts.length > 1 && (
         <div className="run-attempt-timing">
           <section aria-label="Attempt timeline">
@@ -119,7 +206,7 @@ export function AttemptTimeline({ run }: { run: RunDetail }) {
                       variant="ghost"
                       color="gray"
                       aria-pressed={selected.attempt_number === attempt.attempt_number}
-                      onClick={() => setChosen(attempt.attempt_number)}
+                      onClick={() => onAttempt(attempt.attempt_number)}
                     >
                       <span>
                         Attempt {attempt.attempt_number}
@@ -129,7 +216,7 @@ export function AttemptTimeline({ run }: { run: RunDetail }) {
                     {span ? (
                       <div className="timeline-track">
                         <Tooltip
-                          content={`${when(attempt.started_at)} to ${when(attempt.completed_at)}${span.active ? ', active at last observation' : ''}`}
+                          content={`${when(attempt.started_at, 'UTC')} to ${when(attempt.completed_at, 'UTC')}${span.active ? ', active at last observation' : ''}`}
                         >
                           <Button
                             className={`timeline-span ${span.active ? 'ongoing' : ''} ${attempt.phase === 'Failed' ? 'is-failed' : ''}`}
@@ -147,7 +234,7 @@ export function AttemptTimeline({ run }: { run: RunDetail }) {
                             style={{ left: `${span.left}%`, width: `${span.width}%` }}
                             aria-label={`Attempt ${attempt.attempt_number}, ${attempt.phase}, ${duration(span.duration)}${span.active ? ' observed' : ''}`}
                             aria-pressed={selected.attempt_number === attempt.attempt_number}
-                            onClick={() => setChosen(attempt.attempt_number)}
+                            onClick={() => onAttempt(attempt.attempt_number)}
                           >
                             {span.width > 9 ? (
                               duration(span.duration)

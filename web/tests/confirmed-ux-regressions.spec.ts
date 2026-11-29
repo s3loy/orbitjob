@@ -116,14 +116,14 @@ for (const responseStatus of [200, 401, 403]) {
       await expect(table.locator('..')).toHaveAttribute('aria-busy', 'true');
       await expect(page.getByRole('button', { name: 'Refreshing…', exact: true })).toBeDisabled();
       await expect(
-        table.getByRole('button', { name: 'Manage access', exact: true }),
+        table.getByRole('button', { name: 'Manage API access', exact: true }),
       ).toBeDisabled();
       expect(Math.abs((await position()) - before)).toBeLessThanOrEqual(1);
       release();
       if (responseStatus === 200) {
         await expect(table.locator('..')).toHaveAttribute('aria-busy', 'false');
         await expect(
-          table.getByRole('button', { name: 'Manage access', exact: true }),
+          table.getByRole('button', { name: 'Manage API access', exact: true }),
         ).toBeEnabled();
       } else {
         await expect(table).toHaveCount(0);

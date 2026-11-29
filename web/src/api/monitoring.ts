@@ -17,7 +17,11 @@ export type Filter = {
   status?: string;
   check_id?: string;
   slo_id?: string;
+  budget_id?: string;
   search?: string;
+  resource_group_id?: string;
+  created_from?: string;
+  created_before?: string;
 };
 export type CreateInputs = {
   checks: S['CreateCheckRequest'];
@@ -98,6 +102,16 @@ export const resultDetailSchema = resultSchema.extend({
   finished_at: nullableDate,
   output: json,
   evaluation_result: json,
+  execution_run_id: id.optional(),
+  recorded_probe: z
+    .object({
+      revision_id: id,
+      check_version: id,
+      method: z.enum(['GET', 'HEAD', 'OPTIONS']),
+      expected_status: z.number().int().min(100).max(599),
+      timeout_seconds: z.number().int().positive(),
+    })
+    .optional(),
 }) satisfies z.ZodType<CheckResult>;
 export const sliSchema = z.object({
   id,
@@ -113,8 +127,11 @@ export const sliDetailSchema = sliSchema.extend({
   source_config: json,
   good_event_criteria: json,
   updated_at: z.string(),
+  active_from: z.string().optional(),
+  can_delete: z.boolean().optional(),
 }) satisfies z.ZodType<SLI>;
 export const budgetSchema = z.object({
+  id: id.optional(),
   budget_total: z.number(),
   budget_consumed: z.number(),
   budget_remaining: z.number(),
@@ -122,6 +139,8 @@ export const budgetSchema = z.object({
   status: z.string(),
   window_start: z.string(),
   window_end: z.string(),
+  evaluated_at: z.string().optional(),
+  evaluation_reason: z.string().optional(),
 }) satisfies z.ZodType<Budget>;
 export const sloSchema = z.object({
   id,
@@ -159,6 +178,8 @@ export type Request = <T>(
   method?: string,
   intent?: string,
   body?: unknown,
+  timeoutMs?: number,
+  beforePermissionRefresh?: () => void,
 ) => Promise<T>;
 export function monitoringClient(request: Request, pageSize: number): MonitoringClient {
   function path(resource: string, filter: Filter = {}) {
@@ -173,7 +194,15 @@ export function monitoringClient(request: Request, pageSize: number): Monitoring
   const list = async <T>(resource: string, schema: z.ZodType<T>, filter?: Filter) =>
     (await request(path(resource, filter), z.object({ items: z.array(schema) }))).items;
   return {
-    checks: (f) => list('checks', checkSchema, f),
+    checks: async (f) => {
+      const result = await request(
+        path('checks', f),
+        z.object({ items: z.array(checkSchema), resource_group_id: z.string().optional() }),
+      );
+      if (f?.resource_group_id && result.resource_group_id !== f.resource_group_id)
+        throw new Error('The server did not confirm the requested resource group.');
+      return result.items;
+    },
     check: (id) => request(`/api/v1/checks/${id}`, checkDetailSchema),
     checkResults: (f) => list('check-runs', resultSchema, f),
     checkResult: (id) => request(`/api/v1/check-runs/${id}`, resultDetailSchema),

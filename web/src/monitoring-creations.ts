@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { Client } from './api/transport';
 import type { Resource } from './api/monitoring';
 import { monitoringSourceKind, type MonitoringSource } from './monitoring-source';
+import { readWorkflowDraft, writeWorkflowDraft } from './workflow-draft-storage';
 
 export type MonitoringCreation = {
   key: string;
@@ -41,6 +42,7 @@ function initialDraft(scope: string) {
     selectedSource: undefined as MonitoringSource | undefined,
     pending: false,
     uncertain: false,
+    restoredSubmission: false,
     error: null as Error | null,
   };
 }
@@ -108,6 +110,12 @@ export function monitoringDraft(client: Client, scope: string) {
   let draft = store.drafts.get(scope);
   if (!draft) {
     draft = initialDraft(scope);
+    const submittedName = readWorkflowDraft(client, `monitoring-submission:${scope}`);
+    if (typeof submittedName === 'string' && submittedName.trim() && submittedName.length <= 128) {
+      draft.values.name = submittedName;
+      draft.uncertain = true;
+      draft.restoredSubmission = true;
+    }
     store.drafts.set(scope, draft);
   }
   return draft;
@@ -122,8 +130,12 @@ export function updateMonitoringDraft(
   store.drafts.set(scope, { ...monitoringDraft(client, scope), ...patch });
   store.listeners.forEach((listener) => listener());
 }
+export function retainMonitoringSubmission(client: Client, scope: string, name?: string) {
+  if (!closed.has(client)) writeWorkflowDraft(client, `monitoring-submission:${scope}`, name);
+}
 export function resetMonitoringDraft(client: Client, scope: string) {
   if (closed.has(client)) return;
+  retainMonitoringSubmission(client, scope);
   const store = state(client);
   store.drafts.set(scope, initialDraft(scope));
   store.listeners.forEach((listener) => listener());

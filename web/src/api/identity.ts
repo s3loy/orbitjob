@@ -11,6 +11,13 @@ export type Identity = components['schemas']['IdentityResponse'] & {
   membership_role?: string;
 };
 export type CapabilityProbe = { action: string; resource: string };
+
+export function isDifferentBrowserAccount(identity: Identity, userID?: string): boolean {
+  return Boolean(
+    userID && identity.subject_type === 'user' && identity.user_id && identity.user_id !== userID,
+  );
+}
+
 const schema = z
   .object({
     key_id: z.string(),

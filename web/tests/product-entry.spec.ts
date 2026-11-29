@@ -54,8 +54,48 @@ test('limited access gives useful next steps and an honest overview', async ({ p
   await expect(page.getByRole('alert')).toHaveCount(2);
   await expect(page.getByRole('alert').first()).toContainText('Permission required');
   await expect(page.locator('.outcome-strip')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Shortcuts' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Manage functions', exact: false })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Workloads', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open workflows', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Create a job', exact: true })).toHaveCount(0);
+});
+
+test('a job read failure retains a retry and the filtered collection as its return path', async ({
+  page,
+}) => {
+  const fixture = demoClient();
+  const job = await fixture.job(17);
+  fixture.dispose();
+  let failed = true;
+  await page.route('**/openapi.json', (route) => route.fulfill({ json: { paths: {} } }));
+  await page.route(
+    (url) => url.pathname === '/api/v1/jobs',
+    (route) => route.fulfill({ json: { items: [job] } }),
+  );
+  await page.route(
+    (url) => url.pathname === '/api/v1/jobs/17',
+    (route) =>
+      failed
+        ? route.fulfill({
+            status: 404,
+            json: { error: { code: 'NOT_FOUND', message: 'Job is temporarily unavailable' } },
+          })
+        : route.fulfill({ json: job }),
+  );
+  await page.route(
+    (url) => url.pathname === '/api/v1/jobs/17/execution-controls',
+    (route) => route.fulfill({ json: { can_manage: false } }),
+  );
+  await page.goto('/console/jobs?search=billing');
+  await signIn(page);
+  await page.getByRole('link', { name: job.name, exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Job unavailable', exact: true })).toBeVisible();
+  const back = page.getByRole('link', { name: 'Back to Jobs', exact: true });
+  await expect(back).toHaveAttribute('href', '/console/jobs?search=billing');
+  failed = false;
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByRole('heading', { name: job.name, exact: true })).toBeVisible();
+  await back.click();
+  await expect(page.getByLabel('Search jobs', { exact: true })).toHaveValue('billing');
 });
 
 test('Job form reaches save and exact version readiness without JSON editing', async ({ page }) => {

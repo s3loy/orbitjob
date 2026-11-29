@@ -1,22 +1,73 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
-import { Button, Flex, Heading, Text, TextField } from '@radix-ui/themes';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Button, Flex, Heading, Text, TextArea, TextField } from '@radix-ui/themes';
 import { useSession } from './session';
 import { ErrorState, Loading } from './components';
 import { Facts } from './monitoring-ui';
-import { namespaceCatalogKnown, workspaceName } from './workspace';
+import { namespaceCatalogKnown, workspaceLabel, workspaceName } from './workspace';
 import { WorkspaceReference } from './WorkspaceReference';
 import { Network } from 'lucide-react';
 import { WorkspacePicker, type WorkspaceLabel } from './WorkspacePicker';
+import { isDifferentBrowserAccount, type CapabilityProbe, type Identity } from './api/identity';
+import { accountEvents } from './api/accounts';
+import { randomUUID } from './uuid';
+import { copyText } from './clipboard';
 import {
   administrationScopeLocked,
+  administrationWorkspaceSwitchLocked,
   rejectAdministrationCredential,
   useAdministrationAuthenticationError,
 } from './administration-state';
 
-export function ConnectionIdentity({ onReady }: { onReady?: () => void }) {
+const workloadPermissionKinds = new Set([
+  'job',
+  'instance',
+  'workflow',
+  'function',
+  'check',
+  'checkrun',
+  'sli',
+  'slo',
+  'slobudget',
+  'sloalert',
+]);
+
+function workloadPermissionWorkspace(action: string, resource: string) {
+  const match = /^orbitjob:([0-9A-HJKMNP-TV-Z]{26}):[^:]*:([^/:]+)\/[^:]+$/.exec(resource.trim());
+  if (!match) return undefined;
+  const [, workspace, kind] = match;
+  const [actionKind, verb, extra] = action.trim().split(':');
+  if (
+    workloadPermissionKinds.has(kind) &&
+    kind === actionKind &&
+    extra === undefined &&
+    /^[A-Z][A-Za-z]+$/.test(verb ?? '')
+  )
+    return workspace;
+}
+
+function verifyAccountIdentity(identity: Identity, userID?: string) {
+  if (isDifferentBrowserAccount(identity, userID)) {
+    accountEvents.dispatchEvent(new Event('browser-session-change'));
+    throw new Error(
+      'The account changed during this check. Verify your account before continuing.',
+    );
+  }
+  return identity;
+}
+
+export function ConnectionIdentity({
+  onReady,
+  permissionProbe,
+}: {
+  onReady?: () => void;
+  permissionProbe?: CapabilityProbe;
+}) {
   const session = useSession();
+  const accountID = session.account?.user?.id;
+  const navigate = useNavigate();
+  const location = useLocation();
   const human = session.identity?.subject_type === 'user';
   const directoryFailure = useAdministrationAuthenticationError(session.client);
   const own = session.identity?.tenant_id || '';
@@ -33,19 +84,81 @@ export function ConnectionIdentity({ onReady }: { onReady?: () => void }) {
   );
   const [selectionError, setSelectionError] = useState<Error>();
   const [selecting, setSelecting] = useState(false);
-  const [action, setAction] = useState('');
-  const [resource, setResource] = useState('');
-  const [probe, setProbe] = useState<{ action: string; resource: string }[] | undefined>();
+  const [action, setAction] = useState(permissionProbe?.action ?? '');
+  const [resource, setResource] = useState(permissionProbe?.resource ?? '');
+  const [probe, setProbe] = useState<{ id: string; target: CapabilityProbe }>();
+  const [copiedCheck, setCopiedCheck] = useState<{ id: string; copied: boolean }>();
   const identity = useQuery({
     queryKey: ['identity', session.generation],
-    queryFn: () => session.client!.identity(),
+    queryFn: async () => verifyAccountIdentity(await session.client!.identity(), accountID),
     enabled: Boolean(session.client && !directoryFailure),
   });
+  const selectedWorkspace = identity.data?.target_tenant_id || identity.data?.tenant_id;
+  const arnWorkspace = human ? workloadPermissionWorkspace(action, resource) : undefined;
+  const workspaceMismatch = arnWorkspace && selectedWorkspace && arnWorkspace !== selectedWorkspace;
+  const reviewWorkspace = workspaceMismatch
+    ? session.account?.workspaces.find((workspace) => workspace.id === arnWorkspace)
+    : undefined;
+  const canSwitchForCheck =
+    !!session.selectTenant && !!session.account?.user && !!session.account.expires_at;
+  async function switchWorkspaceForCheck() {
+    const account = session.account;
+    if (
+      !reviewWorkspace ||
+      !session.selectTenant ||
+      !account?.user ||
+      !account.expires_at ||
+      selecting
+    )
+      return;
+    setSelectionError(undefined);
+    setSelecting(true);
+    try {
+      if (session.client && administrationWorkspaceSwitchLocked(session.client))
+        throw new Error(
+          'Finish pending access changes and save or discard revealed credentials before switching workspaces.',
+        );
+      navigate('/connection', {
+        replace: true,
+        state: {
+          ...location.state,
+          workspacePermissionProbe: {
+            workspace: reviewWorkspace.id,
+            user: account.user.id,
+            expiresAt: account.expires_at,
+            probe: { action: action.trim(), resource: resource.trim() },
+          },
+        },
+      });
+      await session.selectTenant(reviewWorkspace.id);
+    } catch (cause) {
+      setSelectionError(cause instanceof Error ? cause : new Error('Could not select workspace.'));
+    } finally {
+      setSelecting(false);
+    }
+  }
   const decision = useQuery({
-    queryKey: ['identity-probe', session.generation, probe],
-    queryFn: () => session.client!.identity(probe),
+    queryKey: ['identity-probe', session.generation, probe?.id],
+    queryFn: async () =>
+      verifyAccountIdentity(await session.client!.identity([probe!.target]), accountID),
     enabled: Boolean(session.client && probe && !directoryFailure),
   });
+  const result = decision.data?.capabilities.find(
+    ({ action, resource }) => action === probe?.target.action && resource === probe.target.resource,
+  );
+  const checkDetails =
+    human && selectedWorkspace && result
+      ? JSON.stringify(
+          {
+            workspace_id: selectedWorkspace,
+            action: result.action,
+            resource: result.resource,
+            decision: result.allowed ? 'allowed' : 'denied',
+          },
+          null,
+          2,
+        )
+      : undefined;
   if (!session.client) return null;
   if (directoryFailure)
     return (
@@ -101,23 +214,25 @@ export function ConnectionIdentity({ onReady }: { onReady?: () => void }) {
               ]}
             />
           )}
-          {namespaceCatalogKnown(identity.data) && !identity.data.workload_namespaces.length && (
-            <section
-              className="connection-environment connection-environment-missing"
-              aria-label="Execution environment"
-            >
-              <Network size={17} />
-              <div>
-                <Text as="p" size="2" weight="medium">
-                  No execution namespace is connected
-                </Text>
-                <Text as="p" size="2" color="gray">
-                  Ask your installation administrator to map a Kubernetes namespace to this
-                  workspace, then sign in again to refresh its configuration.
-                </Text>
-              </div>
-            </section>
-          )}
+          {selectedWorkspace &&
+            namespaceCatalogKnown(identity.data) &&
+            !identity.data.workload_namespaces.length && (
+              <section
+                className="connection-environment connection-environment-missing"
+                aria-label="Execution environment"
+              >
+                <Network size={17} />
+                <div>
+                  <Text as="p" size="2" weight="medium">
+                    No execution namespace is connected
+                  </Text>
+                  <Text as="p" size="2" color="gray">
+                    Ask your installation administrator to map a Kubernetes namespace to this
+                    workspace. Reload the Console after the mapping is configured.
+                  </Text>
+                </div>
+              </section>
+            )}
           {!human && identity.data.group_id && (
             <Text as="p" size="2" color="gray" mb="3">
               This key is limited to a resource group. Functions and monitoring may be available;
@@ -158,11 +273,8 @@ export function ConnectionIdentity({ onReady }: { onReady?: () => void }) {
                   : []),
                 [
                   'Workspace ID',
-                  identity.data.target_tenant_id || identity.data.tenant_id ? (
-                    <WorkspaceReference
-                      label="Workspace ID"
-                      value={identity.data.target_tenant_id || identity.data.tenant_id}
-                    />
+                  selectedWorkspace ? (
+                    <WorkspaceReference label="Workspace ID" value={selectedWorkspace} />
                   ) : (
                     'Not selected'
                   ),
@@ -303,12 +415,16 @@ export function ConnectionIdentity({ onReady }: { onReady?: () => void }) {
             </section>
           )}
           {(identity.data.target_tenant_id || identity.data.kind !== 'platform') && (
-            <details className="advanced-details">
+            <details className="advanced-details" open={permissionProbe ? true : undefined}>
               <summary>Check a permission</summary>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  setProbe([{ action: action.trim(), resource: resource.trim() }]);
+                  if (workspaceMismatch || selecting) return;
+                  setProbe({
+                    id: randomUUID(),
+                    target: { action: action.trim(), resource: resource.trim() },
+                  });
                 }}
               >
                 <Flex gap="3" align="end" wrap="wrap" my="4">
@@ -320,7 +436,11 @@ export function ConnectionIdentity({ onReady }: { onReady?: () => void }) {
                       aria-label="Capability action"
                       placeholder="job:Get"
                       value={action}
-                      onChange={(e) => setAction(e.target.value)}
+                      onChange={(e) => {
+                        setAction(e.target.value);
+                        setProbe(undefined);
+                        setSelectionError(undefined);
+                      }}
                       required
                     />
                   </label>
@@ -331,25 +451,101 @@ export function ConnectionIdentity({ onReady }: { onReady?: () => void }) {
                     <TextField.Root
                       aria-label="Capability resource"
                       value={resource}
-                      onChange={(e) => setResource(e.target.value)}
+                      onChange={(e) => {
+                        setResource(e.target.value);
+                        setProbe(undefined);
+                        setSelectionError(undefined);
+                      }}
                       required
                     />
                   </label>
-                  <Button type="submit" size="2" color="gray" variant="outline">
+                  <Button
+                    type="submit"
+                    size="2"
+                    color="gray"
+                    variant="outline"
+                    disabled={decision.isFetching || Boolean(workspaceMismatch) || selecting}
+                  >
                     Check policy grant
                   </Button>
                 </Flex>
+                {workspaceMismatch && (
+                  <Flex direction="column" align="start" gap="2" mb="3">
+                    <Text as="p" size="2" role="status">
+                      {reviewWorkspace ? (
+                        <>
+                          This resource ARN names <strong>{workspaceLabel(reviewWorkspace)}</strong>
+                          .{' '}
+                          {canSwitchForCheck
+                            ? 'Switch workspaces to check it.'
+                            : 'Select that workspace to check it.'}
+                        </>
+                      ) : (
+                        'The workspace in this resource ARN is unavailable to your account.'
+                      )}
+                    </Text>
+                    {reviewWorkspace && canSwitchForCheck && (
+                      <Button
+                        type="button"
+                        size="1"
+                        variant="outline"
+                        disabled={selecting}
+                        onClick={() => void switchWorkspaceForCheck()}
+                      >
+                        Switch to {reviewWorkspace.name}
+                      </Button>
+                    )}
+                    {selectionError && <ErrorState error={selectionError} />}
+                  </Flex>
+                )}
                 {decision.error && <ErrorState error={decision.error} />}
                 {decision.isFetching && (
                   <Text as="p" size="1" role="status">
                     Checking policy grant…
                   </Text>
                 )}
-                {decision.data?.capabilities.map((p) => (
-                  <Text as="p" size="2" key={p.action + p.resource} role="status">
-                    {p.action}: {p.allowed ? 'Allowed by policy' : 'Denied by policy'}
+                {result && (
+                  <Flex role="status" direction="column" gap="1" mb="2">
+                    <Text as="p" size="2">
+                      {result.action}: {result.allowed ? 'Allowed by policy' : 'Denied by policy'}
+                    </Text>
+                    <Text as="p" size="1" color="gray" style={{ overflowWrap: 'anywhere' }}>
+                      Resource <code>{result.resource}</code>
+                    </Text>
+                  </Flex>
+                )}
+                {probe && checkDetails && (
+                  <Flex direction="column" align="start" gap="2" mb="3">
+                    <Button
+                      type="button"
+                      size="1"
+                      variant="outline"
+                      onClick={async () =>
+                        setCopiedCheck({ id: probe.id, copied: await copyText(checkDetails) })
+                      }
+                    >
+                      Copy permission check
+                    </Button>
+                    {copiedCheck?.id === probe.id &&
+                      (copiedCheck.copied ? (
+                        <Text as="p" role="status" size="1">
+                          Permission check copied.
+                        </Text>
+                      ) : (
+                        <TextArea
+                          aria-label="Permission check details"
+                          readOnly
+                          value={checkDetails}
+                          onFocus={(event) => event.currentTarget.select()}
+                        />
+                      ))}
+                  </Flex>
+                )}
+                {decision.isSuccess && !result && (
+                  <Text as="p" size="2" role="status">
+                    No policy decision was returned for this action and resource.
                   </Text>
-                ))}
+                )}
                 <Text as="p" size="1" color="gray">
                   A grant does not prove that a record exists or passes all endpoint constraints.
                   Each operation still authorizes its exact resource.

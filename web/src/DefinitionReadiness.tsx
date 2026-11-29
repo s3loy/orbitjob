@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { Button, Flex, Text } from '@radix-ui/themes';
 import { Link } from 'react-router-dom';
 import type { DefinitionKind, DefinitionResult } from './api/definitions';
@@ -11,15 +12,19 @@ import { useObservationWindow } from './observation-window';
 import { M4Time } from './m4-ui';
 import { Facts } from './monitoring-ui';
 import { TriggerAction } from './pages/TriggerAction';
+import { M4Action } from './m4-actions';
 
 export function DefinitionReadiness({
   kind,
   receipt,
+  taskJob,
 }: {
   kind: DefinitionKind;
   receipt: DefinitionResult;
+  taskJob?: { onUse?: (name: string) => void };
 }) {
   const { client, generation } = useSession();
+  const queries = useQueryClient();
   const rejected = useAdministrationAuthenticationError(client);
   const { since, paused, restart } = useObservationWindow();
   const query = useQuery({
@@ -32,7 +37,15 @@ export function DefinitionReadiness({
             namespace: receipt.namespace,
             source_uid: receipt.uid,
           });
-          return { item: items.find((item) => item.source_uid === receipt.uid), complete: true };
+          return {
+            item: items.find(
+              (item) =>
+                item.source_uid === receipt.uid &&
+                item.namespace === receipt.namespace &&
+                item.name === receipt.name,
+            ),
+            complete: true,
+          };
         }
         for (let offset = 0; offset < 1000; offset += 20) {
           const items = await client!.workflows({ offset, search: receipt.name });
@@ -56,7 +69,24 @@ export function DefinitionReadiness({
   const item = error ? undefined : query.data?.item;
   const ready = item && String(item.generation) === String(receipt.generation);
   const readyJob = ready && kind === 'jobs' && 'misfire_policy' in item ? item : undefined;
+  const readyWorkflow = ready && kind === 'workflows' && 'task_count' in item ? item : undefined;
   const newer = item && BigInt(item.generation) > BigInt(receipt.generation);
+  const observedRevision = ready || newer ? item?.id : undefined;
+  const noun = kind === 'jobs' ? 'job' : 'workflow';
+  useEffect(() => {
+    if (observedRevision === undefined) return;
+    // The saved projection can be visible while the collection still holds
+    // its previous result, including a cached empty list.
+    void queries.invalidateQueries({
+      queryKey: kind === 'jobs' ? ['jobs', generation] : ['m4', generation, 'workflows'],
+      refetchType: 'none',
+    });
+    if (kind === 'jobs') {
+      void queries.invalidateQueries({
+        queryKey: ['workflow-job-options', generation, receipt.namespace],
+      });
+    }
+  }, [generation, kind, observedRevision, queries, receipt.namespace]);
   return (
     <section className="readiness" aria-label="Saved workload readiness">
       <Text as="p" size="2" weight="medium">
@@ -84,7 +114,7 @@ export function DefinitionReadiness({
           The lookup reached its search limit. Open the workload list to continue.
         </Text>
       )}
-      {readyJob && (
+      {readyJob && !taskJob && (
         <div className="job-first-run">
           <Text as="p" size="2" mb="3">
             {readyJob.suspend
@@ -97,15 +127,25 @@ export function DefinitionReadiness({
         </div>
       )}
       <Flex gap="3" wrap="wrap" align="center" mt="3">
-        <Button asChild size="2" color="blue">
-          <Link
-            to={
-              item ? `/${kind}/${item.id}` : `/${kind}?search=${encodeURIComponent(receipt.name)}`
-            }
-          >
-            {readyJob ? 'Open job' : ready ? 'Open workload and run' : 'Open workload'}
-          </Link>
-        </Button>
+        {readyWorkflow && <M4Action kind="workflow" item={readyWorkflow} runOnce />}
+        {taskJob ? (
+          readyJob &&
+          taskJob.onUse && (
+            <Button type="button" onClick={() => taskJob.onUse?.(receipt.name)}>
+              Use job in task
+            </Button>
+          )
+        ) : (
+          <Button asChild size="2" color="blue">
+            <Link
+              to={
+                item ? `/${kind}/${item.id}` : `/${kind}?search=${encodeURIComponent(receipt.name)}`
+              }
+            >
+              {item ? `Open ${noun}` : `Find ${noun}`}
+            </Link>
+          </Button>
+        )}
         {!ready && !newer && (
           <Button variant="ghost" disabled={query.isFetching || !!rejected} onClick={restart}>
             Check readiness again

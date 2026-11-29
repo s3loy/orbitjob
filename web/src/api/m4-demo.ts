@@ -326,6 +326,23 @@ export function m4Demo(
       )
       .slice(filter.offset ?? 0, (filter.offset ?? 0) + (filter.limit ?? 20));
   }
+  function workflowRuns(id: string, filter: Parameters<M4Client['workflowRuns']>[1] = 0) {
+    advance();
+    const occurrence = typeof filter === 'number' ? undefined : filter.occurrence_key;
+    const rows = runs.filter(
+      (row) =>
+        row.workflow_source_uid === workflows.find((w) => String(w.id) === id)?.source_uid &&
+        (!occurrence || row.occurrence_key === occurrence),
+    );
+    return answer(
+      history(
+        rows,
+        typeof filter === 'number' ? { offset: filter } : filter,
+        (row) => row.created_at,
+      ),
+    );
+  }
+
   return {
     previewWorkflowSchedule: async () => {
       throw new APIError(
@@ -337,19 +354,10 @@ export function m4Demo(
     workflows: (filter = 0) =>
       answer(page(workflows, filter, (row) => `${row.name} ${row.namespace}`)),
     workflow: (id) => answer(workflows.find((w) => String(w.id) === id) ?? missing()),
-    workflowRuns: (id, filter = 0) => {
-      advance();
-      const rows = runs.filter(
-        (row) => row.workflow_source_uid === workflows.find((w) => String(w.id) === id)?.source_uid,
-      );
-      return answer(
-        history(
-          rows,
-          typeof filter === 'number' ? { offset: filter } : filter,
-          (row) => row.created_at,
-        ),
-      );
-    },
+    workflowRuns,
+    workflowRunRequest: async (id, occurrence) => ({
+      items: await workflowRuns(id, { occurrence_key: occurrence, limit: 2 }),
+    }),
     workflowRun: (id, runId) => {
       advance();
       return answer(
@@ -424,7 +432,11 @@ export function m4Demo(
     functionDefinition: (id) => answer(functions.find((f) => String(f.id) === id) ?? missing()),
     functionRuns: (id, filter = 20) => {
       advance();
-      const rows = outcomes.filter((row) => String(row.function_id) === id);
+      const occurrence = typeof filter === 'number' ? undefined : filter.occurrence_key;
+      const rows = outcomes.filter(
+        (row) =>
+          String(row.function_id) === id && (!occurrence || row.occurrence_key === occurrence),
+      );
       return answer(
         history(
           rows,

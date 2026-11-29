@@ -38,9 +38,16 @@ export function runtimePreset(id: RuntimePresetId): RuntimePreset {
   return presets[id];
 }
 
-export function runtimePresetDraft(id: RuntimePresetId = 'shell'): RuntimePresetDraft {
+export function runtimePresetDraft(
+  id: RuntimePresetId = 'shell',
+  includeExample = true,
+): RuntimePresetDraft {
   const preset = runtimePreset(id);
-  return { image: preset.image, command: [...preset.command], args: [...preset.args] };
+  return {
+    image: preset.image,
+    command: [...preset.command],
+    args: includeExample ? [...preset.args] : [''],
+  };
 }
 
 export function selectedRuntimePreset(value: RuntimePresetDraft): RuntimePresetId | 'custom' {
@@ -70,8 +77,10 @@ export function runtimePresetReplacesContent(
 ): boolean {
   return (
     Boolean(value.image.length || value.command.length || value.args.length) &&
-    !Object.values(presets).some((preset) =>
-      sameRuntimePresetDraft(value, runtimePresetDraft(preset.id)),
+    !Object.values(presets).some(
+      (preset) =>
+        sameRuntimePresetDraft(value, runtimePresetDraft(preset.id)) ||
+        sameRuntimePresetDraft(value, runtimePresetDraft(preset.id, false)),
     ) &&
     !sameRuntimePresetDraft(value, runtimePresetDraft(id))
   );

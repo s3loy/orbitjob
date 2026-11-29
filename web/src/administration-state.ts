@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { APIError } from './api/transport';
+import type { AccountSnapshot } from './api/accounts';
 import type { AdministrationClient } from './api/administration';
 import type { components } from './api/schema';
 
@@ -17,8 +18,85 @@ type Store = { snapshot: AdministrationCredential; listeners: Set<() => void> };
 const stores = new WeakMap<object, Store>();
 const closed = new WeakSet<object>();
 const rejectedCredentials = new WeakMap<object, APIError>();
+const recoveryPrefix = 'orbitjob.admin-key-recovery.v1.';
+const recoveryBindings = new WeakMap<object, string>();
 const idle: AdministrationCredential = Object.freeze({ stage: 'idle', tenant: '' });
 const ended: AdministrationCredential = Object.freeze({ stage: 'closed', tenant: '' });
+
+function recoveryAccountScope(account?: AccountSnapshot) {
+  if (!account?.authenticated || !account.user || !account.expires_at) return '';
+  return (
+    recoveryPrefix + [account.user.id, account.expires_at].map(encodeURIComponent).join('/') + '/'
+  );
+}
+
+type KeyRecovery = Pick<AdministrationCredential, 'id' | 'prefix' | 'tenant'> & { name: string };
+
+function readKeyRecovery(key: string): KeyRecovery | undefined {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return;
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== 'object') return;
+    const { tenant, name, id, prefix } = value as Record<string, unknown>;
+    if (typeof tenant !== 'string' || typeof name !== 'string') return;
+    if (typeof id === 'string' && typeof prefix === 'string') return { tenant, name, id, prefix };
+    return { tenant, name };
+  } catch {
+    // Ignore unavailable storage or invalid records.
+  }
+}
+
+export function retainAdministrationKeyRecovery(account?: AccountSnapshot) {
+  const owner = recoveryAccountScope(account);
+  const workspaces = new Set(account?.workspaces.map(({ id }) => id));
+  const scopes = new Set(Array.from(workspaces, (id) => owner + encodeURIComponent(id)));
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (!key.startsWith(recoveryPrefix)) continue;
+      const recovery = scopes.has(key) ? readKeyRecovery(key) : undefined;
+      if (!recovery || !workspaces.has(recovery.tenant)) sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Storage may be unavailable. The current connection keeps its in-memory state.
+  }
+}
+
+export function bindAdministrationKeyRecovery(
+  client: AdministrationClient,
+  account: AccountSnapshot,
+  workspace: string,
+) {
+  const owner = recoveryAccountScope(account);
+  if (!owner || !account.workspaces.some(({ id }) => id === workspace)) return;
+  const key = owner + encodeURIComponent(workspace);
+  recoveryBindings.set(client, key);
+  const recovery = readKeyRecovery(key);
+  if (recovery && account.workspaces.some(({ id }) => id === recovery.tenant)) {
+    publish(client, { ...recovery, stage: 'unknown' });
+  }
+}
+
+function persistKeyRecovery(client: object, snapshot: AdministrationCredential) {
+  const key = recoveryBindings.get(client);
+  if (!key) return;
+  try {
+    if (
+      snapshot.stage === 'pending' ||
+      snapshot.stage === 'unknown' ||
+      snapshot.stage === 'revealed'
+    ) {
+      // Allowlist the metadata. The response secret stays in memory only.
+      const { tenant, name = '', id, prefix } = snapshot;
+      sessionStorage.setItem(key, JSON.stringify({ tenant, name, id, prefix }));
+    } else {
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Optional storage must not block creation or revocation.
+  }
+}
+
 function store(client: object): Store {
   let value = stores.get(client);
   if (!value) {
@@ -29,6 +107,7 @@ function store(client: object): Store {
 }
 function publish(client: object, snapshot: AdministrationCredential) {
   if (closed.has(client)) return;
+  persistKeyRecovery(client, snapshot);
   const value = store(client);
   value.snapshot = Object.freeze(snapshot);
   value.listeners.forEach((listener) => listener());
@@ -86,16 +165,17 @@ export async function createAdministrationKey(
     ['pending', 'revealed', 'unknown', 'closed'].includes(current.stage)
   )
     return;
-  publish(client, { stage: 'pending', tenant });
+  publish(client, { stage: 'pending', tenant, name: input.name });
   try {
     const result = await client.adminCreateKey(tenant, input);
+    keyDrafts.get(client)?.delete(tenant);
     publish(client, {
       stage: 'revealed',
       tenant,
       key: result.key,
       id: result.id,
       prefix: result.key_prefix,
-      name: result.name,
+      name: result.name ?? input.name,
     });
   } catch (reason) {
     const error = reason instanceof Error ? reason : new Error('Key creation failed.');
@@ -105,7 +185,7 @@ export async function createAdministrationKey(
       error.status === 0 ||
       error.status >= 500 ||
       error.code === 'INVALID_RESPONSE';
-    publish(client, { stage: unknown ? 'unknown' : 'rejected', tenant, error });
+    publish(client, { stage: unknown ? 'unknown' : 'rejected', tenant, name: input.name, error });
   }
 }
 export function discardAdministrationKey(client: object) {
@@ -121,6 +201,7 @@ export function reconcileAdministrationKey(client: object) {
 export function clearAdministrationSession(client: object | null) {
   if (!client) return;
   closed.add(client);
+  recoveryBindings.delete(client);
   creations.delete(client);
   keyDrafts.delete(client);
   recordDrafts.delete(client);
@@ -378,8 +459,21 @@ export function dismissAdministrationMutationError(client: object, panel: string
 export function administrationScopeLocked(client: object): boolean {
   return (
     ['pending', 'revealed', 'unknown', 'closed'].includes(administrationCredential(client).stage) ||
-    [...(mutations.get(client)?.values() ?? [])].some(
-      (value) => value.stage === 'pending' || value.stage === 'unknown',
-    )
+    Boolean(pendingMutations.get(client)?.length)
+  );
+}
+
+export function administrationWorkspaceSwitchLocked(client: object): boolean {
+  if (!administrationScopeLocked(client)) return false;
+  const current = administrationCredential(client);
+  const key = recoveryBindings.get(client);
+  if (current.stage !== 'unknown' || !key || pendingMutations.get(client)?.length) return true;
+  const saved = readKeyRecovery(key);
+  return (
+    !saved ||
+    saved.tenant !== current.tenant ||
+    saved.name !== (current.name ?? '') ||
+    saved.id !== current.id ||
+    saved.prefix !== current.prefix
   );
 }

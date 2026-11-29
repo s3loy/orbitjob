@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { Button, Flex, Text, TextField } from '@radix-ui/themes';
-import { Check, Search } from 'lucide-react';
+import { Check, ChevronDown, Search } from 'lucide-react';
 import { APIError, PAGE_SIZE } from './api/transport';
 import type { Workspace } from './api/administration';
 import { ErrorState } from './components';
@@ -16,6 +16,7 @@ export function WorkspacePicker({
   disabled = false,
   onAuthenticationError,
   label = 'Workspace',
+  triggerRef,
 }: {
   value: string;
   selected?: WorkspaceLabel;
@@ -23,11 +24,13 @@ export function WorkspacePicker({
   disabled?: boolean;
   onAuthenticationError?(error: APIError): void;
   label?: string;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState({ search: '', offset: 0 });
   const menuID = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
+  const localTrigger = useRef<HTMLButtonElement>(null);
+  const trigger = triggerRef ?? localTrigger;
   const query = useWorkspaceDirectory(filter.search, filter.offset, open && !disabled);
   const rejected = query.error instanceof APIError && query.error.status === 401;
   useEffect(() => {
@@ -60,9 +63,12 @@ export function WorkspacePicker({
         ref={trigger}
         onClick={() => setOpen(!open)}
       >
-        {rejected
-          ? 'Sign in again to choose a workspace'
-          : current?.name || (value ? 'Selected workspace' : 'Choose a workspace')}
+        <span>
+          {rejected
+            ? 'Sign in again to choose a workspace'
+            : current?.name || (value ? 'Selected workspace' : 'Choose a workspace')}
+        </span>
+        <ChevronDown size={16} aria-hidden="true" />
       </Button>
       {open && (
         <div

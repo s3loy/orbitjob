@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Job } from './api/contracts';
 import { useSession } from './session';
 import { OperationsContext, type TriggerIntent } from './operation-state';
+import { readJobTriggerReceipts, writeJobTriggerReceipts } from './job-trigger-receipt-storage';
+import { workspaceID } from './workspace';
 import {
   administrationAuthenticationError,
   rejectAdministrationCredential,
@@ -12,10 +14,15 @@ type Cancellation = { pending: boolean; acceptedAt?: number; error?: Error };
 // Mounted for one connection generation. Navigation never replaces an intent;
 // connection changes unmount the provider and abort its client.
 export function OperationsProvider({ children }: { children: ReactNode }) {
-  const { client } = useSession();
-  const [intents, setIntents] = useState<Record<string, TriggerIntent>>({});
+  const { client, identity, targetTenant } = useSession();
+  const [receipts, setReceipts] = useState(() =>
+    readJobTriggerReceipts(client, workspaceID(identity, targetTenant)),
+  );
+  const accepted = useRef(receipts);
+  const [intents, setIntents] = useState<Record<string, TriggerIntent>>(() =>
+    Object.fromEntries(Object.values(receipts).map((intent) => [String(intent.job.id), intent])),
+  );
   const current = useRef(intents);
-  const [receipts, setReceipts] = useState<Record<string, TriggerIntent>>({});
   const [cancellations, setCancellations] = useState<Record<string, Cancellation>>({});
   const cancelCurrent = useRef(cancellations);
   const alive = useRef(true);
@@ -29,7 +36,11 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
     if (!alive.current) return;
     current.current = { ...current.current, [String(intent.job.id)]: intent };
     setIntents(current.current);
-    if (intent.receipt) setReceipts((prior) => ({ ...prior, [intent.key]: intent }));
+    if (intent.receipt) {
+      accepted.current = { ...accepted.current, [intent.key]: intent };
+      if (client) writeJobTriggerReceipts(client, accepted.current);
+      setReceipts(accepted.current);
+    }
   }
   function prepare(job: Job, fresh = false) {
     const prior = current.current[String(job.id)];

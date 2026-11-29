@@ -1,10 +1,16 @@
 import { parse, stringify, LosslessNumber } from 'lossless-json';
-import { Button, Checkbox, Flex, Heading, Select, Text, TextField } from '@radix-ui/themes';
+import type { Ref } from 'react';
+import { Checkbox, Flex, Heading, Select, Text, TextField } from '@radix-ui/themes';
 import type { DefinitionKind } from './api/definitions';
 import { WorkflowSchedulePreview } from './WorkflowSchedulePreview';
 import { ContainerImageField } from './ContainerImageField';
-import { WorkflowJobPicker } from './WorkflowJobPicker';
-import { ExecutionResourcesFields, type ExecutionResources } from './ExecutionResourcesFields';
+import { WorkflowTasksEditor, type WorkflowTaskEditing } from './WorkflowTasksEditor';
+import { updateWorkflowTaskSpec, workflowTasksFromSpec } from './api/manifests';
+import {
+  ExecutionResourcesFields,
+  jobResourceHelp,
+  type ExecutionResources,
+} from './ExecutionResourcesFields';
 import { ExecutionCommandFields } from './ExecutionCommandFields';
 import { RuntimePresetField } from './RuntimePresetField';
 import { ScheduleGenerator } from './ScheduleGenerator';
@@ -24,6 +30,9 @@ export function DefinitionFields({
   change,
   commandInput,
   changeCommand,
+  workflowTask = false,
+  nameDraftPart,
+  workflowTasksRef,
 }: {
   kind: DefinitionKind;
   namespace: string;
@@ -32,6 +41,9 @@ export function DefinitionFields({
   change: (value: string) => void;
   commandInput?: ExecutionCommandInput;
   changeCommand: (value: string, input?: ExecutionCommandInput) => void;
+  workflowTask?: boolean;
+  nameDraftPart?: string;
+  workflowTasksRef?: Ref<WorkflowTaskEditing>;
 }) {
   let value: ObjectValue;
   try {
@@ -106,7 +118,7 @@ export function DefinitionFields({
     );
   }
   const schedule = String(value.schedule ?? '');
-  const tasks = Array.isArray(value.tasks) ? (value.tasks as ObjectValue[]) : [];
+  const tasks = workflowTasksFromSpec(value.tasks);
   return (
     <fieldset className="workload-fieldset" disabled={disabled}>
       {!workflow && (
@@ -120,6 +132,7 @@ export function DefinitionFields({
               command={Array.isArray(template.command) ? template.command.map(String) : []}
               args={Array.isArray(template.args) ? template.args.map(String) : []}
               disabled={disabled}
+              emptyScript={workflowTask}
               onChange={(image, command, args) => {
                 const updated = object(parse(spec));
                 updated.jobTemplate = { ...object(updated.jobTemplate), image, command, args };
@@ -149,30 +162,33 @@ export function DefinitionFields({
       )}
       <section className="authoring-settings-group" data-job-section="schedule">
         <Heading as="h2" size="3" weight="medium">
-          Schedule
+          {workflowTask ? 'Execution' : 'Schedule'}
         </Heading>
         <div>
           <div className={`manifest-fields${!workflow && schedule ? ' job-schedule-fields' : ''}`}>
-            <label className="form-field">
-              Trigger mode
-              <Select.Root
-                value={schedule ? 'scheduled' : 'manual'}
-                disabled={disabled}
-                onValueChange={(next) => set(['schedule'], next === 'manual' ? '' : '0 2 * * *')}
-              >
-                <Select.Trigger aria-label="Trigger mode" />
-                <Select.Content>
-                  <Select.Item value="manual">Manual only</Select.Item>
-                  <Select.Item value="scheduled">Scheduled and manual</Select.Item>
-                </Select.Content>
-              </Select.Root>
-            </label>
+            {!workflowTask && (
+              <label className="form-field">
+                Trigger mode
+                <Select.Root
+                  value={schedule ? 'scheduled' : 'manual'}
+                  disabled={disabled}
+                  onValueChange={(next) => set(['schedule'], next === 'manual' ? '' : '0 2 * * *')}
+                >
+                  <Select.Trigger aria-label="Trigger mode" />
+                  <Select.Content>
+                    <Select.Item value="manual">Manual only</Select.Item>
+                    <Select.Item value="scheduled">Scheduled and manual</Select.Item>
+                  </Select.Content>
+                </Select.Root>
+              </label>
+            )}
             {schedule && (
               <div>
                 {field('Configured schedule', ['schedule'], schedule)}
                 <ScheduleGenerator
                   value={schedule}
                   timeZone={workflow ? String(value.timeZone || 'UTC') : 'UTC'}
+                  allowJobTimeZone={!workflow}
                   disabled={disabled}
                   onChange={(next) => set(['schedule'], next)}
                 />
@@ -181,20 +197,26 @@ export function DefinitionFields({
             {workflow && schedule && field('Time zone', ['timeZone'], value.timeZone || 'UTC')}
             {field('Timeout in seconds', ['timeoutSeconds'], value.timeoutSeconds ?? 0, true)}
           </div>
-          <Text as="label" size="2" className="manifest-suspend">
-            <Flex align="center" gap="2">
-              <Checkbox
-                checked={Boolean(value.suspend)}
-                disabled={disabled}
-                onCheckedChange={(next) => set(['suspend'], next === true)}
-              />
-              {workflow
-                ? 'Pause automatic starts; manual runs stay available'
-                : 'Suspend automatic and manual starts'}
-            </Flex>
-          </Text>
+          {!workflowTask && (
+            <Text as="label" size="2" className="manifest-suspend">
+              <Flex align="center" gap="2">
+                <Checkbox
+                  checked={Boolean(value.suspend)}
+                  disabled={disabled}
+                  onCheckedChange={(next) => set(['suspend'], next === true)}
+                />
+                {workflow
+                  ? 'Pause automatic starts; manual runs stay available'
+                  : 'Suspend automatic and manual starts'}
+              </Flex>
+            </Text>
+          )}
           {workflow && schedule && (
-            <WorkflowSchedulePreview schedule={schedule} zone={String(value.timeZone || 'UTC')} />
+            <WorkflowSchedulePreview
+              schedule={schedule}
+              zone={String(value.timeZone || 'UTC')}
+              paused={Boolean(value.suspend)}
+            />
           )}
         </div>
       </section>
@@ -217,6 +239,20 @@ export function DefinitionFields({
             ])}
           {workflow &&
             choice('Failure policy', ['failPolicy'], value.failPolicy, ['FailFast', 'Continue'])}
+          {workflow &&
+            field(
+              'Retain successful runs',
+              ['history', 'successfulRuns'],
+              object(value.history).successfulRuns ?? 0,
+              true,
+            )}
+          {workflow &&
+            field(
+              'Retain failed runs',
+              ['history', 'failedRuns'],
+              object(value.history).failedRuns ?? 0,
+              true,
+            )}
           {!workflow &&
             field(
               'Maximum attempts',
@@ -243,9 +279,7 @@ export function DefinitionFields({
       {!workflow && (
         <details className="job-authoring-resources" data-job-section="resources">
           <summary>Resources and repeat safety</summary>
-          <p>
-            Optional overrides. Cluster checks confirm resource defaults and limits before saving.
-          </p>
+          <p>{jobResourceHelp}</p>
           <ExecutionResourcesFields
             version={Number(value.executionPolicyVersion ?? 0)}
             retrySafe={value.retrySafe === true}
@@ -264,114 +298,28 @@ export function DefinitionFields({
           />
         </details>
       )}
-      {workflow && (
-        <section className="form-section">
-          <Heading as="h3" size="3" weight="medium" mb="3">
-            Workflow tasks
-          </Heading>
-
-          {tasks.map((task, index) => (
-            <div key={index} className="manifest-fields">
-              <label className="form-field">
-                Task name
-                <TextField.Root
-                  aria-label={`Task ${index + 1} name`}
-                  disabled={disabled}
-                  value={String(task.name ?? '')}
-                  onChange={(event) =>
-                    set(
-                      ['tasks'],
-                      tasks.map((item, n) =>
-                        n === index ? { ...item, name: event.target.value } : item,
-                      ),
-                    )
-                  }
-                />
-              </label>
-              <div>
-                <label className="form-field">
-                  Job name
-                  <TextField.Root
-                    aria-label={`Task ${index + 1} job`}
-                    disabled={disabled}
-                    value={String(object(task.jobRef).name ?? '')}
-                    onChange={(event) =>
-                      set(
-                        ['tasks'],
-                        tasks.map((item, n) =>
-                          n === index
-                            ? {
-                                ...item,
-                                jobRef: { ...object(item.jobRef), name: event.target.value },
-                              }
-                            : item,
-                        ),
-                      )
-                    }
-                  />
-                </label>
-                <WorkflowJobPicker
-                  namespace={namespace}
-                  value={String(object(task.jobRef).name ?? '')}
-                  disabled={disabled}
-                  onChoose={(name) =>
-                    set(
-                      ['tasks'],
-                      tasks.map((item, n) =>
-                        n === index ? { ...item, jobRef: { ...object(item.jobRef), name } } : item,
-                      ),
-                    )
-                  }
-                />
-              </div>
-              <label className="form-field">
-                Depends on
-                <TextField.Root
-                  aria-label={`Task ${index + 1} dependencies`}
-                  disabled={disabled}
-                  value={Array.isArray(task.dependsOn) ? task.dependsOn.join(', ') : ''}
-                  onChange={(event) =>
-                    set(
-                      ['tasks'],
-                      tasks.map((item, n) =>
-                        n === index
-                          ? {
-                              ...item,
-                              dependsOn: event.target.value
-                                .split(',')
-                                .map((name) => name.trim())
-                                .filter(Boolean),
-                            }
-                          : item,
-                      ),
-                    )
-                  }
-                />
-              </label>
-              <Button
-                size="1"
-                variant="ghost"
-                disabled={disabled}
-                onClick={() =>
-                  set(
-                    ['tasks'],
-                    tasks.filter((_, n) => n !== index),
-                  )
-                }
-              >
-                Remove task
-              </Button>
-            </div>
-          ))}
-          <Button
-            size="1"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => set(['tasks'], [...tasks, { name: '', jobRef: { name: '' } }])}
-          >
-            Add task
-          </Button>
-        </section>
+      {workflow && nameDraftPart && (
+        <WorkflowTasksEditor
+          tasks={tasks}
+          namespace={namespace}
+          disabled={disabled}
+          nameDraftPart={nameDraftPart}
+          editorRef={workflowTasksRef}
+          onChange={(next, sourceIndices) => {
+            const updated = {
+              ...value,
+              tasks: updateWorkflowTaskSpec(value.tasks, tasks, next, sourceIndices),
+            };
+            change(
+              stringify(
+                updated,
+                (_key, item) =>
+                  typeof item === 'bigint' ? new LosslessNumber(item.toString()) : item,
+                2,
+              )!,
+            );
+          }}
+        />
       )}
     </fieldset>
   );

@@ -1,5 +1,5 @@
 import { signIn } from './support';
-import { expect, test, type Page } from './support';
+import { expect, fixtureIdentity, test, type Page } from './support';
 import { demoClient } from '../src/api/demo';
 const fixtureKey = 'otj_fixture_not_a_real_key';
 // Live list responses declare source_kind; the demo's internal details also carry source_mode.
@@ -50,8 +50,12 @@ test('Console follows the approved Jobs and proportional Run design', async ({ p
   await expect(page.getByRole('heading', { name: 'Attempt 2', exact: true })).toBeVisible();
   await expect(page.getByText('Recorded span: 1m 18s', { exact: true })).toBeVisible();
   await expect(page.getByText('30s gap between attempts 1 and 2.')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Attempt timeline' }).locator('.timeline-axis span'),
+  ).toHaveText([/UTC$/, /UTC$/, /UTC$/]);
   await page.getByRole('button', { name: 'Attempt 1, Failed, 24s', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Attempt 1', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Inspect successful Attempt' })).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Attempt 1, Failed, 24s', exact: true }),
   ).toBeFocused();
@@ -98,6 +102,94 @@ test('Trigger receipt and exact correlation survive page navigation', async ({ p
   await expect(receipt).toBeVisible();
 });
 
+test('A waiting Job trigger receipt resumes exact observation after reloading the tab', async ({
+  page,
+}) => {
+  const api = demoClient();
+  const sample = await api.run(1042);
+  const job = scheduledProjection({
+    ...(await api.job(sample.revision_id)),
+    tenant_id: fixtureIdentity.tenant_id,
+  });
+  api.dispose();
+  const earlier = { ...sample, tenant_id: job.tenant_id, phase: 'Running' };
+  const requested = { ...earlier, id: 1043, occurrence_key: 'waiting-for-earlier-run' };
+  let ready = false;
+  const writes: string[] = [];
+  await page.route('**/openapi.json', (route) =>
+    route.fulfill({
+      json: {
+        paths: {
+          '/api/v1/instances': {
+            get: {
+              parameters: ['source_uid', 'occurrence_key'].map((name) => ({ name, in: 'query' })),
+            },
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/**', (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (path.startsWith('/api/v1/auth/') || path === '/api/v1/identity') return route.fallback();
+    if (path === `/api/v1/jobs/${job.id}/trigger`) {
+      writes.push(route.request().headers()['x-orbitjob-idempotency-key']);
+      return route.fulfill({
+        status: 201,
+        json: {
+          namespace: job.namespace,
+          name: 'accepted-waiting-job',
+          occurrence_key: requested.occurrence_key,
+          trigger: 'Manual',
+          phase: '',
+          created: true,
+        },
+      });
+    }
+    if (path === '/api/v1/instances') {
+      const occurrence = url.searchParams.get('occurrence_key');
+      const items = occurrence
+        ? ready && occurrence === requested.occurrence_key
+          ? [requested]
+          : []
+        : [earlier];
+      return route.fulfill({ json: { items } });
+    }
+    if (path === `/api/v1/jobs/${job.id}`) return route.fulfill({ json: job });
+    return route.fulfill({ json: { items: [job] } });
+  });
+  await page.goto(`/console/jobs/${job.id}`);
+  await signIn(page);
+  const trigger = page.getByRole('button', { name: `Trigger ${job.name}`, exact: true });
+  const receipt = page.getByRole('region', { name: `Trigger receipt for ${job.name}` });
+  await trigger.click();
+  await page.getByRole('button', { name: 'Confirm trigger', exact: true }).click();
+  await expect(receipt.getByText('Waiting for a matching Run record.')).toBeVisible();
+  await page.reload();
+  await expect(receipt.getByText('Waiting for a matching Run record.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'View run 1042', exact: true })).toBeVisible();
+  await expect(receipt.getByRole('link', { name: 'View run', exact: true })).toHaveCount(0);
+  await receipt.getByText('Request details', { exact: true }).click();
+  await expect(receipt.getByText(writes[0], { exact: true })).toBeVisible();
+  await trigger.click();
+  await expect(page.getByRole('heading', { name: 'Trigger already accepted' })).toBeVisible();
+  await page.getByRole('button', { name: 'Keep reviewing', exact: true }).click();
+  ready = true;
+  await receipt.getByRole('button', { name: 'Refresh observation', exact: true }).click();
+  await expect(receipt.getByRole('link', { name: 'View run', exact: true })).toHaveAttribute(
+    'href',
+    '/console/runs/1043',
+  );
+  await nav(page, 'Account');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expectDisconnected(page);
+  await signIn(page);
+  await expect(page.getByRole('link', { name: 'Jobs', exact: true })).toBeVisible();
+  await expect(receipt).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+});
+
 test('Paused definitions cannot be triggered and search covers authorized definitions', async ({
   page,
 }) => {
@@ -121,17 +213,20 @@ test('Rapid job filter changes retain both fields and follow navigation history'
   await demo(page);
   await page.getByLabel('Search jobs').fill('not-a-job');
   await expect(page.getByRole('heading', { name: 'No matching jobs' })).toBeVisible();
-  await page.evaluate(() => {
+  const filterInputs = await Promise.all([
+    page.getByRole('textbox', { name: 'Search jobs', exact: true }).elementHandle(),
+    page.getByRole('textbox', { name: 'Namespace', exact: true }).elementHandle(),
+  ]);
+  await page.evaluate(([search, namespace]) => {
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-    for (const [label, value] of [
-      ['Search jobs', ''],
-      ['Namespace', 'finance-prod'],
-    ]) {
-      const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    for (const [input, value] of [
+      [search, ''],
+      [namespace, 'finance-prod'],
+    ] as const) {
       setValue.call(input, value);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     }
-  });
+  }, filterInputs);
   await expect(page.getByLabel('Search jobs')).toHaveValue('');
   await expect(page.getByRole('textbox', { name: 'Namespace', exact: true })).toHaveValue(
     'finance-prod',
@@ -164,6 +259,93 @@ test('Cancellation receipt is distinct from the later observed phase', async ({ 
     timeout: 10_000,
   });
   await expect(page.getByRole('button', { name: 'Request cancel', exact: true })).toHaveCount(0);
+});
+
+test('A failed attempt can be kept in view while the run awaits a retry decision', async ({
+  page,
+}, testInfo) => {
+  const api = demoClient();
+  const original = await api.run(1042);
+  const job = scheduledProjection(await api.job(original.revision_id));
+  api.dispose();
+  const run = {
+    ...original,
+    phase: 'RetryWaiting',
+    attempt: 1,
+    max_attempts: 2,
+    attempts: [{ ...original.attempts[0], phase: 'Failed' }],
+  };
+  let cancelRequests = 0;
+  await page.route('**/api/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.startsWith('/api/v1/auth/') || path === '/api/v1/identity') return route.fallback();
+    if (path === '/api/v1/instances/1042/cancel') {
+      cancelRequests++;
+      return route.fulfill({
+        json: {
+          namespace: job.namespace,
+          name: 'fixture-run',
+          occurrence_key: run.occurrence_key,
+          phase: 'CancelRequested',
+        },
+      });
+    }
+    if (path === '/api/v1/instances/1042') return route.fulfill({ json: run });
+    if (path === `/api/v1/jobs/${job.id}`) return route.fulfill({ json: job });
+    if (path === '/api/v1/instances/summary') {
+      return route.fulfill({ json: { total: 1, phases: { [run.phase]: 1 } } });
+    }
+    if (path === '/api/v1/instances/1042/logs/archive') {
+      return route.fulfill({
+        json: {
+          state: 'collecting',
+          reason: '',
+          outcome: '',
+          records: [],
+          gaps: [],
+          next: 0,
+          has_more: false,
+          output_bytes: 0,
+          retained_bytes: 0,
+          limit_bytes: 1024,
+        },
+      });
+    }
+    return route.fulfill({ json: { items: path === '/api/v1/instances' ? [run] : [job] } });
+  });
+  await live(page);
+  await nav(page, 'Runs');
+  await page.getByRole('link', { name: 'View run 1042', exact: true }).click();
+  const phase = page.locator('.run-meta');
+  const evidence = page.getByRole('region', { name: 'Selected attempt evidence' });
+  await expect(phase).toContainText('Retry waiting');
+  await expect(evidence).toContainText('Failed');
+  await page.screenshot({ path: testInfo.outputPath('retry-waiting.png'), fullPage: true });
+  const waiting = page.getByRole('status').filter({ hasText: 'A failed attempt is recorded.' });
+  await expect(waiting).toContainText('No retry start time is recorded.');
+  await evidence.getByRole('button', { name: 'View retained output', exact: true }).click();
+  await expect(page).toHaveURL(/\battempt=1\b/);
+  await page.reload();
+  await expect(evidence.getByRole('heading', { name: 'Attempt 1', exact: true })).toBeVisible();
+  await expect(waiting).toBeVisible();
+  await page.getByRole('button', { name: 'Request cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm cancel request', exact: true }).click();
+  await expect(
+    page.getByText('Cancel request accepted. A stop is awaiting confirmation.'),
+  ).toBeVisible();
+  await expect(phase).toContainText('Retry waiting');
+  await expect(waiting).toHaveCount(0);
+  await expect(page.getByText('Cancellation confirmed. The run has stopped.')).toHaveCount(0);
+  run.phase = 'Canceled';
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(phase).toContainText('Canceled');
+  await expect(page.getByText('Cancellation confirmed. The run has stopped.')).toBeVisible();
+  await expect(evidence.getByRole('heading', { name: 'Attempt 1', exact: true })).toBeVisible();
+  expect(cancelRequests).toBe(1);
+  await page.screenshot({
+    path: testInfo.outputPath('retry-cancel-confirmed.png'),
+    fullPage: true,
+  });
 });
 
 for (const width of [320, 390])

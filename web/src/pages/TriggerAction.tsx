@@ -1,7 +1,7 @@
 import { Button, Dialog, Flex, Text, Tooltip } from '@radix-ui/themes';
 import { Play } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { Job } from '../api/contracts';
+import type { Job, RunDetail } from '../api/contracts';
 import { ErrorState } from '../components';
 import { useOperations } from '../operation-state';
 import { useSession } from '../session';
@@ -11,10 +11,12 @@ export function TriggerAction({
   job,
   compact = false,
   runOnce = false,
+  relatedRun,
 }: {
   job: Job;
   compact?: boolean;
   runOnce?: boolean;
+  relatedRun?: Pick<RunDetail, 'id' | 'revision_id' | 'trigger'>;
 }) {
   const { mode, client } = useSession();
   const rejected = useAdministrationAuthenticationError(client);
@@ -84,8 +86,16 @@ export function TriggerAction({
         <Dialog.Description size="2">
           {accepted
             ? 'The accepted request is shown above. Check its run before starting another.'
-            : `Request one manual run of ${job.name} in ${job.namespace}.`}
+            : `Request a new manual run of ${job.name} in ${job.namespace} using Job revision #${job.id}.`}
         </Dialog.Description>
+        {!accepted && relatedRun && (
+          <Text as="p" size="2" mt="3">
+            Run #{relatedRun.id} used Job revision #{relatedRun.revision_id}.{' '}
+            {relatedRun.trigger === 'Workflow'
+              ? 'This request runs the current Job on its own. Workflow dependencies and conditions apply only within the Workflow. Verify that the Job has the inputs it needs before continuing.'
+              : 'Review the current definition and verify its inputs before starting a new run for the same delivery.'}
+          </Text>
+        )}
         {!accepted && (
           <Text as="p" size="1" color="gray" mt="3">
             When the active policy is Forbid, this request waits until earlier executions of the

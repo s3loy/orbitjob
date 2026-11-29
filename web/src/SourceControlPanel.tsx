@@ -1,6 +1,7 @@
 import { Button, Flex, Heading, Switch, Text } from '@radix-ui/themes';
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useLocation } from 'react-router-dom';
 import { APIError } from './api/transport';
 import {
   keepSourceControlIntent,
@@ -17,9 +18,24 @@ import { useSession } from './session';
 import { withCredential } from './credential-requests';
 import { useAdministrationAuthenticationError } from './administration-state';
 import { ErrorState, Loading } from './components';
+import { forwardState } from './monitoring-state';
 import './source-controls.css';
 
-export function SourceControlPanel({ kind, id }: { kind: SourceControlKind; id: string }) {
+function sameControlSource(a: SourceControl, b: SourceControl) {
+  return a.source_uid === b.source_uid && a.source_mode === b.source_mode;
+}
+
+const sourceChanged = 'The execution source changed. Reopen its current definition.';
+
+export function SourceControlPanel({
+  kind,
+  id,
+  scheduleConfigured,
+}: {
+  kind: SourceControlKind;
+  id: string;
+  scheduleConfigured?: boolean;
+}) {
   const { client, generation, identity, targetTenant } = useSession();
   const rejected = useAdministrationAuthenticationError(client);
   const key = ['source-controls', generation, kind, id] as const;
@@ -28,6 +44,7 @@ export function SourceControlPanel({ kind, id }: { kind: SourceControlKind; id: 
     queryFn: () => withCredential(client!, () => client!.sourceControls!(kind, id)),
     enabled: Boolean(client?.sourceControls) && !rejected,
     retry: false,
+    refetchOnMount: 'always',
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -55,6 +72,7 @@ export function SourceControlPanel({ kind, id }: { kind: SourceControlKind; id: 
           initial={query.data}
           kind={kind}
           id={id}
+          scheduleConfigured={scheduleConfigured}
           storageKey={storageKey}
           queryKey={key}
           read={async () => {
@@ -72,6 +90,7 @@ function ControlForm({
   initial,
   kind,
   id,
+  scheduleConfigured,
   storageKey,
   queryKey,
   read,
@@ -79,11 +98,13 @@ function ControlForm({
   initial: SourceControl;
   kind: SourceControlKind;
   id: string;
+  scheduleConfigured?: boolean;
   storageKey: string | undefined;
   queryKey: readonly unknown[];
   read(): Promise<SourceControl>;
 }) {
-  const { client } = useSession();
+  const { client, account, mode, targetTenant } = useSession();
+  const location = useLocation();
   const cache = useQueryClient();
   const fields = useId();
   const [observed, setObserved] = useState(initial);
@@ -101,6 +122,33 @@ function ControlForm({
   const [reading, setReading] = useState(false);
   const [checked, setChecked] = useState(false);
   const [saved, setSaved] = useState(false);
+  const permission = observed.manage_permission;
+  const [scheme, tenantID, group, resource] = permission?.resource.split(':') ?? [];
+  const [recordPath, ...trail] = forwardState(location).trail;
+  const reviewState =
+    kind === 'jobs' &&
+    mode === 'live' &&
+    !observed.can_manage &&
+    !observed.tombstoned &&
+    account?.user &&
+    account.expires_at &&
+    targetTenant === tenantID &&
+    account.workspaces.some((workspace) => workspace.id === targetTenant) &&
+    permission?.action === 'job:ManageExecution' &&
+    scheme === 'orbitjob' &&
+    group &&
+    resource === `job/${id}`
+      ? {
+          resumeRecord: {
+            path: recordPath,
+            trail,
+            workspace: targetTenant,
+            user: account.user.id,
+            expiresAt: account.expires_at,
+          },
+          permissionProbe: permission,
+        }
+      : undefined;
   const mutation = useMutation({
     mutationFn: (request: SourceControlIntent) =>
       withCredential(client!, () =>
@@ -137,8 +185,27 @@ function ControlForm({
   const writable =
     observed.can_manage && !observed.tombstoned && Boolean(client?.updateSourceControls);
   const dirty = !sourceControlValuesEqual(observed, draft);
+  const unsaved = writable && dirty && !mutation.isPending;
+  const sameSource = sameControlSource(initial, observed);
+  const observedVersion = BigInt(observed.version);
+  const incomingVersion = BigInt(initial.version);
+  if (
+    !busy &&
+    !intent &&
+    !dirty &&
+    !outcome &&
+    sameSource &&
+    initial !== observed &&
+    incomingVersion >= observedVersion
+  ) {
+    // Returning from a run can mount the form with cached controls before the
+    // current read completes. Keep the last displayed version as the floor.
+    setObserved(initial);
+    setDraft(initial);
+    if (incomingVersion > observedVersion) setSaved(false);
+  }
   function save() {
-    if (busy || !writable || outcome || !dirty) return;
+    if (busy || !writable || !sameSource || outcome || !dirty) return;
     const request: SourceControlIntent = {
       source_uid: observed.source_uid,
       source_mode: observed.source_mode,
@@ -159,11 +226,9 @@ function ControlForm({
     setSaved(false);
     try {
       const current = await read();
-      if (
-        current.source_uid !== observed.source_uid ||
-        current.source_mode !== observed.source_mode
-      )
-        throw new Error('The execution source changed. Reopen its current definition.');
+      if (!sameControlSource(current, observed)) throw new Error(sourceChanged);
+      if (BigInt(current.version) < observedVersion)
+        throw new Error('Read returned older execution controls. Refresh controls to try again.');
       setObserved(current);
       setChecked(true);
       setError(undefined);
@@ -184,6 +249,7 @@ function ControlForm({
     keepSourceControlIntent(storageKey);
   }
   const disabled = busy || !writable || Boolean(outcome);
+  if (!sameSource) return <ErrorState error={new Error(sourceChanged)} />;
   return (
     <div className="execution-control-form">
       {kind !== 'functions' && (
@@ -193,7 +259,9 @@ function ControlForm({
               Pause schedule
             </Text>
             <Text as="p" size="1" color="gray">
-              Manual starts and accepted runs remain available.
+              {scheduleConfigured === false
+                ? 'This Job is manual only. This setting applies when a schedule is configured.'
+                : 'Manual starts and accepted runs remain available.'}
             </Text>
           </div>
           <Switch
@@ -276,16 +344,34 @@ function ControlForm({
       {error && <ErrorState error={error} />}
       {!outcome && (
         <Flex justify="between" align="center" gap="3" mt="3">
-          <Text size="1" color="gray" role="status">
-            {observed.tombstoned
-              ? 'Source deleted'
-              : saved
-                ? 'Controls saved'
-                : !observed.can_manage
-                  ? 'Read access'
-                  : ''}
+          <Text size="1" color={unsaved ? 'amber' : 'gray'} role="status">
+            {unsaved ? (
+              <>
+                <Text weight="medium">Unsaved changes.</Text>{' '}
+                {draft.schedule_paused !== observed.schedule_paused &&
+                  `Schedule pause was last confirmed ${observed.schedule_paused ? 'on' : 'off'}. `}
+                {draft.execution_paused !== observed.execution_paused &&
+                  `Task pause was last confirmed ${observed.execution_paused ? 'on' : 'off'}. `}
+                Select Save controls to apply.
+              </>
+            ) : observed.tombstoned ? (
+              'Source deleted'
+            ) : mutation.isPending ? (
+              'Saving controls…'
+            ) : saved ? (
+              'Controls saved'
+            ) : !observed.can_manage ? (
+              'Read access'
+            ) : null}
           </Text>
-          <Flex gap="3">
+          <Flex gap="3" wrap="wrap">
+            {reviewState && (
+              <Button asChild variant="outline" color="gray" size="1">
+                <Link to="/connection" state={reviewState}>
+                  Check change permission
+                </Link>
+              </Button>
+            )}
             <Button
               type="button"
               size="1"
@@ -300,6 +386,7 @@ function ControlForm({
               <Button
                 type="button"
                 size="1"
+                color="blue"
                 disabled={busy || !dirty}
                 loading={mutation.isPending}
                 onClick={save}

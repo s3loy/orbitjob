@@ -45,28 +45,27 @@ export class PageLoadBoundary extends Component<Props, { failed: boolean }> {
             navigation to continue or reopen a draft.
           </Callout.Text>
         </Callout.Root>
-        {this.props.connected && (
-          <Flex mt="4">
+        <Text as="p" size="2" mt="4" mb="2">
+          Before reloading, record pending or unknown request IDs and receipts from Activity.
+          Reloading clears Activity and any changes held only in memory. Accepted requests continue
+          on the server.
+        </Text>
+        {this.props.live && (
+          <Text as="p" size="2" mb="2">
+            Reopen the editor to recover drafts stored in this tab. Use the same signed-in session
+            and workspace.
+          </Text>
+        )}
+        <Flex mt="4" gap="2" wrap="wrap">
+          <Button size="2" color="blue" onClick={() => window.location.reload()}>
+            Reload page
+          </Button>
+          {this.props.connected && (
             <Button asChild size="2" variant="outline">
               <Link to={this.props.home}>Open workspace</Link>
             </Button>
-          </Flex>
-        )}
-        <details className="advanced-details">
-          <summary>Reload options</summary>
-          <Text as="p" size="2" mb="3">
-            Reloading discards changes kept only in this tab and clears Activity.
-            {this.props.live && ' Your sign-in is restored when the server is reachable.'}
-          </Text>
-          <Text as="p" size="2" mb="3">
-            Before reloading, open Activity and record any pending or unknown request IDs and
-            receipts. Accepted work continues independently; losing its local receipt does not undo
-            the request.
-          </Text>
-          <Button size="2" variant="outline" color="red" onClick={() => window.location.reload()}>
-            Reload and clear local state
-          </Button>
-        </details>
+          )}
+        </Flex>
       </section>
     );
   }

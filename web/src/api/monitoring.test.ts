@@ -95,6 +95,33 @@ test('M3 query parameters use exact result identity and paging', async () => {
   expect(url.searchParams.get('status')).toBe('failed');
 });
 
+test('grouped Checks require response scope confirmation on every page', async () => {
+  const group = '01M000000000000000000000A1';
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ items: [], resource_group_id: group })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ items: [] })))
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ items: [], resource_group_id: '01M000000000000000000000A2' })),
+    );
+  vi.stubGlobal('fetch', fetcher);
+  const client = liveClient('key');
+  try {
+    expect(await client.checks({ resource_group_id: group, limit: 10, offset: 20 })).toEqual([]);
+    const url = new URL(fetcher.mock.calls[0][0], 'https://same-origin.example');
+    expect(url.searchParams.get('resource_group_id')).toBe(group);
+    expect(url.searchParams.get('limit')).toBe('10');
+    expect(url.searchParams.get('offset')).toBe('20');
+    for (const offset of [30, 40]) {
+      await expect(client.checks({ resource_group_id: group, offset })).rejects.toThrow(
+        'The server did not confirm the requested resource group.',
+      );
+    }
+  } finally {
+    client.dispose();
+  }
+});
+
 test('Live versioned status responses use ID schema without parameter shadowing', async () => {
   const fetcher = vi
     .fn()

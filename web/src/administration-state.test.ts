@@ -1,4 +1,5 @@
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
+import type { AccountSnapshot } from './api/accounts';
 import type { AdministrationClient } from './api/administration';
 import { APIError } from './api/transport';
 import {
@@ -20,6 +21,9 @@ import {
   administrationScopeLocked,
   administrationAuthenticationError,
   rejectAdministrationCredential,
+  bindAdministrationKeyRecovery,
+  retainAdministrationKeyRecovery,
+  administrationWorkspaceSwitchLocked,
 } from './administration-state';
 const result = {
   id: 'key-id',
@@ -40,6 +44,84 @@ function fixture() {
   const client = { adminCreateKey: create } as unknown as AdministrationClient;
   return { request, create, client };
 }
+function recoveryFixture() {
+  const storage = {} as Record<string, string>;
+  Object.defineProperties(storage, {
+    getItem: { value: (key: string) => storage[key] ?? null },
+    setItem: { value: (key: string, value: string) => (storage[key] = value) },
+    removeItem: { value: (key: string) => delete storage[key] },
+  });
+  vi.stubGlobal('sessionStorage', storage);
+  const account: AccountSnapshot = {
+    initialized: true,
+    authenticated: true,
+    user: { id: 'user', username: 'admin', installation_admin: true },
+    csrf_token: 'csrf-is-not-storage',
+    expires_at: '2026-11-28T00:00:00Z',
+    workspaces: [
+      { id: 'tenant-a', name: 'Workspace A', slug: 'first', role: 'admin' },
+      { id: 'tenant-b', name: 'Workspace B', slug: 'second', role: 'admin' },
+    ],
+  };
+  return { account, storage };
+}
+afterEach(() => vi.unstubAllGlobals());
+
+test('reload while creation is pending restores only the intent and ignores late delivery', async () => {
+  const { account, storage } = recoveryFixture();
+  const { client, request } = fixture();
+  bindAdministrationKeyRecovery(client, account, 'tenant-a');
+  const pending = createAdministrationKey(client, 'tenant-a', { name: 'Scanner' });
+  expect(administrationWorkspaceSwitchLocked(client)).toBe(true);
+  clearAdministrationSession(client);
+
+  const reopened = fixture();
+  bindAdministrationKeyRecovery(reopened.client, account, 'tenant-a');
+  expect(administrationCredential(reopened.client)).toEqual({
+    stage: 'unknown',
+    tenant: 'tenant-a',
+    name: 'Scanner',
+  });
+  expect(administrationScopeLocked(reopened.client)).toBe(true);
+  expect(administrationWorkspaceSwitchLocked(reopened.client)).toBe(false);
+  await createAdministrationKey(reopened.client, 'tenant-a', { name: 'Duplicate' });
+  expect(reopened.create).not.toHaveBeenCalled();
+  request.resolve(result);
+  await pending;
+  expect(Object.values(storage)).toEqual(['{"tenant":"tenant-a","name":"Scanner"}']);
+  reconcileAdministrationKey(reopened.client);
+  expect(Object.keys(storage)).toEqual([]);
+});
+
+test('confirmed recovery contains only metadata and stays bound to the account and workspace', async () => {
+  const { account, storage } = recoveryFixture();
+  const { client, request } = fixture();
+  bindAdministrationKeyRecovery(client, account, 'tenant-a');
+  const pending = createAdministrationKey(client, 'tenant-b', { name: 'Scanner' });
+  request.resolve({ ...result });
+  await pending;
+  expect(administrationCredential(client).key).toBe(result.key);
+  expect(administrationWorkspaceSwitchLocked(client)).toBe(true);
+  expect(JSON.stringify(storage)).not.toContain(result.key);
+  expect(JSON.stringify(storage)).not.toContain(account.csrf_token);
+
+  const unrelatedWorkspace = fixture().client;
+  bindAdministrationKeyRecovery(unrelatedWorkspace, account, 'tenant-b');
+  expect(administrationCredential(unrelatedWorkspace).stage).toBe('idle');
+  const recovered = fixture().client;
+  bindAdministrationKeyRecovery(recovered, account, 'tenant-a');
+  expect(administrationCredential(recovered)).toEqual({
+    stage: 'unknown',
+    tenant: 'tenant-b',
+    name: 'Scanner',
+    id: result.id,
+    prefix: result.key_prefix,
+  });
+  retainAdministrationKeyRecovery({ ...account, workspaces: [account.workspaces[0]] });
+  expect(Object.keys(storage)).toEqual([]);
+  expect(administrationWorkspaceSwitchLocked(recovered)).toBe(true);
+});
+
 test('401 remains rejected across subscribers without erasing a reveal or confirmed receipt', async () => {
   const { client, request, create } = fixture();
   const pending = createAdministrationKey(client, 'tenant-a', {});
@@ -130,14 +212,18 @@ test('unknown outcome requires explicit reconciliation and does not invent a sec
     .fn()
     .mockRejectedValue(new APIError('Unreadable response', 201, 'INVALID_RESPONSE'));
   const client = { adminCreateKey: create } as unknown as AdministrationClient;
-  await createAdministrationKey(client, 'tenant', {});
+  updateAdministrationKeyDraft(client, 'tenant', { name: 'Scanner', policies: ['scanner'] });
+  const draft = administrationKeyDraft(client, 'tenant');
+  await createAdministrationKey(client, 'tenant', { name: draft.name, policies: draft.policies });
   expect(administrationCredential(client)).toMatchObject({ stage: 'unknown', tenant: 'tenant' });
   expect(administrationCredential(client)).not.toHaveProperty('key');
+  expect(administrationKeyDraft(client, 'tenant')).toBe(draft);
   discardAdministrationKey(client);
   await createAdministrationKey(client, 'tenant', {});
   expect(create).toHaveBeenCalledTimes(1);
   reconcileAdministrationKey(client);
   expect(administrationCredential(client).stage).toBe('idle');
+  expect(administrationKeyDraft(client, 'tenant')).toBe(draft);
 });
 test('pending cannot be discarded or reconciled into a duplicate request', async () => {
   const { client, request, create } = fixture();
@@ -243,6 +329,36 @@ test('key drafts accumulate prerequisite choices, remain scope-local and clear o
   expect(administrationKeyDraft(client, 'tenant-a').name).toBe('');
   updateAdministrationKeyDraft(client, 'tenant-a', { name: 'Late update' });
   expect(administrationKeyDraft(client, 'tenant-a').name).toBe('');
+});
+
+test('a confirmed issuance clears its draft across navigation and leaves other workspaces intact', async () => {
+  const { client, request } = fixture();
+  updateAdministrationKeyDraft(client, 'tenant-a', {
+    name: 'Nightly runner',
+    policies: ['nightly-policy'],
+    boundary: 'workload-boundary',
+    group: 'batch-group',
+  });
+  updateAdministrationKeyDraft(client, 'tenant-b', { name: 'Other workspace draft' });
+  const draft = administrationKeyDraft(client, 'tenant-a');
+  const running = createAdministrationKey(client, 'tenant-a', {
+    name: draft.name,
+    policies: draft.policies,
+    boundary_policy_id: draft.boundary,
+    resource_group_id: draft.group,
+  });
+  expect(administrationKeyDraft(client, 'tenant-a')).toBe(draft);
+  request.resolve(result);
+  await running;
+  expect(administrationCredential(client)).toMatchObject({ stage: 'revealed', name: draft.name });
+  discardAdministrationKey(client);
+  expect(administrationKeyDraft(client, 'tenant-a')).toEqual({
+    name: '',
+    policies: [],
+    boundary: '',
+    group: '',
+  });
+  expect(administrationKeyDraft(client, 'tenant-b').name).toBe('Other workspace draft');
 });
 
 test('a definite mutation rejection after unsubscribe is recoverable without unknown reconciliation', async () => {

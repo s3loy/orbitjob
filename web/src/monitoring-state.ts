@@ -3,6 +3,9 @@ import { useLocation } from 'react-router-dom';
 type NavigationLocation = { pathname: string; search: string; state: unknown };
 const monitoringPath =
   /^\/(jobs|checks|check-results|slos|slis|slo-alerts|workflows|functions|runs)([/?]|$)/;
+export function isWorkspaceRecordPath(path: string) {
+  return monitoringPath.test(path);
+}
 export function consumedCreateSearch(search: string) {
   const params = new URLSearchParams(search);
   params.delete('create');
@@ -16,7 +19,7 @@ function trail(state: unknown): string[] {
     ? navigation.trail
     : [navigation.back, navigation.parentBack];
   return values
-    .filter((path): path is string => typeof path === 'string' && monitoringPath.test(path))
+    .filter((path): path is string => typeof path === 'string' && isWorkspaceRecordPath(path))
     .slice(0, 32);
 }
 // Keep each ancestor's query string when following related workload records.

@@ -7,6 +7,7 @@ const installedPort = Number(
 
 export default defineConfig({
   testDir: './tests',
+  forbidOnly: !!process.env.CI,
   fullyParallel: false,
   timeout: 35_000,
   use: { baseURL: `http://127.0.0.1:${fixturePort}`, trace: 'retain-on-failure' },

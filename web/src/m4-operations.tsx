@@ -83,22 +83,28 @@ export function M4Provider({ children }: { children: ReactNode }) {
     put(intent);
     return intent;
   }
-  async function submit(key: string) {
-    const intent = current.current[key];
+  async function submit(key: string, waitSeconds?: number) {
+    const previous = current.current[key];
     if (
       !client ||
       administrationAuthenticationError(client) ||
-      !intent ||
-      intent.pending ||
-      intent.receipt ||
+      !previous ||
+      previous.pending ||
+      previous.receipt ||
       Date.now() < limit.current
     )
       return false;
+    const intent = { ...previous, waitSeconds: previous.waitSeconds ?? waitSeconds };
     put({ ...intent, pending: true, error: undefined });
     try {
       const receipt = await (intent.kind === 'workflow'
         ? client.triggerWorkflow(String(intent.target.id), intent.key)
-        : client.invokeFunction(String(intent.target.id), intent.key, intent.target.version));
+        : client.invokeFunction(
+            String(intent.target.id),
+            intent.key,
+            intent.target.version,
+            intent.waitSeconds,
+          ));
       put({ ...intent, pending: false, receipt, unknown: false, error: undefined });
       if (alive.current) void cache.invalidateQueries({ queryKey: ['m4'], refetchType: 'none' });
       return alive.current;
@@ -126,7 +132,7 @@ export function M4Provider({ children }: { children: ReactNode }) {
     stops.current = { ...stops.current, [id]: value };
     setCancellations(stops.current);
   }
-  async function cancel(id: string, run: WorkflowRunDetail) {
+  async function cancel(workflowId: string, run: WorkflowRunDetail, activeWorkflowId: string) {
     const key = cancellationKey(run);
     const prior = stops.current[key];
     if (
@@ -137,10 +143,10 @@ export function M4Provider({ children }: { children: ReactNode }) {
       Date.now() < limit.current
     )
       return false;
-    const identity = { workflowId: id, runId: String(run.id) };
+    const identity = { workflowId, runId: String(run.id) };
     stop(key, { ...identity, pending: true, unknown: prior?.unknown });
     try {
-      const receipt = await client.cancelWorkflow(id, String(run.id));
+      const receipt = await client.cancelWorkflow(activeWorkflowId, String(run.id));
       stop(key, { ...identity, pending: false, receipt });
       return alive.current;
     } catch (cause) {

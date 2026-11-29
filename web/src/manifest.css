@@ -12,7 +12,7 @@
 .manifest-field {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   font-size: 13px;
 }
@@ -23,17 +23,23 @@
 }
 .manifest-field > select {
   width: 100%;
-  min-height: 38px;
-  padding: 8px 10px;
-  border: 1px solid var(--console-line);
+  min-height: 36px;
+  padding: 8px;
+  border: 1px solid var(--gray-a7);
   border-radius: 6px;
   background: var(--console-paper);
   color: var(--console-ink);
   font: inherit;
 }
+.authoring-settings-group :is(.rt-TextFieldRoot, .rt-SelectTrigger) {
+  min-height: 36px;
+}
 .workload-builder .tab-content {
   padding: 16px 0 0;
   margin: 0;
+}
+.workload-builder .job-tabs .rt-TabsTrigger[data-state='active']::before {
+  background: var(--console-link);
 }
 .authoring-group {
   margin: 0 0 22px;
@@ -51,7 +57,7 @@
 }
 .authoring-settings-group {
   border-bottom: 1px solid var(--console-line);
-  padding: 18px 0;
+  padding: 16px 0;
 }
 .authoring-settings-group > .rt-Heading {
   margin-bottom: 12px;
@@ -59,8 +65,8 @@
 .authoring-settings-group > div {
   min-width: 0;
 }
-.authoring-settings-group .manifest-fields + .manifest-suspend {
-  margin-top: -10px;
+.authoring-settings-group .manifest-fields:has(+ .manifest-suspend) {
+  margin-bottom: 12px;
 }
 .authoring-settings-group .container-image-field > .form-field {
   margin-top: 0;
@@ -68,8 +74,8 @@
 @media (min-width: 1080px) {
   .authoring-settings-group {
     display: grid;
-    grid-template-columns: 130px minmax(0, 1fr);
-    gap: 18px;
+    grid-template-columns: 128px minmax(0, 1fr);
+    gap: 20px;
   }
   .authoring-settings-group > .rt-Heading {
     margin: 0;
@@ -101,7 +107,7 @@
 .advanced-run-settings {
   border: 1px solid var(--console-line);
   border-radius: 8px;
-  padding: 18px;
+  padding: 16px;
   margin-top: 20px;
 }
 .advanced-run-settings > summary {
@@ -154,10 +160,32 @@
   margin: 12px 0;
   padding-top: 12px;
 }
+.job-definition-changes table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.job-definition-changes table th,
+.job-definition-changes table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--console-line);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.job-definition-changes table th:first-child {
+  width: 26%;
+  padding-inline-start: 0;
+}
+.job-definition-changes table thead th {
+  color: var(--console-muted);
+  font-weight: 500;
+}
 .definition-action-bar {
   border-top: 1px solid var(--console-line);
   margin-top: 16px;
-  padding-top: 14px;
+  padding-top: 16px;
 }
 .definition-action-bar .rt-variant-solid:not(:disabled),
 .definition-confirm .rt-variant-solid:not(:disabled),
@@ -293,7 +321,7 @@
 @media (max-width: 700px) {
   .manifest-fields {
     grid-template-columns: minmax(0, 1fr);
-    gap: 18px;
+    gap: 16px;
   }
   .manifest-rule {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -311,9 +339,10 @@
   .manifest-task-link {
     min-height: 44px;
   }
-}
-
-@media (pointer: coarse) {
+  .authoring-settings-group :is(.rt-TextFieldRoot, .rt-SelectTrigger),
+  .manifest-field > select {
+    min-height: 44px;
+  }
   .manifest-suspend {
     display: flex;
     align-items: center;

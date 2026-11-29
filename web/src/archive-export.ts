@@ -1,8 +1,15 @@
 import type { ArchivePage } from './api/archive';
 
+type ArchiveExportScope = {
+  attempt?: number;
+  stage?: string;
+  searchApplied: boolean;
+};
+
 export async function prepareArchiveExport(
   identity: string,
   read: (after: number) => Promise<ArchivePage>,
+  scope?: ArchiveExportScope,
 ): Promise<{ chunks: string[]; notice: string }> {
   const chunks: string[] = [];
   const gaps = new Set<string>();
@@ -20,6 +27,14 @@ export async function prepareArchiveExport(
     chunks.push(text);
   };
   append(`# OrbitJob ${identity}\n`);
+  if (scope) {
+    append('# Export scope: filtered retained output\n');
+    append(`# Attempt: ${scope.attempt ?? 'all'}\n`);
+    append(`# Stage: ${scope.stage ?? 'all'}\n`);
+    if (scope.searchApplied) append('# Search filter: applied\n');
+  } else {
+    append('# Export scope: all retained output\n');
+  }
   for (let count = 0; count < 100000; count++) {
     const result = await read(after);
     const current = JSON.stringify([result.state, result.reason]);
@@ -36,9 +51,20 @@ export async function prepareArchiveExport(
     }
     for (const row of result.records) {
       if (records.has(row.sequence)) continue;
-      append(
-        row.kind === 'event' ? `\n# ${row.time} [attempt ${row.attempt}] ${row.text}\n` : row.text,
-      );
+      if (scope) {
+        const timeSource = row.time_source === 'observed' ? ' (observed)' : '';
+        append(
+          `\n# Record ${row.sequence} [attempt ${row.attempt}] ${row.kind} ${row.time}${timeSource}\n`,
+        );
+        append(row.text);
+        if (!row.text.endsWith('\n')) append('\n');
+      } else {
+        append(
+          row.kind === 'event'
+            ? `\n# ${row.time} [attempt ${row.attempt}] ${row.text}\n`
+            : row.text,
+        );
+      }
       records.add(row.sequence);
     }
     if (['expired', 'deleted', 'unavailable'].includes(result.state)) {

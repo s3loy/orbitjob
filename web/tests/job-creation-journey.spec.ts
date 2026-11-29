@@ -16,6 +16,7 @@ async function setup(page: Page) {
     created: false,
     observedGeneration: 1,
     acceptedGeneration: 1,
+    liveResourceVersion: '8',
     rejectCreateCollision: false,
     checks: [] as DefinitionInput[],
     saves: [] as DefinitionInput[],
@@ -79,6 +80,24 @@ async function setup(page: Page) {
       });
     if (request.method() === 'GET') state.reads.push(url);
     if (path === `/api/v1/definitions/jobs/${job.namespace}/${job.name}`) {
+      if (request.method() === 'GET') {
+        const saved = state.saves.at(-1);
+        if (!saved) return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND' } } });
+        return route.fulfill({
+          json: {
+            kind: 'jobs',
+            namespace: job.namespace,
+            name: job.name,
+            uid: job.source_uid,
+            generation: state.acceptedGeneration,
+            resource_version: state.liveResourceVersion,
+            spec_json: saved.spec_json,
+            manifest_digest: 'checked-hello-digest',
+            last_request_id: saved.request_id,
+            last_manifest_digest: 'checked-hello-digest',
+          },
+        });
+      }
       const input = request.postDataJSON() as DefinitionInput;
       (input.dry_run ? state.checks : state.saves).push(input);
       if (state.rejectCreateCollision && state.created && input.expected_uid === '')
@@ -150,6 +169,44 @@ async function createHello(page: Page) {
   await page.getByRole('button', { name: 'Save definition', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm save', exact: true }).click();
 }
+
+test('returning to a cached empty job list after projection shows the saved job', async ({
+  page,
+}) => {
+  const { job } = await setup(page);
+  const jobs = page.getByRole('link', { name: 'Jobs', exact: true });
+  await jobs.click();
+  await expect(page.getByText('No jobs yet', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Create your first job', exact: true }).click();
+  await createHello(page);
+  await expect(page.getByText('Saved version is ready', { exact: true })).toBeVisible();
+  await jobs.click();
+  await expect(page.getByRole('link', { name: job.name, exact: true })).toBeVisible();
+});
+
+test('editing a projected Job after its save reads the current resource version', async ({
+  page,
+}) => {
+  const { state, job } = await setup(page);
+  await createHello(page);
+  await expect(page.getByText('Saved version is ready', { exact: true })).toBeVisible();
+  state.liveResourceVersion = '9';
+  await page.getByRole('link', { name: 'Open job', exact: true }).click();
+  await page.getByRole('link', { name: 'Edit definition', exact: true }).click();
+  const timeout = page.getByLabel('Timeout in seconds', { exact: true });
+  await expect(timeout).toBeEnabled();
+  await timeout.fill('130');
+  await page.getByRole('button', { name: 'Review changes', exact: true }).click();
+  await page.getByRole('button', { name: 'Check against cluster', exact: true }).click();
+  await expect.poll(() => state.checks.length).toBe(2);
+  expect(state.checks[1]).toMatchObject({
+    expected_uid: job.source_uid,
+    expected_resource_version: '9',
+    dry_run: true,
+  });
+  expect(state.saves).toHaveLength(1);
+  expect(state.triggers).toHaveLength(0);
+});
 
 test('a real-mode hello draft reaches a confirmed save and its first recorded run without a detail-page detour', async ({
   page,

@@ -13,10 +13,18 @@ import './runtime-presets.css';
 
 type Props = RuntimePresetDraft & {
   disabled?: boolean;
+  emptyScript?: boolean;
   onChange(image: string, command: string[], args: string[]): void;
 };
 
-export function RuntimePresetField({ image, command, args, disabled = false, onChange }: Props) {
+export function RuntimePresetField({
+  image,
+  command,
+  args,
+  disabled = false,
+  emptyScript = false,
+  onChange,
+}: Props) {
   const id = useId();
   const value = { image, command, args };
   const [custom, setCustom] = useState(false);
@@ -31,7 +39,7 @@ export function RuntimePresetField({ image, command, args, disabled = false, onC
 
   function apply(presetId: RuntimePresetId) {
     if (disabled) return;
-    const next = runtimePresetDraft(presetId);
+    const next = runtimePresetDraft(presetId, !emptyScript);
     setCustom(false);
     setCandidate(undefined);
     onChange(next.image, next.command, next.args);
@@ -87,8 +95,7 @@ export function RuntimePresetField({ image, command, args, disabled = false, onC
           <AlertDialog.Title>Replace the runtime and code?</AlertDialog.Title>
           <AlertDialog.Description>
             {pending ? runtimePreset(pending.id).label : 'The selected runtime'} will replace the
-            current image, command and arguments with a Hello example. Review the code before
-            saving.
+            current image, command and arguments{emptyScript ? '.' : ' with a Hello example.'}
           </AlertDialog.Description>
           <Flex justify="end" gap="3" mt="4" wrap="wrap">
             <AlertDialog.Cancel>

@@ -1,11 +1,12 @@
-import { Button, Flex, Heading, Text, TextField } from '@radix-ui/themes';
-import { useState } from 'react';
+import { ReadOnlyWorkflowGraph } from './ReadOnlyWorkflowGraph';
+import { Flex, Heading, Text, TextField } from '@radix-ui/themes';
 import { Link } from 'react-router-dom';
 import { Empty, ErrorState } from './components';
 import { APIError } from './api/transport';
 import { Facts, Raw } from './monitoring-ui';
 import type { WorkflowDetail } from './api/m4';
 import { useSession } from './session';
+import { WorkflowReferencedJob } from './WorkflowReferencedJob';
 import './m4.css';
 
 export function M4ReadError({
@@ -121,29 +122,18 @@ export function ContainerEntries({
   );
 }
 
-export function CurrentGraph({ workflow }: { workflow: WorkflowDetail }) {
+export function CurrentGraph({
+  workflow,
+  selectedTask,
+  onSelect,
+}: {
+  workflow: WorkflowDetail;
+  selectedTask: string | null;
+  onSelect: (name: string) => void;
+}) {
   const tasks = workflow.tasks;
-  const [selected, setSelected] = useState(tasks[0]?.name ?? '');
-  const task = tasks.find((t) => t.name === selected) ?? tasks[0];
-  // This is a read-only topological presentation, not an execution graph.
-  // Explicit dependency labels remain the source of meaning at every viewport.
-  const remaining = new Set(tasks.map((t) => t.name));
-  const done = new Set<string>();
-  const layers: (typeof tasks)[] = [];
-  while (remaining.size) {
-    const next = tasks.filter(
-      (t) => remaining.has(t.name) && t.depends_on.every((dependency) => done.has(dependency)),
-    );
-    if (!next.length) {
-      layers.push(tasks.filter((t) => remaining.has(t.name)));
-      break;
-    }
-    layers.push(next);
-    next.forEach((t) => {
-      remaining.delete(t.name);
-      done.add(t.name);
-    });
-  }
+  const requested = tasks.find((task) => task.name === selectedTask);
+  const task = requested ?? tasks[0];
   if (!task)
     return (
       <Empty title="No tasks in this definition">
@@ -167,37 +157,33 @@ export function CurrentGraph({ workflow }: { workflow: WorkflowDetail }) {
           Tasks
         </Heading>
       </Flex>
+      {selectedTask && !requested && (
+        <M4Notice title="Task unavailable">
+          This workflow definition does not contain the task selected by the link. Select an
+          available task to continue.
+        </M4Notice>
+      )}
       <div className="m4-task-workspace">
-        <div className="m4-dag" role="group" aria-label="Current definition tasks">
-          {layers.map((layer, index) => (
-            <div className="m4-dag-stage" key={index}>
-              {layer.map((t) => (
-                <Button
-                  key={t.name}
-                  color="gray"
-                  variant="outline"
-                  size="2"
-                  className="m4-task"
-                  aria-pressed={task.name === t.name}
-                  onClick={() => setSelected(t.name)}
-                >
-                  <span className="m4-task-name">{t.name}</span>
-                  <span>{t.job_ref}</span>
-                  <span>
-                    {t.depends_on.length ? `After ${t.depends_on.join(', ')}` : 'No dependencies'}
-                  </span>
-                </Button>
-              ))}
-            </div>
-          ))}
-        </div>
+        <ReadOnlyWorkflowGraph
+          tasks={tasks}
+          selected={task.name}
+          onSelect={onSelect}
+          label="Current definition tasks"
+        />
         <section className="m4-task-detail" aria-label="Selected task">
           <Heading as="h2" size="3" weight="medium">
             {task.name}
           </Heading>
           <Facts
             rows={[
-              ['Referenced Job', <code>{task.job_ref}</code>],
+              [
+                'Referenced Job',
+                <WorkflowReferencedJob
+                  name={task.job_ref}
+                  namespace={workflow.namespace}
+                  task={task.name}
+                />,
+              ],
               ['Dependencies', task.depends_on.join(', ') || 'None'],
               [
                 'Condition',

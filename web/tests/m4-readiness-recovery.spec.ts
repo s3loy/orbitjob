@@ -140,6 +140,35 @@ async function connect(page: Page, path: string) {
   await signIn(page, 'otj_readiness_fixture_not_real');
 }
 
+test('an existing Function review compares only changes against the expected saved version', async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  await connect(page, '/console/functions/99/edit');
+  const retries = page.getByRole('spinbutton', { name: 'Retries', exact: true });
+  const original = state.fn.retry_limit;
+  const review = page.getByRole('button', { name: 'Review function', exact: true });
+  await retries.fill(String(original + 1));
+  await review.click();
+  const changes = page.getByRole('region', { name: 'Function configuration changes', exact: true });
+  await expect(
+    changes.getByRole('columnheader', { name: 'Saved version 1', exact: true }),
+  ).toBeVisible();
+  const rows = changes.getByRole('row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.last().getByRole('cell')).toHaveText([String(original), String(original + 1)]);
+  await expect(rows.last().getByRole('rowheader')).toHaveText('Retries after the first attempt');
+  await page.getByRole('button', { name: 'Keep editing', exact: true }).click();
+  await expect(retries).toHaveValue(String(original + 1));
+  state.fn = { ...state.fn, version: 2, retry_limit: original + 2 };
+  await page.reload();
+  await signIn(page, 'otj_readiness_fixture_not_real');
+  await review.click();
+  await expect(page.getByText(/Saved version 1 is unavailable for comparison/)).toBeVisible();
+  await expect(changes).toHaveCount(0);
+  expect(state.writes).toEqual([]);
+});
+
 test('List403 still allows a Function create, while Get403 stops readiness reads and retains the save', async ({
   page,
 }) => {
@@ -342,8 +371,19 @@ test('Workflow previews expire at their first time boundary and a failed recalcu
   await page.getByRole('textbox', { name: 'Configured schedule', exact: true }).fill('* * * * *');
   await page.getByRole('textbox', { name: 'Time zone', exact: true }).fill('Asia/Shanghai');
   const preview = page.getByRole('region', { name: 'Schedule preview', exact: true });
-  await preview.getByRole('button', { name: 'Preview next starts', exact: true }).click();
+  const pause = page.getByRole('checkbox', { name: /Pause automatic starts/ });
+  const calculate = preview.getByRole('button', { name: 'Preview schedule times', exact: true });
+  await pause.check();
+  await calculate.click();
   await expect(preview.locator('.schedule-times time')).toHaveCount(2);
+  await expect(preview).toContainText('Automatic starts are paused in this configuration.');
+  await expect(preview).toContainText('Missed automatic starts are skipped.');
+  await pause.uncheck();
+  await expect(preview).toContainText(
+    'Automatic runs follow the saved schedule and execution controls.',
+  );
+  await expect(preview.locator('.schedule-times time')).toHaveCount(2);
+  expect(state.writes).toEqual(['/api/v1/workflows/schedule-preview']);
   const details = preview.locator('details').filter({ hasText: 'Preview details' });
   await expect(details).not.toHaveAttribute('open');
   await details.locator('summary').click();
@@ -355,12 +395,12 @@ test('Workflow previews expire at their first time boundary and a failed recalcu
   ).toBeVisible();
   await expect(preview.locator('.schedule-times time')).toHaveCount(0);
   state.preview = 503;
-  await preview.getByRole('button', { name: 'Preview next starts', exact: true }).click();
+  await calculate.click();
   await expect(preview.getByRole('alert')).toContainText('Controlled read 503');
   await expect(preview.locator('.schedule-times time')).toHaveCount(0);
   state.preview = 200;
   state.upcoming = ['2026-10-25T12:03:00Z'];
-  await preview.getByRole('button', { name: 'Preview next starts', exact: true }).click();
+  await calculate.click();
   await expect(preview.locator('.schedule-times time')).toHaveCount(1);
   expect(state.writes).toEqual(Array(3).fill('/api/v1/workflows/schedule-preview'));
 });

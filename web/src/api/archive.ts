@@ -38,6 +38,7 @@ export const archivePageSchema = z.object({
   retained_bytes: z.number().nonnegative(),
   limit_bytes: z.number().nonnegative(),
   protected_until: z.string().optional(),
+  can_delete: z.boolean().optional(),
 });
 export type ArchiveRecord = z.infer<typeof archiveRecordSchema>;
 export type ArchivePage = z.infer<typeof archivePageSchema>;

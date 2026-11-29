@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, Flex, Heading, Text, TextArea, TextField } from '@radix-ui/themes';
-import { useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { PageHeading, ErrorState } from '../components';
 import { Back, Facts } from '../monitoring-ui';
-import { collectionPath } from '../monitoring-state';
+import { collectionPath, useBack } from '../monitoring-state';
 import { useSession } from '../session';
 import {
   definitionOperation,
@@ -11,59 +11,162 @@ import {
   acceptDefinitionMerge,
   chooseDefinitionMerge,
   keepDraftAgainstLive,
+  getDefinitionDraft,
   setDefinitionDraft,
   unresolved,
   useDefinitionDraft,
 } from '../definition-state';
-import { initialDraft, manifestSpecJSON } from '../api/manifests';
+import {
+  initialDraft,
+  manifestSpecJSON,
+  manifestYAML,
+  workflowTasksFromSpec,
+} from '../api/manifests';
+import { importDefinitionSpec } from '../api/manifest-import';
 import type { DefinitionKind } from '../api/definitions';
+import { copyText } from '../clipboard';
 import '../manifest.css';
 import { mergeResolved } from '../definition-merge';
 import { DefinitionReadiness } from '../DefinitionReadiness';
 import { DefinitionFields } from '../DefinitionFields';
-import { DefinitionReview } from '../DefinitionReview';
+import { CheckedJobSchedule, DefinitionReview, JobDefinitionChanges } from '../DefinitionReview';
 import { APIError, OBSERVATION_MS } from '../api/transport';
 import { useAdministrationAuthenticationError } from '../administration-state';
 import { JobBehaviorPreview } from '../JobBehaviorPreview';
 import { focusJobSection, type JobSection } from '../job-authoring-focus';
 import '../job-journey.css';
 import type { ExecutionCommandInput } from '../execution-command';
+import { workspaceName } from '../workspace';
+import type { WorkflowTaskEditing } from '../WorkflowTasksEditor';
+import {
+  clearWorkflowEditorView,
+  readWorkflowTaskNames,
+  workflowEditorDraftPart,
+  writeWorkflowTaskNames,
+} from '../workflow-draft-storage';
+
+function workflowJobReferenceIssue(spec: string, error: APIError) {
+  const field = /^spec\.tasks\[(\d+)\]\.jobRef\.name$/.exec(error.field);
+  if (!field) return undefined;
+  try {
+    const index = Number(field[1]);
+    const task = workflowTasksFromSpec(JSON.parse(spec)?.tasks)[index];
+    if (task?.name) return { index, name: task.name };
+  } catch {
+    // The check's diagnostic remains available if no task can be identified.
+  }
+  return undefined;
+}
 
 export function DefinitionEditor({
   embedded = false,
   definitionKind,
+  onOpenDraftYAML,
+  onEditWorkflowJobReference,
+  taskJob,
 }: {
   embedded?: boolean;
   definitionKind?: DefinitionKind;
+  onOpenDraftYAML?: () => void;
+  onEditWorkflowJobReference?: (index: number) => void;
+  taskJob?: { onUse?: (name: string) => void };
 }) {
   const { kind: routeKind } = useParams();
   const location = useLocation();
   const kind: DefinitionKind = definitionKind ?? (routeKind === 'workflows' ? 'workflows' : 'jobs');
-  const { client, mode } = useSession();
+  const collection = collectionPath(location, kind);
+  const previous = useBack(collection);
+  const slot = taskJob ? 'workflow-task-job' : kind;
+  const { client, mode, identity: sessionIdentity, targetTenant } = useSession();
   const sample = mode === 'demo';
   const rejected = useAdministrationAuthenticationError(client);
-  const draft = useDefinitionDraft(client!, kind);
+  const draft = useDefinitionDraft(client!, slot);
+  // Reopening an editor may refresh a retained receipt. A save here still shows its receipt.
+  const [receiptOnEntry] = useState(() => draft.receipt?.request_id);
+  const nameDraftPart = embedded
+    ? workflowEditorDraftPart(location.pathname, location.search)
+    : JSON.stringify(['definition', draft.namespace, draft.name, draft.loaded?.uid]);
   const [params] = useSearchParams();
   const [confirm, setConfirm] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [reload, setReload] = useState(false);
-  const [resolve, setResolve] = useState(false);
+  const [workflowCopy, setWorkflowCopy] = useState<{
+    source: string;
+    draftSpec?: string;
+    message: string;
+    yaml?: string;
+  }>();
   const keep = useRef<HTMLButtonElement>(null);
+  const saveDenialNotice = useRef<HTMLElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const checkingFromButton = useRef(false);
   const recovery = useRef({ requestID: '', until: 0, attempts: 0 });
   const authoring = useRef<HTMLDivElement>(null);
+  const workflowTasks = useRef<WorkflowTaskEditing>(null);
   const pending = unresolved(draft);
-  const blocked = pending || Boolean(rejected);
+  const requestedName = params.get('name');
+  const requestedNamespace = params.get('namespace');
+  const back =
+    kind === 'workflows' &&
+    requestedName &&
+    requestedNamespace &&
+    /^\/workflows\/[^/?]+(?:\?|$)/.test(previous)
+      ? previous
+      : collection;
+  const retainedTarget = Boolean(
+    !embedded &&
+    requestedName &&
+    (draft.name || draft.namespace || draft.spec !== '{}') &&
+    (requestedName !== draft.name ||
+      (requestedNamespace && requestedNamespace !== draft.namespace)),
+  );
+  const refreshSavedJob = Boolean(
+    kind === 'jobs' &&
+    !embedded &&
+    !taskJob &&
+    !sample &&
+    !draft.error &&
+    !draft.conflict &&
+    draft.receipt &&
+    draft.receipt.state !== 'validated' &&
+    draft.receipt.request_id === receiptOnEntry &&
+    requestedName === draft.receipt.name &&
+    requestedNamespace === draft.receipt.namespace &&
+    draft.loaded?.uid === draft.receipt.uid &&
+    draft.spec === draft.receipt.spec_json,
+  );
+  const blocked = pending || Boolean(rejected) || retainedTarget || refreshSavedJob;
   const commandError = kind === 'jobs' ? definitionCommandInputError(draft) : '';
+  const savedJob = kind === 'jobs' && !embedded && !taskJob ? draft.loaded : undefined;
+  const savedWorkflow = kind === 'workflows' && !embedded && !blocked ? draft.loaded : undefined;
+  const workflowCopySource =
+    savedWorkflow && JSON.stringify([savedWorkflow.uid, savedWorkflow.resource_version]);
+  const currentWorkflowCopy =
+    workflowCopy &&
+    workflowCopy.source === workflowCopySource &&
+    (workflowCopy.draftSpec === undefined || workflowCopy.draftSpec === draft.spec)
+      ? workflowCopy
+      : undefined;
   const workload = kind === 'jobs' ? 'job' : 'workflow';
+  const reviewSaveDenial = draft.saveDenied === 'unacknowledged';
+  const deniedCheck = !rejected && draft.checkDenied ? draft.error : undefined;
+  const jobReferenceIssue =
+    kind === 'workflows' &&
+    !blocked &&
+    draft.failedWorkflowCheckSpec === draft.spec &&
+    draft.error instanceof APIError &&
+    (!embedded || onEditWorkflowJobReference)
+      ? workflowJobReferenceIssue(draft.spec, draft.error)
+      : undefined;
   const reviewed =
     !commandError && !draft.receipt && !draft.merge && (!draft.error || draft.unknown)
       ? draft.checked?.spec_json
       : undefined;
-  const canSave = Boolean(reviewed && !blocked && !draft.conflict && !draft.error && !commandError);
+  const canSave = Boolean(
+    reviewed && !blocked && !draft.conflict && !draft.error && !draft.saveDenied && !commandError,
+  );
   useEffect(() => {
     if (draft.busy || !checkingFromButton.current) return;
     checkingFromButton.current = false;
@@ -96,14 +199,14 @@ export function DefinitionEditor({
     );
     const timer = setTimeout(() => {
       recovery.current.attempts++;
-      void definitionOperation(client!, kind, 'reconcile');
+      void definitionOperation(client!, slot, 'reconcile');
     }, delay);
     return () => clearTimeout(timer);
-  }, [client, kind, draft.unknown, draft.requestID, draft.busy, draft.error, rejected]);
+  }, [client, slot, draft.unknown, draft.requestID, draft.busy, draft.error, rejected]);
   useEffect(() => {
-    if (draft.namespace || draft.name || draft.spec !== '{}') return;
+    if (taskJob || draft.namespace || draft.name || draft.spec !== '{}') return;
     const initial = initialDraft(kind === 'jobs' ? 'ScheduledJob' : 'WorkflowJob');
-    setDefinitionDraft(client!, kind, {
+    setDefinitionDraft(client!, slot, {
       namespace:
         params.get('namespace') ??
         (sample ? (kind === 'jobs' ? 'platform' : 'finance-prod') : initial.namespace),
@@ -113,43 +216,43 @@ export function DefinitionEditor({
         ? 'Load the existing definition before editing its spec.'
         : undefined,
     });
-  }, [client, kind, params, draft.namespace, draft.name, draft.spec, sample]);
+  }, [client, kind, params, draft.namespace, draft.name, draft.spec, sample, slot, taskJob]);
   const identity = Boolean(draft.namespace && draft.name);
-  const requestedName = params.get('name');
-  const waitingForLoad = !embedded && !!requestedName && !draft.loaded && draft.spec === '{}';
+  const waitingForLoad =
+    refreshSavedJob || (!embedded && !!requestedName && !draft.loaded && draft.spec === '{}');
   useEffect(() => {
     if (
       !embedded &&
       !rejected &&
+      !retainedTarget &&
       requestedName &&
       identity &&
-      !draft.loaded &&
-      draft.spec === '{}' &&
+      waitingForLoad &&
       !pending &&
       !draft.error
     )
-      void definitionOperation(client!, kind, 'load');
+      void definitionOperation(client!, slot, refreshSavedJob ? 'refresh' : 'load');
   }, [
     client,
     kind,
     embedded,
+    slot,
     requestedName,
+    retainedTarget,
     identity,
-    draft.loaded,
-    draft.spec,
+    waitingForLoad,
+    refreshSavedJob,
     draft.error,
     pending,
     rejected,
   ]);
-  const retainedTarget =
-    requestedName && (requestedName !== draft.name || params.get('namespace') !== draft.namespace);
   function edit(
     key: 'namespace' | 'name' | 'spec',
     value: string,
     commandInput: ExecutionCommandInput | null = draft.commandInput ?? null,
   ) {
-    if (blocked) return;
-    setDefinitionDraft(client!, kind, {
+    if (blocked || (!embedded && requestedName && key !== 'spec')) return;
+    setDefinitionDraft(client!, slot, {
       ...draft,
       [key]: value,
       commandInput: commandInput ?? undefined,
@@ -161,6 +264,60 @@ export function DefinitionEditor({
       message: undefined,
       ...(key !== 'spec' ? { loaded: undefined } : {}),
     });
+  }
+  function focusTasks() {
+    const tasks = authoring.current?.querySelector<HTMLElement>('.workflow-tasks-editor');
+    const field = tasks?.querySelector<HTMLElement>('input[aria-invalid="true"]') ?? tasks;
+    field?.scrollIntoView({ block: 'nearest' });
+    field?.focus({ preventScroll: true });
+  }
+  function unfinishedTaskName(action = 'checking or saving this definition') {
+    if (kind !== 'workflows') return false;
+    const current = getDefinitionDraft(client!, slot);
+    let tasks: unknown;
+    try {
+      tasks = JSON.parse(current.spec)?.tasks;
+    } catch {
+      // The definition check reports invalid JSON separately.
+    }
+    if (!Array.isArray(tasks) || !readWorkflowTaskNames(client!, nameDraftPart, tasks).length)
+      return false;
+    setDefinitionDraft(client!, slot, {
+      ...current,
+      message: `Resolve the task name in Workflow tasks before ${action}.`,
+    });
+    focusTasks();
+    return true;
+  }
+  async function copyWorkflowYAML(copyDraft: boolean) {
+    if (!savedWorkflow || !workflowCopySource) return;
+    setWorkflowCopy(undefined);
+    if (copyDraft && unfinishedTaskName('copying this draft')) return;
+    const current = copyDraft ? getDefinitionDraft(client!, slot) : undefined;
+    const label = copyDraft ? 'Draft' : 'Saved';
+    let message: string;
+    let yaml: string | undefined;
+    try {
+      const source = importDefinitionSpec(
+        current?.spec ?? savedWorkflow.spec_json,
+        'WorkflowJob',
+        current?.namespace ?? savedWorkflow.namespace,
+        current?.name ?? savedWorkflow.name,
+      );
+      const output = manifestYAML(source);
+      if (await copyText(output)) {
+        message = `${label} Workflow YAML copied.`;
+      } else {
+        message = `Clipboard unavailable. Select the ${label.toLowerCase()} YAML below to copy it.`;
+        yaml = output;
+      }
+    } catch (error) {
+      message =
+        error instanceof Error
+          ? error.message
+          : `Could not prepare the ${label.toLowerCase()} YAML.`;
+    }
+    setWorkflowCopy({ source: workflowCopySource, draftSpec: current?.spec, message, yaml });
   }
   function editSection(section: JobSection) {
     const command =
@@ -190,6 +347,47 @@ export function DefinitionEditor({
   const rawSpec = (
     <details className="advanced-details definition-raw">
       <summary>Advanced spec JSON</summary>
+      {savedWorkflow && workflowCopySource && (
+        <Flex gap="2" align="center" wrap="wrap" mb="2">
+          <Button
+            type="button"
+            size="1"
+            variant="outline"
+            color="gray"
+            onClick={() => void copyWorkflowYAML(false)}
+          >
+            Copy saved YAML
+          </Button>
+          {draft.spec !== savedWorkflow.spec_json && !draft.merge && (
+            <Button
+              type="button"
+              size="1"
+              variant="outline"
+              color="gray"
+              onClick={() => void copyWorkflowYAML(true)}
+            >
+              Copy draft YAML
+            </Button>
+          )}
+          {currentWorkflowCopy && (
+            <Text size="1" role="status">
+              {currentWorkflowCopy.message}
+            </Text>
+          )}
+        </Flex>
+      )}
+      {savedWorkflow && currentWorkflowCopy?.yaml && (
+        <TextArea
+          aria-label={
+            currentWorkflowCopy.draftSpec === undefined
+              ? 'Saved Workflow YAML'
+              : 'Draft Workflow YAML'
+          }
+          value={currentWorkflowCopy.yaml}
+          rows={12}
+          readOnly
+        />
+      )}
       {commandError ? (
         <Text as="p" size="2">
           Finish the Command field before viewing or editing its generated JSON.
@@ -211,16 +409,17 @@ export function DefinitionEditor({
       className={`definition-editor${!embedded && kind === 'jobs' ? ' job-authoring' : ''}`}
       ref={authoring}
     >
-      {!embedded && (
-        <Back to={collectionPath(location, kind)}>
-          Back to {kind === 'jobs' ? 'Jobs' : 'Workflows'}
-        </Back>
-      )}
+      {!embedded && <Back to={back}>Back to {kind === 'jobs' ? 'Jobs' : 'Workflows'}</Back>}
       {!embedded && (
         <PageHeading
           title={kind === 'jobs' ? 'Job definition' : 'Workflow definition'}
           action={
-            <Flex gap="3" align="center">
+            <Flex gap="2" align="center" wrap="wrap">
+              {kind === 'workflows' && !waitingForLoad && draft.spec !== '{}' && (
+                <Button size="1" variant="outline" color="gray" onClick={focusTasks}>
+                  Edit tasks
+                </Button>
+              )}
               <Button
                 size="1"
                 variant="ghost"
@@ -232,8 +431,10 @@ export function DefinitionEditor({
               </Button>
               <Button
                 size="2"
-                disabled={!identity || waitingForLoad || Boolean(commandError)}
-                onClick={() => reviewHeading.current?.focus()}
+                disabled={!identity || waitingForLoad || retainedTarget || Boolean(commandError)}
+                onClick={() => {
+                  if (!unfinishedTaskName()) reviewHeading.current?.focus();
+                }}
               >
                 Review changes
               </Button>
@@ -241,15 +442,46 @@ export function DefinitionEditor({
           }
         />
       )}
-      {retainedTarget && (
-        <section className="m4-notice" role="status">
-          <Text as="p" size="2">
-            Your draft for {draft.name} in {draft.namespace} is still open.
+      {draft.saveDenied === 'acknowledged' && (
+        <section className="m4-notice" role="status" tabIndex={-1} ref={saveDenialNotice}>
+          <Text as="p" size="2" weight="medium">
+            Save was denied
           </Text>
-          <Text as="p" size="1" color="gray">
-            Discard this draft to open {requestedName} in {params.get('namespace')}.
+          <Text as="p" size="1" mt="2">
+            Your draft is still in this tab. Check it against the cluster again before saving.
           </Text>
         </section>
+      )}
+      {retainedTarget && (
+        <section className="m4-notice" aria-label="Another definition draft is open">
+          <Text as="p" size="2">
+            {draft.name
+              ? `Your draft for ${draft.name} in ${draft.namespace} is still open and is read-only here.`
+              : 'An unfinished draft is still open and is read-only here.'}
+          </Text>
+          <Text as="p" size="1" color="gray">
+            Discard the retained draft to open {requestedName}
+            {requestedNamespace && ` in ${requestedNamespace}`}.
+          </Text>
+          <Link
+            className="record-link"
+            to={{
+              pathname: location.pathname,
+              search: new URLSearchParams({
+                name: draft.name,
+                namespace: draft.namespace,
+              }).toString(),
+            }}
+            state={location.state}
+          >
+            Review retained draft
+          </Link>
+        </section>
+      )}
+      {refreshSavedJob && (
+        <Text as="p" size="2" color="gray" role="status">
+          Reading the current Job definition…
+        </Text>
       )}
       {commandError && (
         <section className="configuration-errors" role="alert" aria-label="Command needs attention">
@@ -276,7 +508,7 @@ export function DefinitionEditor({
                   <TextField.Root
                     aria-label={key === 'name' ? 'Definition name' : 'Definition namespace'}
                     value={draft[key]}
-                    disabled={blocked}
+                    disabled={blocked || !!requestedName}
                     onChange={(e) => edit(key, e.target.value)}
                   />
                 </label>
@@ -324,6 +556,8 @@ export function DefinitionEditor({
                   namespace={draft.namespace}
                   spec={draft.spec}
                   disabled={blocked}
+                  nameDraftPart={nameDraftPart}
+                  workflowTasksRef={workflowTasks}
                   change={(value) => edit('spec', value)}
                   commandInput={draft.commandInput}
                   changeCommand={(value, input) => edit('spec', value, input ?? null)}
@@ -378,12 +612,18 @@ export function DefinitionEditor({
             tabIndex={-1}
           >
             {reviewed
-              ? 'Checked configuration'
+              ? savedJob
+                ? 'Checked changes'
+                : 'Checked configuration'
               : draft.receipt
                 ? 'Saved configuration'
-                : 'Review configuration'}
+                : savedJob
+                  ? 'Review changes'
+                  : 'Review configuration'}
           </Heading>
-          {draft.receipt && !sample && <DefinitionReadiness kind={kind} receipt={draft.receipt} />}
+          {draft.receipt && !sample && (
+            <DefinitionReadiness kind={kind} receipt={draft.receipt} taskJob={taskJob} />
+          )}
           {draft.receipt && sample && (
             <Text as="p" size="2" color="gray" mb="3">
               Saved for this session.
@@ -396,31 +636,78 @@ export function DefinitionEditor({
                 : 'Checked against the cluster. Your changes have not been saved.'}
             </Text>
           )}
-          {!commandError && (
-            <DefinitionReview
-              kind={kind}
-              namespace={draft.namespace}
-              name={draft.name}
-              spec={draft.receipt?.spec_json ?? reviewed ?? draft.spec}
-              showSaveNotice={!draft.receipt}
-            />
+          {!commandError &&
+            (savedJob && !draft.receipt ? (
+              <JobDefinitionChanges saved={savedJob} spec={reviewed ?? draft.spec} />
+            ) : (
+              <DefinitionReview
+                kind={kind}
+                namespace={draft.namespace}
+                name={draft.name}
+                spec={draft.receipt?.spec_json ?? reviewed ?? draft.spec}
+                showSaveNotice={!draft.receipt}
+              />
+            ))}
+          {kind === 'jobs' && !sample && reviewed && draft.checked && (
+            <CheckedJobSchedule checked={draft.checked} />
+          )}
+          {deniedCheck && (
+            <>
+              <ErrorState
+                error={deniedCheck}
+                forbiddenHelp={
+                  <>
+                    The cluster check requires <code>{workload}:Apply</code> for{' '}
+                    <code>
+                      {draft.namespace}/{draft.name}
+                    </code>{' '}
+                    in <strong>{workspaceName(sessionIdentity, targetTenant)}</strong>. Your draft
+                    remains in this tab.
+                    {onOpenDraftYAML && ' Share its YAML with an authorized author to continue.'}
+                  </>
+                }
+              />
+              {onOpenDraftYAML && (
+                <Button size="1" variant="outline" mt="2" onClick={onOpenDraftYAML}>
+                  Open draft YAML
+                </Button>
+              )}
+            </>
+          )}
+          {jobReferenceIssue && (
+            <section aria-label="Workflow Job reference needs attention">
+              <ErrorState error={draft.error!} />
+              <Button
+                size="1"
+                variant="outline"
+                mt="2"
+                onClick={() => {
+                  if (embedded) onEditWorkflowJobReference?.(jobReferenceIssue.index);
+                  else workflowTasks.current?.focusJobReference(jobReferenceIssue.index);
+                }}
+              >
+                Edit Job reference for {jobReferenceIssue.name}
+              </Button>
+            </section>
           )}
           <Flex className="definition-action-bar" gap="3" align="center" wrap="wrap">
-            <Button
-              size="2"
-              ref={checkButton}
-              color={reviewed || draft.receipt ? 'gray' : 'blue'}
-              variant={reviewed || draft.receipt ? 'outline' : 'solid'}
-              disabled={!identity || blocked || Boolean(draft.conflict) || Boolean(commandError)}
-              loading={draft.busy === 'check'}
-              onClick={() => {
-                if (commandError) return;
-                checkingFromButton.current = document.activeElement === checkButton.current;
-                void definitionOperation(client!, kind, 'check');
-              }}
-            >
-              {sample ? 'Check sample definition' : 'Check against cluster'}
-            </Button>
+            {(!taskJob || !draft.receipt) && (
+              <Button
+                size="2"
+                ref={checkButton}
+                color={reviewed || draft.receipt ? 'gray' : 'blue'}
+                variant={reviewed || draft.receipt ? 'outline' : 'solid'}
+                disabled={!identity || blocked || Boolean(draft.conflict) || Boolean(commandError)}
+                loading={draft.busy === 'check'}
+                onClick={() => {
+                  if (commandError || unfinishedTaskName()) return;
+                  checkingFromButton.current = document.activeElement === checkButton.current;
+                  void definitionOperation(client!, slot, 'check');
+                }}
+              >
+                {sample ? 'Check sample definition' : 'Check against cluster'}
+              </Button>
+            )}
             {!draft.receipt && (
               <Button
                 size="2"
@@ -429,7 +716,7 @@ export function DefinitionEditor({
                 color={canSave ? 'blue' : 'gray'}
                 disabled={!canSave}
                 onClick={() => {
-                  if (canSave) setConfirm(true);
+                  if (canSave && !unfinishedTaskName()) setConfirm(true);
                 }}
               >
                 Save definition
@@ -443,8 +730,10 @@ export function DefinitionEditor({
           </Flex>
         </section>
       )}
-      {embedded && rawSpec}
-      {(rejected || draft.error) && <ErrorState error={(rejected || draft.error)!} />}
+      {embedded && !taskJob && rawSpec}
+      {!deniedCheck && !jobReferenceIssue && (rejected || draft.error) && (
+        <ErrorState error={(rejected || draft.error)!} />
+      )}
       {draft.loaded &&
         !draft.unknown &&
         draft.error instanceof APIError &&
@@ -462,7 +751,7 @@ export function DefinitionEditor({
               size="1"
               variant="outline"
               disabled={blocked}
-              onClick={() => void definitionOperation(client!, kind, 'refresh')}
+              onClick={() => void definitionOperation(client!, slot, 'refresh')}
             >
               Refresh version and keep edits
             </Button>
@@ -483,7 +772,7 @@ export function DefinitionEditor({
             />
           </details>
           <Text as="p" size="1" color="gray" mt="2">
-            Your edited spec remains in the editor. No write has been sent.
+            Your edited spec remains in the editor. Review the changes before saving again.
           </Text>
           <Flex gap="3" mt="3" wrap="wrap">
             {draft.loaded?.uid === draft.conflict.uid && (
@@ -491,7 +780,7 @@ export function DefinitionEditor({
                 size="1"
                 variant="outline"
                 disabled={blocked}
-                onClick={() => setResolve(true)}
+                onClick={() => keepDraftAgainstLive(client!, slot)}
               >
                 Merge changes
               </Button>
@@ -526,7 +815,7 @@ export function DefinitionEditor({
                     size="1"
                     variant={draft.merge?.choices[field.path] === 'local' ? 'solid' : 'outline'}
                     disabled={blocked}
-                    onClick={() => chooseDefinitionMerge(client!, kind, field.path, 'local')}
+                    onClick={() => chooseDefinitionMerge(client!, slot, field.path, 'local')}
                   >
                     Use my value
                   </Button>
@@ -540,7 +829,7 @@ export function DefinitionEditor({
                     size="1"
                     variant={draft.merge?.choices[field.path] === 'live' ? 'solid' : 'outline'}
                     disabled={blocked}
-                    onClick={() => chooseDefinitionMerge(client!, kind, field.path, 'live')}
+                    onClick={() => chooseDefinitionMerge(client!, slot, field.path, 'live')}
                   >
                     Use live value
                   </Button>
@@ -560,7 +849,7 @@ export function DefinitionEditor({
           <Button
             mt="3"
             disabled={blocked || !mergeResolved(draft.merge)}
-            onClick={() => acceptDefinitionMerge(client!, kind)}
+            onClick={() => acceptDefinitionMerge(client!, slot)}
           >
             Use merged draft
           </Button>
@@ -592,7 +881,7 @@ export function DefinitionEditor({
             mt="3"
             loading={draft.busy === 'reconcile'}
             disabled={Boolean(draft.busy) || Boolean(rejected)}
-            onClick={() => void definitionOperation(client!, kind, 'reconcile')}
+            onClick={() => void definitionOperation(client!, slot, 'reconcile')}
           >
             Check save outcome
           </Button>
@@ -613,13 +902,21 @@ export function DefinitionEditor({
           />
         </details>
       )}
-      <Dialog.Root open={confirm} onOpenChange={setConfirm}>
+      <Dialog.Root
+        open={confirm || reviewSaveDenial}
+        onOpenChange={(open) => {
+          setConfirm(open);
+          if (!open && reviewSaveDenial)
+            setDefinitionDraft(client!, slot, { ...draft, saveDenied: 'acknowledged' });
+        }}
+      >
         <Dialog.Content
           maxWidth="640px"
           className="definition-confirm"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            if (!saveButton.current?.disabled) saveButton.current?.focus();
+            if (saveDenialNotice.current) saveDenialNotice.current.focus();
+            else if (!saveButton.current?.disabled) saveButton.current?.focus();
             else reviewHeading.current?.focus();
           }}
           onOpenAutoFocus={(e) => {
@@ -627,85 +924,81 @@ export function DefinitionEditor({
             keep.current?.focus();
           }}
         >
-          <Dialog.Title>{draft.loaded ? 'Save changes?' : `Create this ${workload}?`}</Dialog.Title>
+          <Dialog.Title>
+            {reviewSaveDenial
+              ? 'Save was denied'
+              : draft.loaded
+                ? 'Save changes?'
+                : `Create this ${workload}?`}
+          </Dialog.Title>
           <Dialog.Description size="2">
-            {sample
-              ? `Save the sample definition in ${draft.namespace} for this session.`
-              : `Save the cluster-checked configuration to ${draft.namespace}.`}
+            {reviewSaveDenial
+              ? 'The server refused this save. No definition changes were written.'
+              : sample
+                ? `Save the sample definition in ${draft.namespace} for this session.`
+                : `Save the cluster-checked configuration to ${draft.namespace}.`}
           </Dialog.Description>
-          {rejected && <ErrorState error={rejected} />}
-          <DefinitionReview
-            kind={kind}
-            namespace={draft.namespace}
-            name={draft.name}
-            spec={draft.checked?.spec_json ?? '{}'}
-          />
-          <details className="advanced-details">
-            <summary>Checked JSON and version protection</summary>
-            <Facts
-              rows={[
-                ['Expected UID', draft.loaded?.uid || 'Create only'],
-                ['Expected version', draft.loaded?.resource_version || 'No existing resource'],
-                ['Digest', <code>{draft.checked?.manifest_digest}</code>],
-              ]}
-            />
-            <Text as="p" size="1" color="gray" mb="2">
-              {sample
-                ? 'The sample saves this checked JSON.'
-                : 'The save request sends this checked JSON, including any defaults supplied by the cluster.'}
+          {reviewSaveDenial ? (
+            <Text as="p" size="2" mt="3">
+              Your draft stays in this tab. You can review or edit it now. Check against the cluster
+              again after access is restored.
             </Text>
-            <TextArea
-              aria-label="Checked definition spec"
-              className="manifest-yaml"
-              readOnly
-              rows={12}
-              value={draft.checked?.spec_json ?? ''}
-            />
-          </details>
+          ) : (
+            <>
+              {rejected && <ErrorState error={rejected} />}
+              {savedJob && draft.checked ? (
+                <JobDefinitionChanges saved={savedJob} spec={draft.checked.spec_json} />
+              ) : (
+                <DefinitionReview
+                  kind={kind}
+                  namespace={draft.namespace}
+                  name={draft.name}
+                  spec={draft.checked?.spec_json ?? '{}'}
+                />
+              )}
+              <details className="advanced-details">
+                <summary>Checked JSON and version protection</summary>
+                <Facts
+                  rows={[
+                    ['Expected UID', draft.loaded?.uid || 'Create only'],
+                    ['Expected version', draft.loaded?.resource_version || 'No existing resource'],
+                    ['Digest', <code>{draft.checked?.manifest_digest}</code>],
+                  ]}
+                />
+                <Text as="p" size="1" color="gray" mb="2">
+                  {sample
+                    ? 'The sample saves this checked JSON.'
+                    : 'The save request sends this checked JSON, including any defaults supplied by the cluster.'}
+                </Text>
+                <TextArea
+                  aria-label="Checked definition spec"
+                  className="manifest-yaml"
+                  readOnly
+                  rows={12}
+                  value={draft.checked?.spec_json ?? ''}
+                />
+              </details>
+            </>
+          )}
           <Flex gap="3" justify="end" wrap="wrap" mt="4">
             <Dialog.Close>
               <Button ref={keep} size="1" color="gray" variant="soft">
-                Keep reviewing
+                {reviewSaveDenial ? 'Back to draft' : 'Keep reviewing'}
               </Button>
             </Dialog.Close>
-            <Button
-              size="2"
-              color="blue"
-              disabled={!canSave}
-              onClick={() => {
-                if (!canSave) return;
-                setConfirm(false);
-                void definitionOperation(client!, kind, 'apply');
-              }}
-            >
-              Confirm save
-            </Button>
-          </Flex>
-        </Dialog.Content>
-      </Dialog.Root>
-      <Dialog.Root open={resolve} onOpenChange={setResolve}>
-        <Dialog.Content maxWidth="540px">
-          <Dialog.Title>Merge these changes?</Dialog.Title>
-          <Dialog.Description size="2">
-            Changes to different fields will be combined. You will choose a value for each
-            conflicting field before checking the merged draft.
-          </Dialog.Description>
-          <Flex gap="3" justify="end" wrap="wrap" mt="4">
-            <Dialog.Close>
-              <Button size="1" variant="soft">
-                Keep comparing
+            {!reviewSaveDenial && (
+              <Button
+                size="2"
+                color="blue"
+                disabled={!canSave}
+                onClick={() => {
+                  if (!canSave || unfinishedTaskName()) return;
+                  void definitionOperation(client!, slot, 'apply').finally(() => setConfirm(false));
+                }}
+              >
+                Confirm save
               </Button>
-            </Dialog.Close>
-            <Button
-              size="1"
-              disabled={blocked}
-              onClick={() => {
-                keepDraftAgainstLive(client!, kind);
-                setResolve(false);
-              }}
-            >
-              Prepare merged draft
-            </Button>
+            )}
           </Flex>
         </Dialog.Content>
       </Dialog.Root>
@@ -737,7 +1030,24 @@ export function DefinitionEditor({
               color="gray"
               disabled={Boolean(draft.busy) || Boolean(rejected)}
               onClick={() => {
-                setDefinitionDraft(client!, kind, { namespace: '', name: '', spec: '{}' });
+                setDefinitionDraft(client!, slot, { namespace: '', name: '', spec: '{}' });
+                if (slot === 'workflows' && !embedded) {
+                  clearWorkflowEditorView(client!, location.pathname, location.search);
+                  writeWorkflowTaskNames(client!, nameDraftPart, []);
+                  const job = getDefinitionDraft(client!, 'workflow-task-job');
+                  const [path, search = ''] = job.returnPath?.split('?') ?? [];
+                  if (
+                    path &&
+                    !unresolved(job) &&
+                    workflowEditorDraftPart(path, search) ===
+                      workflowEditorDraftPart(location.pathname, location.search)
+                  )
+                    setDefinitionDraft(client!, 'workflow-task-job', {
+                      namespace: '',
+                      name: '',
+                      spec: '{}',
+                    });
+                }
                 setDiscard(false);
               }}
             >
@@ -765,7 +1075,8 @@ export function DefinitionEditor({
               disabled={blocked}
               onClick={() => {
                 setReload(false);
-                void definitionOperation(client!, kind, 'load');
+                if (kind === 'workflows') writeWorkflowTaskNames(client!, nameDraftPart, []);
+                void definitionOperation(client!, slot, 'load');
               }}
             >
               Load live spec

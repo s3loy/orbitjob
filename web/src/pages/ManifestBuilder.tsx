@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
 import {
   Button,
   Checkbox,
@@ -6,7 +7,6 @@ import {
   Flex,
   Heading,
   Select,
-  Table,
   Tabs,
   Text,
   TextArea,
@@ -29,7 +29,7 @@ import { WorkflowSchedulePreview } from '../WorkflowSchedulePreview';
 import { ContainerImageField } from '../ContainerImageField';
 import { WorkloadAssistant } from '../WorkloadAssistant';
 import { NamespaceField } from '../NamespaceField';
-import { WorkflowJobPicker } from '../WorkflowJobPicker';
+import { WorkflowTasksEditor, type WorkflowTaskEditing } from '../WorkflowTasksEditor';
 import {
   administrationAuthenticationError,
   useAdministrationAuthenticationError,
@@ -43,10 +43,9 @@ import {
   manifestYAML,
   type Draft,
   type ManifestKind,
-  type Task,
 } from '../api/manifests';
 import '../manifest.css';
-import { ExecutionResourcesFields } from '../ExecutionResourcesFields';
+import { ExecutionResourcesFields, jobResourceHelp } from '../ExecutionResourcesFields';
 import { ExecutionCommandFields } from '../ExecutionCommandFields';
 import { RuntimePresetField } from '../RuntimePresetField';
 import { runtimePresetDraft } from '../runtime-presets';
@@ -56,6 +55,16 @@ import { JobStartingPoint } from '../JobStartingPoint';
 import { JobBehaviorPreview } from '../JobBehaviorPreview';
 import { focusJobSection, type JobSection } from '../job-authoring-focus';
 import { namespaceCatalogKnown } from '../workspace';
+import { jobCreationNeedsNamespace } from '../job-creation';
+import { JobCreationUnavailable } from '../JobCreationUnavailable';
+import {
+  readWorkflowDraft,
+  readWorkflowTaskNames,
+  clearWorkflowEditorView,
+  workflowEditorDraftPart,
+  writeWorkflowDraft,
+  writeWorkflowTaskNames,
+} from '../workflow-draft-storage';
 import '../job-journey.css';
 
 type BuilderDraft = {
@@ -68,6 +77,65 @@ type BuilderDraft = {
 };
 const savedDrafts = new WeakMap<object, Map<ManifestKind, BuilderDraft>>();
 const pendingYAML = new WeakMap<object, Map<ManifestKind, string>>();
+const retainedBuilderDraft = z.object({
+  draft: z.object({
+    kind: z.enum(['ScheduledJob', 'WorkflowJob']),
+    executionPolicyVersion: z.number().optional(),
+    retrySafe: z.boolean().optional(),
+    resources: z
+      .object({
+        requests: z.record(z.string(), z.string()).optional(),
+        limits: z.record(z.string(), z.string()).optional(),
+      })
+      .optional(),
+    name: z.string(),
+    namespace: z.string(),
+    schedule: z.string(),
+    timeZone: z.string(),
+    image: z.string(),
+    command: z.array(z.string()),
+    args: z.array(z.string()),
+    timeout: z.string(),
+    attempts: z.string(),
+    backoff: z.string(),
+    success: z.string(),
+    failed: z.string(),
+    concurrency: z.string(),
+    misfire: z.string(),
+    suspend: z.boolean(),
+    failPolicy: z.string(),
+    tasks: z.array(
+      z.object({
+        name: z.string(),
+        job: z.string(),
+        dependencies: z.array(z.string()),
+        combination: z.enum(['', 'all', 'any']),
+        rules: z.array(
+          z.object({
+            task: z.string(),
+            field: z.string(),
+            operator: z.string(),
+            values: z.array(z.string()),
+            number: z.string(),
+          }),
+        ),
+      }),
+    ),
+    sourceSpec: z.record(z.string(), z.unknown()).optional(),
+    sourceFormSpec: z.record(z.string(), z.unknown()).optional(),
+  }),
+  reviewedSpec: z.string().optional(),
+  reviewedFormSpec: z.string().optional(),
+  sourceLabel: z.string().optional(),
+  startingNew: z.boolean().optional(),
+  commandInput: z
+    .object({
+      text: z.string(),
+      error: z.string(),
+      value: z.object({ command: z.array(z.string()), args: z.array(z.string()) }),
+    })
+    .optional(),
+});
 
 function newBuilderDraft(kind: ManifestKind, sample: boolean, namespace = ''): Draft {
   const initial = initialDraft(kind);
@@ -108,35 +176,61 @@ function Builder({ kind }: { kind: ManifestKind }) {
   const location = useLocation();
   const { client, mode, identity } = useSession();
   const rejected = useAdministrationAuthenticationError(client);
-  const definitionKind = kind === 'ScheduledJob' ? 'jobs' : 'workflows';
+  const workflow = kind === 'WorkflowJob';
+  const needsNamespace = !workflow && jobCreationNeedsNamespace(mode, identity);
+  const draftKey = workflow ? '' : 'job:';
+  const nameDraftPart = workflowEditorDraftPart(location.pathname, location.search);
+  const definitionKind = workflow ? 'workflows' : 'jobs';
   const online = useDefinitionDraft(client!, definitionKind);
-  const [builder, setBuilder] = useState<BuilderDraft>(
-    () =>
-      savedDrafts.get(client!)?.get(kind) ?? {
-        startingNew: kind === 'ScheduledJob',
-        draft: newBuilderDraft(
-          kind,
-          mode === 'demo',
-          kind === 'ScheduledJob' &&
-            namespaceCatalogKnown(identity) &&
-            identity!.workload_namespaces.length === 1
-            ? identity!.workload_namespaces[0]
-            : '',
-        ),
-      },
-  );
+  const [builder, setBuilder] = useState<BuilderDraft>(() => {
+    const remembered = savedDrafts.get(client!)?.get(kind);
+    if (remembered) return remembered;
+    const restored = retainedBuilderDraft.safeParse(
+      readWorkflowDraft(client!, draftKey + 'builder'),
+    );
+    if (restored.success && restored.data.draft.kind === kind) return restored.data;
+    return {
+      startingNew: kind === 'ScheduledJob',
+      draft: newBuilderDraft(
+        kind,
+        mode === 'demo',
+        namespaceCatalogKnown(identity) && identity!.workload_namespaces.length === 1
+          ? identity!.workload_namespaces[0]
+          : '',
+      ),
+    };
+  });
   const draft = builder.draft;
-  const [tab, setTab] = useState('configuration');
+  const [tab, changeTab] = useState(() => {
+    if (workflow && new URLSearchParams(location.search).get('tab') === 'tasks') return 'tasks';
+    const retained = readWorkflowDraft(client!, draftKey + 'tab');
+    if (
+      retained === 'publish' &&
+      builder.reviewedSpec &&
+      online.name === draft.name &&
+      online.namespace === draft.namespace &&
+      online.spec !== '{}'
+    )
+      return retained;
+    return (workflow && retained === 'tasks') || retained === 'manifest'
+      ? retained
+      : 'configuration';
+  });
+  function setTab(value: string) {
+    changeTab(value);
+    writeWorkflowDraft(client!, draftKey + 'tab', value);
+  }
   const [checked, setChecked] = useState(false);
   const [failedChecks, setFailedChecks] = useState(0);
   const [notice, setNotice] = useState('');
   const [conflictingDraft, setConflictingDraft] = useState(false);
-  const [selected, setSelected] = useState(0);
   const [commandEpoch, setCommandEpoch] = useState(0);
   const [leaving, setLeaving] = useState(false);
-  const [yamlInput, setYAMLInput] = useState<string | null>(() =>
-    client ? (pendingYAML.get(client)?.get(kind) ?? null) : null,
-  );
+  const [yamlInput, setYAMLInput] = useState<string | null>(() => {
+    const remembered = client && pendingYAML.get(client)?.get(kind);
+    const saved = remembered ?? readWorkflowDraft(client!, draftKey + 'yaml');
+    return typeof saved === 'string' ? saved : null;
+  });
   const [yamlError, setYAMLError] = useState('');
   const [importing, setImporting] = useState(false);
   const [cleanupPreview, setCleanupPreview] = useState<ManifestImportPreview | null>(null);
@@ -144,6 +238,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
   useEffect(() => () => importController.current?.abort(), []);
   const validation = useRef<HTMLDivElement>(null);
   const authoring = useRef<HTMLDivElement>(null);
+  const workflowTasks = useRef<WorkflowTaskEditing>(null);
   const issues = checked || failedChecks ? checkDraft(draft) : [];
   const commandError =
     kind === 'ScheduledJob' ? executionCommandInputError(builder.commandInput, draft) : '';
@@ -162,22 +257,40 @@ function Builder({ kind }: { kind: ManifestKind }) {
       // render. The full source travels with it, including admission defaults.
       remember(projected, online.spec, manifestSpecJSON(projected), builder.startingNew, null);
       setCommandEpoch((epoch) => epoch + 1);
-      setSelected(0);
     } catch (error) {
       onlineIssue = error instanceof Error ? error.message : 'The advanced spec cannot be read.';
     }
   }
   const onlineLocked = onlineChanged || (sameTarget && unresolved(online));
   const configurationLocked = Boolean(rejected) || yamlChanged || onlineLocked || importing;
-  const workflow = kind === 'WorkflowJob';
   const hasStartingContent =
     Boolean(builder.commandInput) ||
     Boolean(draft.name) ||
     manifestSpecJSON(draft) !== manifestSpecJSON(newBuilderDraft(kind, false));
   const collection = collectionPath(location, definitionKind);
+  const saveOutcome = unresolved(online) || Boolean(online.receipt);
+  const reviewAvailable = !needsNamespace || saveOutcome;
+  const activeTab = !reviewAvailable && tab === 'publish' ? 'configuration' : tab;
   useEffect(() => {
     if (failedChecks) validation.current?.focus();
   }, [failedChecks]);
+  function stashBuilder(value: BuilderDraft) {
+    if (!client) return;
+    const drafts = savedDrafts.get(client) ?? new Map<ManifestKind, BuilderDraft>();
+    drafts.set(kind, value);
+    savedDrafts.set(client, drafts);
+    writeWorkflowDraft(client, draftKey + 'builder', value);
+  }
+  function stashYAML(value?: string) {
+    if (!client) return;
+    if (value === undefined) pendingYAML.get(client)?.delete(kind);
+    else {
+      const edits = pendingYAML.get(client) ?? new Map<ManifestKind, string>();
+      edits.set(kind, value);
+      pendingYAML.set(client, edits);
+    }
+    writeWorkflowDraft(client, draftKey + 'yaml', value);
+  }
   function remember(
     next: Draft,
     reviewedSpec = builder.reviewedSpec,
@@ -194,11 +307,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
       commandInput: commandInput ?? undefined,
     };
     setBuilder(value);
-    if (client) {
-      const drafts = savedDrafts.get(client) ?? new Map<ManifestKind, BuilderDraft>();
-      drafts.set(kind, value);
-      savedDrafts.set(client, drafts);
-    }
+    stashBuilder(value);
   }
   function startFrom(next: Draft, sourceLabel: string) {
     if (configurationLocked || unresolved(online) || administrationAuthenticationError(client))
@@ -206,18 +315,13 @@ function Builder({ kind }: { kind: ManifestKind }) {
     const value = { draft: next, sourceLabel, startingNew: true };
     setBuilder(value);
     setCommandEpoch((epoch) => epoch + 1);
-    if (client) {
-      const drafts = savedDrafts.get(client) ?? new Map<ManifestKind, BuilderDraft>();
-      drafts.set(kind, value);
-      savedDrafts.set(client, drafts);
-      pendingYAML.get(client)?.delete(kind);
-    }
+    stashBuilder(value);
+    stashYAML();
     setYAMLInput(null);
     setYAMLError('');
     setChecked(false);
     setFailedChecks(0);
     setNotice('');
-    setSelected(0);
   }
   function editSection(section: JobSection) {
     setTab('configuration');
@@ -236,11 +340,11 @@ function Builder({ kind }: { kind: ManifestKind }) {
   function applyImported(imported: Draft) {
     if (administrationAuthenticationError(client) || importController.current?.signal.aborted)
       return;
+    if (workflow) writeWorkflowTaskNames(client!, nameDraftPart, []);
     remember(imported, builder.reviewedSpec, builder.reviewedFormSpec, builder.startingNew, null);
     setCommandEpoch((epoch) => epoch + 1);
     setYAMLInput(null);
-    setSelected(0);
-    if (client) pendingYAML.get(client)?.delete(kind);
+    stashYAML();
     setYAMLError('');
     setChecked(true);
     setFailedChecks((count) => (checkDraft(imported).length ? count + 1 : 0));
@@ -269,23 +373,11 @@ function Builder({ kind }: { kind: ManifestKind }) {
   }
   function change<K extends keyof Draft>(key: K, value: Draft[K]) {
     if (configurationLocked) return;
-    setBuilder((current) => {
-      const next = { ...current, draft: { ...current.draft, [key]: value } };
-      if (client) {
-        const drafts = savedDrafts.get(client) ?? new Map<ManifestKind, BuilderDraft>();
-        drafts.set(kind, next);
-        savedDrafts.set(client, drafts);
-      }
-      return next;
-    });
+    const next = { ...builder, draft: { ...draft, [key]: value } };
+    stashBuilder(next);
+    setBuilder(next);
     setChecked(false);
     setNotice('');
-  }
-  function taskChange(patch: Partial<Task>) {
-    change(
-      'tasks',
-      draft.tasks.map((t, i) => (i === selected ? { ...t, ...patch } : t)),
-    );
   }
   function unfinishedCommand() {
     if (!commandError) return false;
@@ -293,9 +385,22 @@ function Builder({ kind }: { kind: ManifestKind }) {
     editSection('container');
     return true;
   }
+  function unfinishedTaskName() {
+    if (!workflow || !readWorkflowTaskNames(client!, nameDraftPart, draft.tasks).length)
+      return false;
+    setNotice(
+      'Resolve the task name in Tasks before reviewing, checking, or exporting this draft.',
+    );
+    setTab('tasks');
+    return true;
+  }
   function publish() {
     if (administrationAuthenticationError(client)) return;
-    if (unfinishedCommand()) return;
+    if (needsNamespace) {
+      if (saveOutcome) setTab('publish');
+      return;
+    }
+    if (unfinishedCommand() || unfinishedTaskName()) return;
     if (onlineLocked) {
       setTab('publish');
       return;
@@ -357,7 +462,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
   }
   function check() {
     if (onlineLocked || administrationAuthenticationError(client)) return;
-    if (unfinishedCommand()) return;
+    if (unfinishedCommand() || unfinishedTaskName()) return;
     if (yamlChanged) {
       setNotice(
         'Choose whether to import your YAML edits or keep the configuration form before checking.',
@@ -375,12 +480,12 @@ function Builder({ kind }: { kind: ManifestKind }) {
   }
   function discardYAMLEdits() {
     setYAMLInput(null);
-    if (client) pendingYAML.get(client)?.delete(kind);
+    stashYAML();
     setYAMLError('');
     setNotice('YAML edits discarded.');
   }
   async function copy() {
-    if (unfinishedCommand()) return;
+    if (unfinishedCommand() || unfinishedTaskName()) return;
     if (await copyText(editorYAML)) {
       setNotice('YAML copied.');
     } else {
@@ -389,7 +494,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
     }
   }
   function download() {
-    if (unfinishedCommand()) return;
+    if (unfinishedCommand() || unfinishedTaskName()) return;
     const url = URL.createObjectURL(
       new Blob([editorYAML], { type: 'application/yaml;charset=utf-8' }),
     );
@@ -441,19 +546,6 @@ function Builder({ kind }: { kind: ManifestKind }) {
     FailFast: 'Stop on failure',
     Continue: 'Continue other tasks',
   };
-  const ruleLabels: Record<string, string> = {
-    phase: 'Result',
-    attempts: 'Attempts',
-    duration_ms: 'Duration (ms)',
-    eq: 'Is',
-    ne: 'Is not',
-    in: 'Is one of',
-    not_in: 'Is not one of',
-    lt: 'Less than',
-    le: 'At most',
-    gt: 'Greater than',
-    ge: 'At least',
-  };
   const select = (label: string, key: keyof Draft, values: string[]) => (
     <label className="manifest-field" key={key}>
       <Text size="2" weight="medium">
@@ -475,15 +567,22 @@ function Builder({ kind }: { kind: ManifestKind }) {
       </Select.Root>
     </label>
   );
-  const task = draft.tasks[selected];
+  if (needsNamespace && !hasStartingContent && yamlInput === null && !online.name && !rejected)
+    return (
+      <>
+        <Back to={collection}>Back to Jobs</Back>
+        <PageHeading title="Job creation" />
+        <JobCreationUnavailable />
+      </>
+    );
   return (
     <div className={`workload-builder${workflow ? '' : ' job-authoring'}`} ref={authoring}>
       <Back to={collection}>Back to {kind === 'ScheduledJob' ? 'Jobs' : 'Workflows'}</Back>
       <PageHeading
-        title={workflow ? 'Create a workflow' : 'Create a job'}
+        title={workflow ? 'Create a workflow' : needsNamespace ? 'Job draft' : 'Create a job'}
         action={
-          tab !== 'publish' && (
-            <Flex gap="3" align="center" wrap="wrap">
+          activeTab !== 'publish' && (
+            <Flex gap="2" align="center" wrap="wrap">
               <Button size="1" color="gray" variant="ghost" onClick={() => setLeaving(true)}>
                 Discard draft
               </Button>
@@ -496,9 +595,13 @@ function Builder({ kind }: { kind: ManifestKind }) {
               >
                 Check draft
               </Button>
-              {tab !== 'manifest' && (
-                <Button size="2" disabled={yamlChanged || !!rejected} onClick={publish}>
-                  Review and save
+              {reviewAvailable && activeTab !== 'manifest' && (
+                <Button
+                  size="2"
+                  disabled={!!rejected || (!needsNamespace && yamlChanged)}
+                  onClick={publish}
+                >
+                  {needsNamespace ? 'View save outcome' : 'Review and save'}
                 </Button>
               )}
             </Flex>
@@ -506,6 +609,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
         }
       />
       {rejected && <ErrorState error={rejected} />}
+      {needsNamespace && <JobCreationUnavailable />}
       {commandError && (
         <section className="configuration-errors" role="alert" aria-label="Command needs attention">
           <Text as="p" size="2">
@@ -528,7 +632,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
           <Flex gap="3" mt="3" wrap="wrap">
             <Button
               onClick={() => {
-                if (!unfinishedCommand()) setTab('publish');
+                if (!unfinishedCommand() && !unfinishedTaskName()) setTab('publish');
               }}
             >
               Return to advanced JSON
@@ -538,7 +642,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
               disabled={!!rejected}
               onClick={() => {
                 if (administrationAuthenticationError(client)) return;
-                if (unfinishedCommand()) return;
+                if (unfinishedCommand() || unfinishedTaskName()) return;
                 const retained = getDefinitionDraft(client!, definitionKind);
                 if (unresolved(retained)) return;
                 const spec = manifestSpecJSON(draft);
@@ -608,7 +712,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
           <Text as="p" size="2">
             {notice}
           </Text>
-          {conflictingDraft && (
+          {conflictingDraft && !needsNamespace && (
             <Flex gap="3" mt="3" wrap="wrap">
               <Button asChild variant="outline">
                 <Link to={`/definitions/${definitionKind}`} state={location.state}>
@@ -630,6 +734,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
                   if (
                     administrationAuthenticationError(client) ||
                     unfinishedCommand() ||
+                    unfinishedTaskName() ||
                     yamlChanged ||
                     onlineLocked ||
                     unresolved(
@@ -665,14 +770,18 @@ function Builder({ kind }: { kind: ManifestKind }) {
       )}
       <Tabs.Root
         className="job-tabs"
-        value={tab}
+        value={activeTab}
         onValueChange={(value) => (value === 'publish' ? publish() : setTab(value))}
       >
         <Tabs.List size="1">
           <Tabs.Trigger value="configuration">Configuration</Tabs.Trigger>
           {kind === 'WorkflowJob' && <Tabs.Trigger value="tasks">Tasks</Tabs.Trigger>}
           <Tabs.Trigger value="manifest">Advanced YAML</Tabs.Trigger>
-          {tab === 'publish' && <Tabs.Trigger value="publish">Review and save</Tabs.Trigger>}
+          {activeTab === 'publish' && (
+            <Tabs.Trigger value="publish">
+              {needsNamespace ? 'Save outcome' : 'Review and save'}
+            </Tabs.Trigger>
+          )}
         </Tabs.List>
         <Tabs.Content value="configuration" className="tab-content">
           {!workflow && (
@@ -819,12 +928,13 @@ function Builder({ kind }: { kind: ManifestKind }) {
                             'schedule',
                             workflow
                               ? 'Five cron fields: minute, hour, day, month, weekday.'
-                              : 'Five cron fields. Job schedules use UTC.',
+                              : 'Five cron fields. Add CRON_TZ for a named time zone. The default is UTC.',
                             'spec.schedule',
                           )}
                           <ScheduleGenerator
                             value={draft.schedule}
                             timeZone={workflow ? draft.timeZone || 'UTC' : 'UTC'}
+                            allowJobTimeZone={!workflow}
                             disabled={configurationLocked}
                             onChange={(value) => change('schedule', value)}
                           />
@@ -860,6 +970,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
                       <WorkflowSchedulePreview
                         schedule={draft.schedule}
                         zone={draft.timeZone || 'UTC'}
+                        paused={draft.suspend}
                       />
                     )}
                   </div>
@@ -867,10 +978,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
                 {!workflow && (
                   <details className="job-authoring-resources" data-job-section="resources">
                     <summary>Resources and repeat safety</summary>
-                    <p>
-                      Optional overrides. Cluster checks confirm resource defaults and limits before
-                      saving.
-                    </p>
+                    <p>{jobResourceHelp}</p>
                     <ExecutionResourcesFields
                       version={draft.executionPolicyVersion ?? 0}
                       retrySafe={draft.retrySafe ?? false}
@@ -969,280 +1077,30 @@ function Builder({ kind }: { kind: ManifestKind }) {
           </div>
         </Tabs.Content>
         {kind === 'WorkflowJob' && (
-          <Tabs.Content value="tasks" className="tab-content">
-            <fieldset className="workload-configuration" disabled={configurationLocked}>
-              <Flex justify="between" align="center" mb="4" gap="3">
-                <Heading size="3" weight="medium">
-                  Tasks
-                </Heading>
-                <Button
-                  size="1"
-                  color="gray"
-                  variant="outline"
-                  onClick={() => {
-                    change('tasks', [
-                      ...draft.tasks,
-                      {
-                        name: `task-${draft.tasks.length + 1}`,
-                        job: '',
-                        dependencies: [],
-                        combination: '',
-                        rules: [],
-                      },
-                    ]);
-                    setSelected(draft.tasks.length);
-                  }}
-                >
-                  Add task
-                </Button>
-              </Flex>
-              <Text as="p" size="1" color="gray" mb="3">
-                Select a job from the execution namespace for each task.
-              </Text>
-              <Table.Root size="1" className="ledger-table">
-                <Table.Header>
-                  <Table.Row>
-                    {['Task', 'Referenced Job', 'Dependencies'].map((h) => (
-                      <Table.ColumnHeaderCell key={h}>{h}</Table.ColumnHeaderCell>
-                    ))}
-                  </Table.Row>
-                </Table.Header>
-                <Table.Body>
-                  {draft.tasks.map((t, i) => (
-                    <Table.Row key={i}>
-                      <Table.RowHeaderCell>
-                        <button
-                          type="button"
-                          className="manifest-task-link"
-                          aria-pressed={selected === i}
-                          onClick={() => setSelected(i)}
-                        >
-                          {t.name || 'Unnamed task'}
-                        </button>
-                      </Table.RowHeaderCell>
-                      <Table.Cell>{t.job || 'Not set'}</Table.Cell>
-                      <Table.Cell>{t.dependencies.join(', ') || 'None'}</Table.Cell>
-                    </Table.Row>
-                  ))}
-                </Table.Body>
-              </Table.Root>
-              {task && (
-                <section className="m4-section">
-                  <Flex justify="between" align="center" mb="4">
-                    <Heading size="3" weight="medium">
-                      Selected task
-                    </Heading>
-                    <Button
-                      size="1"
-                      color="red"
-                      variant="ghost"
-                      onClick={() => {
-                        change(
-                          'tasks',
-                          draft.tasks.filter((_, i) => i !== selected),
-                        );
-                        setSelected(Math.max(0, selected - 1));
-                      }}
-                    >
-                      Remove task
-                    </Button>
-                  </Flex>
-                  <div className="manifest-fields">
-                    <label className="manifest-field">
-                      <Text size="1">Task name</Text>
-                      <TextField.Root
-                        aria-label="Task name"
-                        value={task.name}
-                        onChange={(e) => taskChange({ name: e.target.value })}
-                      />
-                    </label>
-                    <div>
-                      <label className="manifest-field">
-                        <Text size="1">Referenced Job name</Text>
-                        <TextField.Root
-                          aria-label="Referenced Job name"
-                          value={task.job}
-                          onChange={(e) => taskChange({ job: e.target.value })}
-                        />
-                      </label>
-                      <WorkflowJobPicker
-                        namespace={draft.namespace}
-                        value={task.job}
-                        disabled={configurationLocked}
-                        onChoose={(job) => taskChange({ job })}
-                      />
-                    </div>
-                    <label className="manifest-field">
-                      <Text size="1">Dependencies (comma separated)</Text>
-                      <TextField.Root
-                        aria-label="Dependencies"
-                        value={task.dependencies.join(',')}
-                        onChange={(e) =>
-                          taskChange({
-                            dependencies: e.target.value
-                              ? e.target.value.split(',').map((s) => s.trim())
-                              : [],
-                          })
-                        }
-                      />
-                    </label>
-                    <label className="manifest-field">
-                      <Text size="1">Rule combination</Text>
-                      <Select.Root
-                        disabled={configurationLocked}
-                        value={task.combination || 'none'}
-                        onValueChange={(v) =>
-                          taskChange({
-                            combination: v === 'none' ? '' : (v as 'all' | 'any'),
-                            rules:
-                              v === 'none'
-                                ? []
-                                : task.rules.length
-                                  ? task.rules
-                                  : [
-                                      {
-                                        task: task.dependencies[0] || '',
-                                        field: 'phase',
-                                        operator: 'eq',
-                                        values: ['Succeeded'],
-                                        number: '0',
-                                      },
-                                    ],
-                          })
-                        }
-                      >
-                        <Select.Trigger aria-label="Rule combination" />
-                        <Select.Content>
-                          <Select.Item value="none">Unconditional</Select.Item>
-                          <Select.Item value="all">All rules</Select.Item>
-                          <Select.Item value="any">At least one rule</Select.Item>
-                        </Select.Content>
-                      </Select.Root>
-                    </label>
-                  </div>
-                  {task.combination && (
-                    <>
-                      <Heading size="2" weight="medium" mb="3">
-                        Condition rules
-                      </Heading>
-                      {task.rules.map((rule, index) => (
-                        <div className="manifest-rule" key={index}>
-                          {(['task', 'field', 'operator'] as const).map((key) => (
-                            <label className="manifest-field" key={key}>
-                              <Text size="1">
-                                {key === 'task'
-                                  ? 'Dependency'
-                                  : key === 'field'
-                                    ? 'Measure'
-                                    : 'Condition'}
-                              </Text>
-                              <Select.Root
-                                disabled={configurationLocked}
-                                value={rule[key] || '__unset'}
-                                onValueChange={(v) => {
-                                  const next = { ...rule, [key]: v };
-                                  if (key === 'field') {
-                                    next.operator = v === 'phase' ? 'eq' : 'ge';
-                                    next.values = v === 'phase' ? ['Succeeded'] : [];
-                                  }
-                                  taskChange({
-                                    rules: task.rules.map((r, i) => (i === index ? next : r)),
-                                  });
-                                }}
-                              >
-                                <Select.Trigger aria-label={`Rule ${index + 1} ${key}`} />
-                                <Select.Content>
-                                  {(key === 'task'
-                                    ? ['__unset', ...task.dependencies]
-                                    : key === 'field'
-                                      ? ['phase', 'attempts', 'duration_ms']
-                                      : rule.field === 'phase'
-                                        ? ['eq', 'ne', 'in', 'not_in']
-                                        : ['lt', 'le', 'gt', 'ge']
-                                  ).map((v) => (
-                                    <Select.Item key={v} value={v}>
-                                      {v === '__unset' ? 'Choose dependency' : (ruleLabels[v] ?? v)}
-                                    </Select.Item>
-                                  ))}
-                                </Select.Content>
-                              </Select.Root>
-                            </label>
-                          ))}
-                          <label className="manifest-field">
-                            <Text size="1">
-                              {rule.field === 'phase'
-                                ? 'Phases (comma separated)'
-                                : rule.field === 'duration_ms'
-                                  ? 'Duration in milliseconds'
-                                  : 'Number of attempts'}
-                            </Text>
-                            <TextField.Root
-                              aria-label={`Rule ${index + 1} value`}
-                              value={rule.field === 'phase' ? rule.values.join(',') : rule.number}
-                              onChange={(e) =>
-                                taskChange({
-                                  rules: task.rules.map((r, i) =>
-                                    i === index
-                                      ? {
-                                          ...r,
-                                          ...(rule.field === 'phase'
-                                            ? {
-                                                values: e.target.value
-                                                  .split(',')
-                                                  .map((v) => v.trim()),
-                                              }
-                                            : { number: e.target.value }),
-                                        }
-                                      : r,
-                                  ),
-                                })
-                              }
-                            />
-                          </label>
-                          <Button
-                            size="1"
-                            color="gray"
-                            variant="ghost"
-                            onClick={() =>
-                              taskChange({ rules: task.rules.filter((_, i) => i !== index) })
-                            }
-                          >
-                            Remove rule
-                          </Button>
-                        </div>
-                      ))}
-                      <Button
-                        size="1"
-                        color="gray"
-                        variant="outline"
-                        onClick={() =>
-                          taskChange({
-                            rules: [
-                              ...task.rules,
-                              {
-                                task: task.dependencies[0] || '',
-                                field: 'phase',
-                                operator: 'eq',
-                                values: ['Succeeded'],
-                                number: '0',
-                              },
-                            ],
-                          })
-                        }
-                      >
-                        Add rule
-                      </Button>
-                    </>
-                  )}
-                </section>
-              )}
-            </fieldset>
+          <Tabs.Content value="tasks" className="tab-content workflow-tasks-tab" forceMount>
+            <WorkflowTasksEditor
+              key={commandEpoch}
+              tasks={draft.tasks}
+              namespace={draft.namespace}
+              disabled={configurationLocked}
+              nameDraftPart={nameDraftPart}
+              editorRef={workflowTasks}
+              onChange={(tasks) => change('tasks', tasks)}
+            />
           </Tabs.Content>
         )}
         <Tabs.Content value="publish" className="tab-content">
           <DefinitionEditor
             embedded
             definitionKind={kind === 'ScheduledJob' ? 'jobs' : 'workflows'}
+            onOpenDraftYAML={() => {
+              setTab('manifest');
+              requestAnimationFrame(() => document.getElementById('manifest-yaml')?.focus());
+            }}
+            onEditWorkflowJobReference={(index) => {
+              setTab('tasks');
+              requestAnimationFrame(() => workflowTasks.current?.focusJobReference(index));
+            }}
           />
         </Tabs.Content>
         <Tabs.Content value="manifest" className="tab-content">
@@ -1315,7 +1173,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
                   color="gray"
                   variant="outline"
                   onClick={() => {
-                    if (unfinishedCommand()) return;
+                    if (unfinishedCommand() || unfinishedTaskName()) return;
                     selectTextArea('manifest-yaml');
                     setNotice('YAML selected. Press ⌘C or Ctrl+C to copy.');
                   }}
@@ -1354,11 +1212,7 @@ function Builder({ kind }: { kind: ManifestKind }) {
                 onChange={(event) => {
                   const value = event.target.value;
                   setYAMLInput(value);
-                  if (client) {
-                    const edits = pendingYAML.get(client) ?? new Map<ManifestKind, string>();
-                    edits.set(kind, value);
-                    pendingYAML.set(client, edits);
-                  }
+                  stashYAML(value);
                   setChecked(false);
                   setYAMLError('');
                 }}
@@ -1432,7 +1286,25 @@ function Builder({ kind }: { kind: ManifestKind }) {
                 onClick={() => {
                   if (client) {
                     savedDrafts.get(client)?.delete(kind);
-                    pendingYAML.get(client)?.delete(kind);
+                    stashYAML();
+                    writeWorkflowDraft(client, draftKey + 'builder', undefined);
+                    writeWorkflowDraft(client, draftKey + 'tab', undefined);
+                    if (sameTarget && !unresolved(online))
+                      setDefinitionDraft(client, definitionKind, {
+                        namespace: '',
+                        name: '',
+                        spec: '{}',
+                      });
+                    if (workflow) {
+                      clearWorkflowEditorView(client, location.pathname, location.search);
+                      const job = getDefinitionDraft(client, 'workflow-task-job');
+                      if (job.returnPath?.split('?')[0] === location.pathname && !unresolved(job))
+                        setDefinitionDraft(client, 'workflow-task-job', {
+                          namespace: '',
+                          name: '',
+                          spec: '{}',
+                        });
+                    }
                   }
                 }}
               >

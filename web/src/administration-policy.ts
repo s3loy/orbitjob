@@ -45,6 +45,15 @@ const monitoring = [
   'sloalert:Get',
   'sloalert:List',
 ];
+const workflowRead = [
+  'job:Get',
+  'job:List',
+  'instance:Get',
+  'instance:List',
+  'workflow:Get',
+  'workflow:List',
+];
+
 export const policyTemplates = {
   workloads: {
     name: 'Operate workloads and monitoring',
@@ -60,6 +69,17 @@ export const policyTemplates = {
       /:(Get|List|ReadLogs|GetBudget|ListBudgets)$/.test(action),
     ),
   },
+  workflowAuthor: {
+    name: 'Author and run Jobs and Workflows',
+    description:
+      'Create and edit definitions, start runs and follow their progress. Add log access separately.',
+    actions: [...workflowRead, 'job:Apply', 'job:Trigger', 'workflow:Apply', 'workflow:Trigger'],
+  },
+  workflowReview: {
+    name: 'Review Jobs, Workflows and runs',
+    description: 'Read definitions and execution history. Add log access separately.',
+    actions: workflowRead,
+  },
   monitoring: {
     name: 'Manage checks and service objectives',
     description: 'Configure checks, indicators and objectives; inspect results and error budgets.',
@@ -72,8 +92,11 @@ export function policyDocument(
   actions = policyTemplates.workloads.actions,
   scope: PolicyScope = { group: '*', type: '*', id: '*' },
 ) {
+  // Keep the selected scope while the draft has no actions.
   const types =
-    scope.type === '*' ? [...new Set(actions.map((action) => action.split(':')[0]))] : [scope.type];
+    scope.type === '*' && actions.length
+      ? [...new Set(actions.map((action) => action.split(':')[0]))]
+      : [scope.type];
   return JSON.stringify(
     {
       version: '1',
@@ -122,14 +145,18 @@ function supportedFields(value: unknown, fields: string[], path: string) {
         `Unsupported policy field ${path}.${key}. This API cannot enforce that rule. Keep the draft and revise the policy explicitly before creating it.`,
       );
 }
-export function parsePolicyDocument(value: string) {
+function readPolicyDocument(value: string) {
   const raw = policyJSON(value);
   supportedFields(raw, ['version', 'statement'], 'document');
   if (raw && typeof raw === 'object' && 'statement' in raw && Array.isArray(raw.statement))
     raw.statement.forEach((statement: unknown, index: number) =>
       supportedFields(statement, ['effect', 'action', 'resource'], `statement[${index}]`),
     );
-  const parsed = documentSchema.parse(raw);
+  return documentSchema.parse(raw);
+}
+
+export function parsePolicyDocument(value: string) {
+  const parsed = readPolicyDocument(value);
   if (!parsed.statement.length) throw new Error('Add at least one statement.');
   for (const [index, statement] of parsed.statement.entries()) {
     if (!statement.action.length || !statement.resource.length)
@@ -147,7 +174,7 @@ export function parsePolicyDocument(value: string) {
 }
 export function guidedPolicy(value: string) {
   try {
-    const document = parsePolicyDocument(value);
+    const document = readPolicyDocument(value);
     if (
       Object.keys(document).some((key) => !['version', 'statement'].includes(key)) ||
       document.version !== '1' ||
@@ -161,12 +188,13 @@ export function guidedPolicy(value: string) {
       statement.action.some((action) => !guidedActions.includes(action))
     )
       return;
-    const [, , group, tail] = statement.resource[0].split(':');
-    const split = tail.indexOf('/');
+    const reference = /^orbitjob:self:([^:]*):([^:/]+)\/(.*)$/.exec(statement.resource[0]);
+    if (!reference) return;
+    const [, group, type, id] = reference;
     const scope = {
       group,
-      type: statement.resource.length > 1 ? '*' : tail.slice(0, split),
-      id: tail.slice(split + 1),
+      type: statement.resource.length > 1 ? '*' : type,
+      id,
     };
     const generated = JSON.parse(policyDocument(statement.action, scope)) as {
       statement: { resource: string[] }[];

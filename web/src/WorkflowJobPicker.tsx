@@ -100,7 +100,10 @@ function JobPicker({ namespace, value, onChoose, disabled = false }: Props) {
                     disabled={disabled || !!rejected}
                     aria-label={`Use job ${job.name}`}
                     aria-pressed={job.name === value}
-                    onClick={() => onChoose(job.name)}
+                    onClick={() => {
+                      onChoose(job.name);
+                      setOpen(false);
+                    }}
                   >
                     {job.name}
                     {job.suspend ? ' (suspended)' : ''}

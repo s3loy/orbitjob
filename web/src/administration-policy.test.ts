@@ -104,6 +104,17 @@ test('guided resource scopes preserve exact group and ID, read-only excludes wri
   ).toBe(true);
 });
 
+test('an empty guided draft retains the resource scope without becoming a valid grant', () => {
+  const scope = { group: 'reporting', type: '*', id: '' };
+  expect(guidedPolicy(policyDocument([], scope))).toEqual({ actions: [], scope });
+  expect(() => parsePolicyDocument(policyDocument([], scope))).toThrow('needs actions');
+  const readyScope = { ...scope, type: 'job', id: '42' };
+  expect(guidedPolicy(policyDocument([], readyScope))?.scope).toEqual(readyScope);
+  expect(parsePolicyDocument(policyDocument(['job:Get'], readyScope)).statement).toEqual([
+    { effect: 'Allow', action: ['job:Get'], resource: ['orbitjob:self:reporting:job/42'] },
+  ]);
+});
+
 test('invalid scope, action wildcard and an empty task cannot be submitted', () => {
   const document = JSON.parse(policyDocument());
   document.statement[0].resource = ['orbitjob:foreign:*:job/*'];

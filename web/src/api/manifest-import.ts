@@ -8,8 +8,7 @@ import {
   manifestSchema,
   type Draft,
   type ManifestKind,
-  type Rule,
-  type Task,
+  workflowTasksFromSpec,
 } from './manifests';
 
 type ObjectValue = Record<string, unknown>;
@@ -132,27 +131,6 @@ function checkSupportedSpec(spec: ObjectValue, kind: ManifestKind) {
           );
       });
     }
-  });
-}
-
-function workflowTasks(spec: ObjectValue): Task[] {
-  return (spec.tasks as ObjectValue[]).map((task) => {
-    const condition = task.condition as ObjectValue | undefined;
-    return {
-      name: text(task.name),
-      job: text((task.jobRef as ObjectValue).name),
-      dependencies: list(task.dependsOn),
-      combination: condition ? (text(condition.type) as Task['combination']) : '',
-      rules: condition
-        ? (condition.rules as ObjectValue[]).map((rule): Rule => ({
-            task: text(rule.task),
-            field: text(rule.field),
-            operator: text(rule.operator),
-            values: list(rule.values),
-            number: text(rule.number),
-          }))
-        : [],
-    };
   });
 }
 
@@ -342,7 +320,7 @@ function importResource(value: unknown, expectedKind: ManifestKind): Draft {
     args: list(template?.args),
     backoff: text(template?.backoffLimit),
     attempts: text(retry?.maxAttempts),
-    tasks: expectedKind === 'WorkflowJob' ? workflowTasks(spec) : d.tasks,
+    tasks: expectedKind === 'WorkflowJob' ? workflowTasksFromSpec(spec.tasks) : d.tasks,
   };
   draft.sourceFormSpec = structuredClone(manifestObject(draft).spec) as ObjectValue;
   draft.sourceSpec = spec;

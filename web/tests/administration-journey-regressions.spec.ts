@@ -263,6 +263,7 @@ test('Default tenant administrator completes new workspace policy group and key 
   await page.getByLabel('Key name', { exact: true }).fill('Product deploy service');
   await page.getByRole('button', { name: 'Create a policy first', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Product operator');
+  await page.getByLabel('Policy task template', { exact: true }).selectOption('workloads');
   await page.getByRole('button', { name: 'Create policy', exact: true }).click();
   await follow(page, 'Product operator', 'policy', 'Use this policy for a key');
   await expect(page.getByLabel('Key name', { exact: true })).toHaveValue('Product deploy service');
@@ -329,6 +330,7 @@ test('definite non-key rejection received off-tab remains rejected and does not 
   const { writes, rejectPolicy } = await prepare(page, { rejectPolicy: true });
   await page.getByRole('tab', { name: 'Policies', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Rejected draft');
+  await page.getByLabel('Policy task template', { exact: true }).selectOption('workloads');
   await page.getByRole('button', { name: 'Create policy', exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
   await page.getByRole('tab', { name: 'API keys', exact: true }).click();
@@ -455,6 +457,7 @@ test('401 recovery clears revealed keys and confirmed receipts with the rejected
   const { writes, rejectAuthentication } = await prepare(page, { authenticationFailure: 'keys' });
   await page.getByRole('tab', { name: 'Policies', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Confirmed deployment policy');
+  await page.getByLabel('Policy task template', { exact: true }).selectOption('workloads');
   await page.getByRole('button', { name: 'Create policy', exact: true }).click();
   await follow(page, 'Confirmed deployment policy', 'policy', 'Use this policy for a key');
   await page.getByLabel('Key name', { exact: true }).fill('One-time deployment key');

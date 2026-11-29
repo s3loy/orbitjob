@@ -1,0 +1,29 @@
+.account-entry-body > .connection-guidance {
+  margin: 0;
+}
+
+.account-entry-actions {
+  margin-block: 16px 20px;
+}
+
+.account-entry-actions > * {
+  max-inline-size: 100%;
+}
+
+.account-entry-actions > .rt-Button {
+  min-block-size: 40px;
+}
+
+.account-entry-actions > .account-support-link {
+  background: var(--console-link);
+  color: var(--console-paper);
+}
+
+.account-entry-body .access-command {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.account-entry-links {
+  margin-block-start: 24px;
+}

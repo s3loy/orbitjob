@@ -35,6 +35,83 @@ async function connect(page: import('@playwright/test').Page) {
   await expect(page.getByRole('heading', { name: 'Create a job', exact: true })).toBeVisible();
 }
 
+test('a Job author checks local schedule times and loses the preview when changing the schedule', async ({
+  page,
+}) => {
+  const times = ['2027-03-08T13:30:00Z', '2027-03-15T12:30:00Z', '2027-03-22T12:30:00Z'];
+  const schedules: string[] = [];
+  let previewSupported = true;
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await connect(page);
+  await page.route('**/api/v1/definitions/jobs/team-ops/finance-next-window*', (route) => {
+    const body = route.request().postDataJSON();
+    expect(body.dry_run).toBe(true);
+    schedules.push(JSON.parse(body.spec_json).schedule);
+    return route.fulfill({
+      json: {
+        kind: 'jobs',
+        namespace: 'team-ops',
+        name: 'finance-next-window',
+        uid: 'schedule-checked-resource',
+        resource_version: '7',
+        generation: 1,
+        spec_json: body.spec_json,
+        manifest_digest: 'schedule-checked-spec',
+        last_request_id: '',
+        last_manifest_digest: '',
+        request_id: body.request_id,
+        state: 'validated',
+        ...(previewSupported && {
+          schedule_preview: {
+            time_zone: 'America/New_York',
+            calculated_at: '2027-03-07T12:00:00Z',
+            upcoming: times,
+          },
+        }),
+      },
+    });
+  });
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('finance-next-window');
+  await page.getByRole('combobox', { name: 'Trigger mode', exact: true }).click();
+  await page.getByRole('option', { name: 'Scheduled and manual', exact: true }).click();
+  await page.getByRole('button', { name: 'Generate schedule', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Generate a schedule' });
+  await dialog.getByLabel('Schedule time zone', { exact: true }).fill('America/New_York');
+  await dialog.getByRole('combobox', { name: 'Frequency', exact: true }).click();
+  await page.getByRole('option', { name: 'Weekly', exact: true }).click();
+  await dialog.getByLabel('Time', { exact: true }).fill('08:30');
+  const schedule = 'CRON_TZ=America/New_York 30 8 * * 1';
+  await expect(dialog.getByLabel('Generated cron expression', { exact: true })).toHaveText(
+    schedule,
+  );
+  await page.screenshot({ path: test.info().outputPath('job-named-zone-generator.png') });
+  await dialog.getByRole('button', { name: 'Use this schedule', exact: true }).click();
+  await expect(page.getByLabel('Configured schedule', { exact: true })).toHaveValue(schedule);
+  await page.getByRole('button', { name: 'Review and save', exact: true }).click();
+  const preview = page.getByRole('region', { name: 'Checked schedule times', exact: true });
+  await expect(preview).toHaveCount(0);
+  await page.getByRole('button', { name: 'Check against cluster', exact: true }).click();
+  await expect(preview).toContainText('Schedule uses America/New_York');
+  const occurrences = preview.getByRole('listitem');
+  await expect(occurrences.nth(0)).toContainText('8:30:00 AM EST');
+  await expect(occurrences.nth(0)).toContainText('1:30:00 PM UTC');
+  await expect(occurrences.nth(1)).toContainText('8:30:00 AM EDT');
+  await expect(occurrences.nth(1)).toContainText('12:30:00 PM UTC');
+  await expect(preview.locator('ol time').first()).toHaveAttribute('datetime', times[0]);
+  await preview.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath('job-checked-schedule-dst.png') });
+
+  previewSupported = false;
+  await page.getByRole('tab', { name: 'Configuration', exact: true }).click();
+  await page.getByLabel('Configured schedule', { exact: true }).fill('15 9 * * 1');
+  await page.getByRole('button', { name: 'Review and save', exact: true }).click();
+  await expect(preview).toHaveCount(0);
+  await page.getByRole('button', { name: 'Check against cluster', exact: true }).click();
+  await expect(preview).toContainText('Upcoming times are unavailable for this check.');
+  await expect(page.getByRole('button', { name: 'Save definition', exact: true })).toBeEnabled();
+  expect(schedules).toEqual([schedule, '15 9 * * 1']);
+});
+
 test('reviewing an incomplete job keeps the user in configuration with actionable errors', async ({
   page,
 }) => {

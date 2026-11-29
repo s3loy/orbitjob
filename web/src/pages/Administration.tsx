@@ -1,5 +1,5 @@
 import { AccountAdministration } from '../AccountAdministration';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Tabs, Text } from '@radix-ui/themes';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
@@ -80,7 +80,16 @@ function AdministrationSession() {
       (session.mode === 'demo' ? sampleWorkspace.id : ''),
   );
   const [scopeError, setScopeError] = useState<Error | undefined>(intent.error);
+  const memberTenant = params.get('members') ?? session.targetTenant;
   const [chosen, setChosen] = useState<WorkspaceLabel>();
+  const workspacePicker = useRef<HTMLButtonElement>(null);
+  const restorePickerFocus = useRef(false);
+  useEffect(() => {
+    if (restorePickerFocus.current) {
+      restorePickerFocus.current = false;
+      workspacePicker.current?.focus();
+    }
+  }, [tenant]);
   const panel: AdministrationSection = params.get('review') === 'key' ? 'keys' : selectedPanel;
   const authenticationError = rejectedCredential;
   const metadata = session.identity;
@@ -98,7 +107,8 @@ function AdministrationSession() {
           }
         : created
           ? { id: tenant, name: created.name, slug: '' }
-          : cachedWorkspace(cache, session.generation, tenant);
+          : (session.account?.workspaces.find((entry) => entry.id === tenant) ??
+            cachedWorkspace(cache, session.generation, tenant));
   const requested = params.get('workspace');
   useEffect(() => {
     if (!requested) return;
@@ -106,16 +116,17 @@ function AdministrationSession() {
     next.delete('workspace');
     setParams(next, { replace: true });
   }, [requested, params, setParams]);
-  function selectPanel(value: AdministrationSection) {
+  function selectPanel(value: AdministrationSection, membersOf?: string) {
     setPanel(value);
     const next = new URLSearchParams(params);
     next.delete('review');
     next.delete('page');
     next.delete('offset');
     next.set('panel', value);
+    if (membersOf) next.set('members', membersOf);
     setParams(next, { replace: true });
   }
-  function selectWorkspace(value: string, label?: WorkspaceLabel) {
+  function selectWorkspace(value: string, label?: WorkspaceLabel, fromPicker = false) {
     if (authenticationError) return;
     if (value === tenant) return;
     setScopeError(undefined);
@@ -127,6 +138,7 @@ function AdministrationSession() {
       );
       return;
     }
+    restorePickerFocus.current = fromPicker;
     setTenant(value);
     setChosen(label);
     const next = new URLSearchParams(params);
@@ -227,7 +239,15 @@ function AdministrationSession() {
         </Tabs.List>
         {session.account?.authenticated && (
           <Tabs.Content value="accounts" forceMount hidden={panel !== 'accounts'}>
-            <AccountAdministration />
+            <AccountAdministration
+              key={memberTenant}
+              targetTenant={memberTenant}
+              visible={panel === 'accounts'}
+              onCreatePolicy={() => {
+                if (memberTenant) selectWorkspace(memberTenant);
+                selectPanel('policies');
+              }}
+            />
           </Tabs.Content>
         )}
         {panel !== 'accounts' && (
@@ -236,11 +256,13 @@ function AdministrationSession() {
               key={`${panel}:${tenant}`}
               panel={panel}
               tenant={tenant}
-              setTenant={(value, label) => {
-                void selectWorkspace(value, label);
+              setTenant={(value, label, fromPicker) => {
+                void selectWorkspace(value, label, fromPicker);
               }}
               workspace={workspace}
+              workspacePicker={workspacePicker}
               onPanel={selectPanel}
+              onMembers={(row) => selectPanel('accounts', row.id)}
               authenticationError={authenticationError}
             />
           </Tabs.Content>

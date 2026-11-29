@@ -1,4 +1,27 @@
 import { expect, test } from './support';
+
+test('a retained API key boundary remains visible in the collapsed restrictions summary', async ({
+  page,
+}) => {
+  await page.goto('/console/');
+  await page.getByRole('button', { name: 'Explore sample data' }).click();
+  await page.getByRole('link', { name: 'Administration', exact: true }).click();
+  await page.getByRole('tab', { name: 'API keys', exact: true }).click();
+  await page.getByRole('button', { name: 'Management workspace', exact: true }).click();
+  await page.getByRole('button', { name: /Commerce Operations/ }).click();
+  const advanced = page.getByText('Advanced access restrictions', { exact: true });
+  await advanced.click();
+  await page.getByRole('button', { name: 'Permission boundary', exact: true }).click();
+  await page
+    .getByRole('group', { name: 'Permission boundary options', exact: true })
+    .getByRole('button', { name: /Workload operator/ })
+    .click();
+  await page.getByRole('tab', { name: 'Policies', exact: true }).click();
+  await page.getByRole('tab', { name: 'API keys', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Permission boundary', exact: true })).toBeHidden();
+  await expect(page.getByText('Boundary Workload operator', { exact: true })).toBeVisible();
+});
+
 test('administration key creation reveals once, supports manual copy and confirms revoke', async ({
   page,
 }) => {
@@ -58,16 +81,25 @@ test('administration key creation reveals once, supports manual copy and confirm
   await page.getByRole('button', { name: 'Discard key', exact: true }).click();
   await expect(reveal).toHaveCount(0);
   await expect(page.getByRole('rowheader', { name: /Release service/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Rename', exact: true }).click();
+  const rename = page.getByRole('button', { name: 'Rename', exact: true });
+  await rename.click();
+  await page.getByLabel('New key name').fill('Unsaved name');
+  await page.keyboard.press('Escape');
+  await expect(rename).toBeFocused();
+  await rename.click();
+  await expect(page.getByLabel('New key name')).toHaveValue('Release service');
   await page.getByLabel('New key name').fill('Production release');
   await page.getByRole('button', { name: 'Save name', exact: true }).click();
   await expect(page.getByRole('rowheader', { name: /Production release/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+  const revoke = page.getByRole('button', { name: 'Revoke', exact: true });
+  await revoke.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('cannot be undone');
+  await expect(dialog).toContainText('Production release');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Revoke', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await expect(revoke).toBeFocused();
+  await revoke.click();
   await page.getByRole('button', { name: 'Confirm revoke', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'Revoked', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'API keys', exact: true })).toBeFocused();
 });

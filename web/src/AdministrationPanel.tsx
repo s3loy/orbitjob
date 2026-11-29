@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   Button,
   Callout,
@@ -17,12 +17,24 @@ import { useSession } from './session';
 import { APIError } from './api/transport';
 import type { AdministrationClient, Key } from './api/administration';
 import { ErrorState, Loading, Paging } from './components';
+import { Facts } from './monitoring-ui';
 import { pageLimit, pageLimitParams, pageOffset, pageParams } from './list-state';
 import { NamedPicker, PolicyPicker } from './AdministrationFields';
 import { WorkspacePicker, type WorkspaceLabel } from './WorkspacePicker';
 import { AdministrationPolicyBuilder } from './AdministrationPolicyBuilder';
-import { AdministrationRecords, AdministrationDialogs } from './AdministrationRecords';
-import { parsePolicyDocument, policyDocument, policySummary } from './administration-policy';
+import {
+  AdministrationRecords,
+  AdministrationDialogs,
+  type ConfirmationTarget,
+} from './AdministrationRecords';
+import { WorkspaceExecution } from './WorkspaceExecution';
+import { accountEvents } from './api/accounts';
+import {
+  guidedPolicy,
+  parsePolicyDocument,
+  policyDocument,
+  policySummary,
+} from './administration-policy';
 import {
   administrationCreateActions,
   administrationCreateAllowed,
@@ -49,23 +61,81 @@ import {
 } from './administration-state';
 
 export type Panel = 'tenants' | 'keys' | 'policies' | 'groups';
+
+function workspaceSlug(name: string) {
+  return name
+    .normalize('NFKD')
+    .replace(/\p{Mark}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 64)
+    .replace(/-+$/, '');
+}
+
+function APIConnectionDetails({ tenant }: { tenant: string }) {
+  const [notice, setNotice] = useState('');
+  const origin = window.location.origin;
+  return (
+    <details className="admin-advanced admin-key-help">
+      <summary>API connection details</summary>
+      <Facts
+        rows={[
+          ['API origin', <code>{origin}</code>],
+          ['Workspace ID', <code>{tenant}</code>],
+        ]}
+      />
+      <Button
+        type="button"
+        size="1"
+        variant="outline"
+        onClick={async () => {
+          const copied = await copyText(
+            JSON.stringify({ api_origin: origin, tenant_id: tenant }, null, 2),
+          );
+          setNotice(
+            copied
+              ? 'API connection details copied.'
+              : 'Select the API origin and workspace ID above to copy them.',
+          );
+        }}
+      >
+        Copy connection details
+      </Button>
+      {notice && (
+        <Text as="p" size="1" mt="2" role="status">
+          {notice}
+        </Text>
+      )}
+    </details>
+  );
+}
+
 export function AdministrationPanel({
   panel,
   tenant,
   setTenant,
   workspace,
+  workspacePicker,
   onPanel,
+  onMembers,
   authenticationError,
 }: {
   panel: Panel;
   tenant: string;
-  setTenant(value: string, label?: WorkspaceLabel): void;
+  setTenant(value: string, label?: WorkspaceLabel, fromPicker?: boolean): void;
   workspace?: WorkspaceLabel;
+  workspacePicker: RefObject<HTMLButtonElement | null>;
   onPanel(value: Panel): void;
+  onMembers?(workspace: WorkspaceLabel): void;
   authenticationError?: APIError;
 }) {
   const session = useSession();
   const client = session.client as NonNullable<typeof session.client> & AdministrationClient;
+  const personalWorkspaceCreation = session.account?.authenticated === true;
+  const managedMembership = session.account?.workspaces.find(
+    (item) => item.id === tenant && item.role === 'admin',
+  );
   const cache = useQueryClient();
   const credential = useAdministrationCredential(client);
   const creations = useAdministrationCreations(client);
@@ -75,6 +145,8 @@ export function AdministrationPanel({
   const alive = useRef(true);
   const createSection = useRef<HTMLElement>(null);
   const secretHeading = useRef<HTMLHeadingElement>(null);
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
+  const dialogOpener = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -90,12 +162,22 @@ export function AdministrationPanel({
   const draft = useAdministrationKeyDraft(client, tenant);
   const recordDraft = useAdministrationRecordDraft(client, panel, tenant);
   const name = panel === 'keys' ? draft.name : recordDraft.name;
-  const setName = (value: string) =>
-    panel === 'keys'
-      ? updateAdministrationKeyDraft(client, tenant, { name: value })
-      : updateAdministrationRecordDraft(client, panel, tenant, { name: value });
   const { slug, status, description } = recordDraft;
-  const document = recordDraft.document ?? policyDocument();
+  const setName = (value: string) => {
+    if (panel === 'keys') {
+      updateAdministrationKeyDraft(client, tenant, { name: value });
+      return;
+    }
+    const deriveSlug =
+      panel === 'tenants' && personalWorkspaceCreation && (!slug || slug === workspaceSlug(name));
+    updateAdministrationRecordDraft(client, panel, tenant, {
+      name: value,
+      ...(deriveSlug ? { slug: workspaceSlug(value) } : {}),
+    });
+  };
+  const policySource = recordDraft.document ?? policyDocument([]);
+  const policyHasNoActions =
+    panel === 'policies' && guidedPolicy(policySource)?.actions.length === 0;
   const setSlug = (slug: string) =>
     updateAdministrationRecordDraft(client, panel, tenant, { slug });
   const setStatus = (status: string) =>
@@ -119,7 +201,7 @@ export function AdministrationPanel({
   const [formError, setError] = useState<Error>();
   const error = formError ?? mutation.error;
   const [notice, setNotice] = useState('');
-  const [confirm, setConfirm] = useState<string>();
+  const [confirm, setConfirm] = useState<ConfirmationTarget>();
   const [rename, setRename] = useState<Key>();
   const canProbe = !!tenant || panel === 'tenants';
   const capabilities = useQuery({
@@ -186,6 +268,10 @@ export function AdministrationPanel({
   }, [authenticationFailure, client]);
   const keySafetyVisible = panel === 'keys' || !!authenticationFailure;
   const secret = keySafetyVisible && credential.stage === 'revealed' ? (credential.key ?? '') : '';
+  const keyWorkspaceVerified =
+    query.isSuccess ||
+    createAllowed === true ||
+    (credential.stage === 'revealed' && credential.tenant === tenant);
   useEffect(() => {
     if (secret) secretHeading.current?.focus();
   }, [secret]);
@@ -211,7 +297,7 @@ export function AdministrationPanel({
     }
     if (panel === 'policies') {
       try {
-        const parsed = parsePolicyDocument(document);
+        const parsed = parsePolicyDocument(policySource);
         void act(async () => {
           const result = await client.adminCreatePolicy(
             {
@@ -232,10 +318,11 @@ export function AdministrationPanel({
         const result = await client.adminCreateTenant({
           name: name.trim(),
           slug,
-          status: status as 'active' | 'suspended',
+          status: personalWorkspaceCreation ? 'active' : (status as 'active' | 'suspended'),
         });
         recordAdministrationCreation(client, 'tenants', result);
         resetAdministrationRecordDraft(client, 'tenants', tenant);
+        if (personalWorkspaceCreation) accountEvents.dispatchEvent(new Event('refresh'));
       });
     else if (panel === 'groups')
       void act(async () => {
@@ -302,7 +389,7 @@ export function AdministrationPanel({
             Save this key now
           </Heading>
           <Text as="p">
-            Store it in your credential manager before discarding it or disconnecting.
+            Store it in your credential manager before discarding it, reloading, or disconnecting.
           </Text>
           <TextArea
             id="administration-generated-key"
@@ -311,7 +398,7 @@ export function AdministrationPanel({
             value={secret}
             rows={3}
           />
-          <Flex gap="2" mt="2">
+          <Flex gap="2" mt="2" wrap="wrap">
             <Button
               onClick={() => {
                 void copyAdministrationKey(secret, {
@@ -347,6 +434,36 @@ export function AdministrationPanel({
           </Text>
         </section>
       )}
+      {keySafetyVisible && credential.stage === 'unknown' && (
+        <Callout.Root color="amber">
+          <Callout.Text>
+            {credential.prefix ? (
+              <>
+                API key <strong>{credential.name}</strong> ({credential.prefix}) was created. If you
+                did not save the secret, revoke this key before creating another.
+              </>
+            ) : (
+              <>
+                The create outcome is unknown.
+                {credential.name && (
+                  <>
+                    {' '}
+                    The requested key was <strong>{credential.name}</strong>.
+                  </>
+                )}{' '}
+                Refresh the key list and revoke a key only if you can identify it as an unwanted
+                result of this request. OrbitJob will not retry the request automatically.
+              </>
+            )}{' '}
+            The original secret cannot be recovered.
+          </Callout.Text>
+          <div>
+            <Button mt="2" variant="outline" onClick={() => reconcileAdministrationKey(client)}>
+              I reconciled the key creation
+            </Button>
+          </div>
+        </Callout.Root>
+      )}
       {!authenticationFailure && (
         <>
           {panel !== 'tenants' && (
@@ -355,7 +472,8 @@ export function AdministrationPanel({
                 label="Management workspace"
                 value={tenant}
                 selected={workspace}
-                onChange={(row) => setTenant(row.id, row)}
+                onChange={(row) => setTenant(row.id, row, true)}
+                triggerRef={workspacePicker}
                 disabled={pending || unknown || credentialLocked}
                 onAuthenticationError={(failure) => rejectAdministrationCredential(client, failure)}
               />
@@ -393,7 +511,7 @@ export function AdministrationPanel({
             </section>
           )}
           <Flex className="admin-list-toolbar" justify="between" align="center" gap="3" wrap="wrap">
-            <Heading as="h2" size="3">
+            <Heading as="h2" size="3" tabIndex={-1} ref={resultsHeading}>
               {
                 {
                   tenants: 'Workspaces',
@@ -438,6 +556,9 @@ export function AdministrationPanel({
               )}
             </Flex>
           </Flex>
+          {panel === 'keys' && tenant && session.mode === 'live' && keyWorkspaceVerified && (
+            <APIConnectionDetails key={tenant} tenant={tenant} />
+          )}
           {panel === 'tenants' && (
             <div className="admin-list-search">
               <TextField.Root
@@ -458,6 +579,13 @@ export function AdministrationPanel({
               />
             </div>
           )}
+          {panel === 'tenants' && managedMembership && (
+            <WorkspaceExecution
+              key={managedMembership.id}
+              tenant={managedMembership.id}
+              name={managedMembership.name}
+            />
+          )}
           {query.isLoading && <Loading />}
           {query.error && <ErrorState error={query.error} retry={() => void query.refetch()} />}
           {panel !== 'tenants' && !tenant && (
@@ -471,11 +599,27 @@ export function AdministrationPanel({
               <AdministrationRecords
                 panel={panel}
                 rows={query.data.items}
+                keyPolicies={policyOptions.error ? undefined : policyOptions.data}
+                keyGroups={groupOptions.error ? undefined : groupOptions.data}
+                groupLinkWorkspace={session.mode === 'demo' ? undefined : tenant}
                 workspaceSearch={panel === 'tenants' ? workspaceSearch : ''}
                 onWorkspace={(row) => {
                   setTenant(row.id, row);
                   onPanel('keys');
                 }}
+                canPrepareWorkspace={(row) =>
+                  row.status === 'active' &&
+                  !!session.account?.workspaces.some(
+                    (item) => item.id === row.id && item.role === 'admin',
+                  )
+                }
+                onPrepareWorkspace={(row) => {
+                  setTenant(row.id, row);
+                  requestAnimationFrame(() =>
+                    document.getElementById('workspace-execution-setup')?.focus(),
+                  );
+                }}
+                onMembers={onMembers}
                 disabled={disabled || query.isFetching}
                 keyActionsDisabled={pending || unknown || credentialBusy || query.isFetching}
                 keyManagementAllowed={
@@ -491,12 +635,14 @@ export function AdministrationPanel({
                       session.identity?.target_tenant_id ||
                       session.identity?.tenant_id)
                 }
-                onConfirm={(id) => {
+                onConfirm={(target, opener) => {
+                  dialogOpener.current = opener;
                   setError(undefined);
                   dismissAdministrationMutationError(client, mutationScope);
-                  setConfirm(id);
+                  setConfirm(target);
                 }}
-                onRename={(key) => {
+                onRename={(key, opener) => {
+                  dialogOpener.current = opener;
                   setError(undefined);
                   dismissAdministrationMutationError(client, mutationScope);
                   setRename(key);
@@ -562,7 +708,7 @@ export function AdministrationPanel({
                   create();
                 }}
               >
-                <fieldset disabled={disabled}>
+                <fieldset key={secret ? credential.id : undefined} disabled={disabled}>
                   <label>
                     {panel === 'keys' ? 'Key name' : 'Name'}
                     <TextField.Root
@@ -586,7 +732,7 @@ export function AdministrationPanel({
                       />
                     </label>
                   )}
-                  {panel === 'tenants' && (
+                  {panel === 'tenants' && !personalWorkspaceCreation && (
                     <label>
                       Status
                       <Select.Root disabled={disabled} value={status} onValueChange={setStatus}>
@@ -608,7 +754,7 @@ export function AdministrationPanel({
                         />
                       </label>
                       <AdministrationPolicyBuilder
-                        value={document}
+                        value={policySource}
                         onChange={setDocument}
                         groups={groups}
                         advanced={recordDraft.advanced}
@@ -632,6 +778,7 @@ export function AdministrationPanel({
                         )}
                         policies={policyOptions.data ?? []}
                         selected={policies}
+                        reviewSelection
                         onChange={setPolicies}
                         unavailable={!!policyOptions.error}
                         disabled={disabled}
@@ -643,7 +790,16 @@ export function AdministrationPanel({
                         }}
                       />
                       <details className="admin-advanced" open={group ? true : undefined}>
-                        <summary>Advanced access restrictions</summary>
+                        <summary>
+                          <span>Advanced access restrictions</span>
+                          {boundary && (
+                            <Text as="span" size="1" color="gray" ml="2">
+                              Boundary{' '}
+                              {policyNames.find((policy) => policy.id === boundary)?.name ||
+                                `${boundary.slice(0, 8)}…`}
+                            </Text>
+                          )}
+                        </summary>
                         <NamedPicker
                           label="Permission boundary"
                           emptyLabel="No permission boundary"
@@ -703,7 +859,7 @@ export function AdministrationPanel({
                   <Button
                     className="admin-primary"
                     type="submit"
-                    disabled={disabled || (panel === 'keys' && !tenant)}
+                    disabled={disabled || policyHasNoActions || (panel === 'keys' && !tenant)}
                   >
                     {pending ? 'Creating…' : `Create ${createLabel}`}
                   </Button>
@@ -720,18 +876,6 @@ export function AdministrationPanel({
       )}
       {keySafetyVisible && credential.error && !authenticationFailure && (
         <ErrorState error={credential.error} />
-      )}
-      {keySafetyVisible && credential.stage === 'unknown' && (
-        <Callout.Root color="amber">
-          <Callout.Text>
-            The create outcome is unknown. Refresh the key list, identify and revoke unwanted keys
-            before creating again. The original secret cannot be recovered. No request will be
-            retried automatically.
-            <Button mt="2" variant="outline" onClick={() => reconcileAdministrationKey(client)}>
-              I reconciled the key creation
-            </Button>
-          </Callout.Text>
-        </Callout.Root>
       )}
       {error && !authenticationFailure && !confirm && !rename && <ErrorState error={error} />}
       {notice && (
@@ -774,8 +918,16 @@ export function AdministrationPanel({
           rename={rename}
           pending={pending}
           unknown={unknown}
-          onConfirmChange={setConfirm}
+          onConfirmClose={(removed) => {
+            if (removed) dialogOpener.current = null;
+            setConfirm(undefined);
+          }}
           onRenameChange={setRename}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const opener = dialogOpener.current;
+            (opener?.isConnected && !opener.disabled ? opener : resultsHeading.current)?.focus();
+          }}
           act={act}
           client={client}
           error={error}

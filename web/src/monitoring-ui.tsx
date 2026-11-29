@@ -11,6 +11,7 @@ import type { Resource, Budget } from './api/monitoring';
 import { ErrorState } from './components';
 import { useAdministrationAuthenticationError } from './administration-state';
 import { withCredential } from './credential-requests';
+import { budgetReasonLabel, burnRateLabel } from './monitoring-budget';
 
 export function State({ value }: { value: string }) {
   const good = value === 'success' || value === 'healthy';
@@ -86,48 +87,66 @@ export function Back({ to, children }: { to: string; children: ReactNode }) {
                     ? 'Back to Objectives'
                     : /^\/slo-alerts(?:\?|$)/.test(to)
                       ? 'Back to Alerts'
-                      : /^\/slis\//.test(to)
-                        ? 'Back to SLI'
-                        : /^\/slo-alerts\//.test(to)
-                          ? 'Back to Alert'
-                          : /^\/slos\//.test(to)
-                            ? 'Back to Objective'
-                            : children;
+                      : /^\/check-results\//.test(to)
+                        ? 'Back to Check result'
+                        : /^\/slis\//.test(to)
+                          ? 'Back to SLI'
+                          : /^\/slo-alerts\//.test(to)
+                            ? 'Back to Alert'
+                            : /^\/slos\//.test(to)
+                              ? 'Back to Objective'
+                              : children;
   return (
     <Link className="record-link detail-back" to={to} state={returnState(location.state, to)}>
       {label}
     </Link>
   );
 }
+function formatBudgetEvents(value: number, unit = 'event') {
+  const count = value.toLocaleString(undefined, { maximumSignificantDigits: 15 });
+  return `${count} ${unit}${Math.abs(value) === 1 ? '' : 's'}`;
+}
+
 export function BudgetView({ budget }: { budget: Budget }) {
   const noData = budget.status === 'no_data';
-  const comparable = !noData && budget.budget_total > 0;
+  const unevaluated = budget.status === 'unevaluated';
+  const reason = unevaluated ? budgetReasonLabel(budget.evaluation_reason) : undefined;
+  const zeroAllowance = !noData && !unevaluated && budget.budget_total === 0;
+  const comparable = !noData && !unevaluated && budget.budget_total > 0;
   return (
     <section className="monitoring-budget" aria-label="Current error budget">
       <div className="budget-title">
         <Heading as="h2" size="3" weight="medium">
           {noData
             ? 'No budget recorded'
-            : comparable
-              ? 'Current error budget'
-              : budget.budget_consumed > 0
+            : unevaluated
+              ? 'Coverage not established'
+              : zeroAllowance
                 ? 'Zero allowance'
-                : 'Coverage not established'}
+                : 'Current error budget'}
         </Heading>
-        {comparable && <State value={budget.status} />}
+        {!noData && <State value={budget.status} />}
       </div>
       {budget.window_start && (
         <Text as="p" size="1" color="gray">
-          {when(budget.window_start)} to {when(budget.window_end)}
+          {when(budget.window_start, 'UTC')} to {when(budget.window_end, 'UTC')}
+        </Text>
+      )}
+      {budget.evaluated_at && (
+        <Text as="p" size="1" color="gray">
+          Evaluated <time dateTime={budget.evaluated_at}>{when(budget.evaluated_at, 'UTC')}</time>
         </Text>
       )}
       {!comparable && (
         <Text as="p" size="2" color="gray">
           {noData
             ? 'No evaluation budget is available yet. Refresh after the next evaluation.'
-            : budget.budget_consumed > 0
-              ? 'Failures were recorded against zero allowed events. A consumption ratio is not comparable.'
-              : 'Zero allowed events does not establish observed coverage or health.'}
+            : unevaluated
+              ? (reason ??
+                'There is no eligible evaluation for this window. Any retained counts do not establish current coverage.')
+              : zeroAllowance
+                ? 'This evaluated window allows zero failed events. A consumption ratio is unavailable.'
+                : 'A consumption ratio is unavailable for this budget.'}
         </Text>
       )}
       {!noData && (
@@ -136,34 +155,26 @@ export function BudgetView({ budget }: { budget: Budget }) {
             <div>
               <dt>Remaining allowance</dt>
               <dd className={`budget-remaining ${budget.budget_remaining < 0 ? 'failure' : ''}`}>
-                {budget.budget_remaining.toLocaleString(undefined, {
-                  maximumSignificantDigits: 15,
-                })}{' '}
-                events
+                {formatBudgetEvents(budget.budget_remaining)}
               </dd>
             </div>
             <div>
               <dt>Allowed</dt>
-              <dd>
-                {budget.budget_total.toLocaleString(undefined, { maximumSignificantDigits: 15 })}{' '}
-                events
-              </dd>
+              <dd>{formatBudgetEvents(budget.budget_total)}</dd>
             </div>
             <div>
               <dt>Consumed</dt>
-              <dd>
-                {budget.budget_consumed.toLocaleString(undefined, { maximumSignificantDigits: 15 })}{' '}
-                events
-              </dd>
+              <dd>{formatBudgetEvents(budget.budget_consumed)}</dd>
             </div>
             <div>
               <dt>Burn rate</dt>
-              <dd>{comparable ? `${budget.burn_rate}×` : 'Not comparable'}</dd>
+              <dd>{comparable ? burnRateLabel(budget.burn_rate) : 'Not comparable'}</dd>
             </div>
           </dl>
           {comparable && (
             <div
-              className={`budget-meter ${budget.budget_remaining < 0 ? 'is-exhausted' : ''}`}
+              className={`budget-meter${budget.status === 'exhausted' || budget.budget_remaining < 0 ? ' is-exhausted' : ''}`}
+              data-status={budget.status}
               role="img"
               aria-label={`${budget.budget_consumed} of ${budget.budget_total} allowed failure events consumed`}
             >
@@ -176,10 +187,8 @@ export function BudgetView({ budget }: { budget: Budget }) {
           )}
           {budget.budget_remaining < 0 && (
             <Text as="p" size="1" color="gray">
-              {Math.abs(budget.budget_remaining).toLocaleString(undefined, {
-                maximumSignificantDigits: 15,
-              })}{' '}
-              error events beyond the allowance.
+              {formatBudgetEvents(Math.abs(budget.budget_remaining), 'error event')} beyond the
+              allowance.
             </Text>
           )}
         </>

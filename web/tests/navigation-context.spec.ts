@@ -205,11 +205,13 @@ for (const width of [320, 390])
   }) => {
     await page.setViewportSize({ width, height: 844 });
     await demo(page, '/console/overview');
-    await page.getByRole('link', { name: 'Manage functions', exact: false }).click();
-    await expect(page.getByRole('heading', { name: 'Functions', exact: true })).toBeVisible();
+    await page.getByRole('link', { name: 'Create a workflow', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Create a workflow', exact: true }),
+    ).toBeVisible();
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
     const current = nav.locator('[aria-current="page"]');
-    await expect(current).toHaveText('Functions');
+    await expect(current).toHaveText('Workflows');
     await expect
       .poll(async () => {
         const item = await current.boundingBox();

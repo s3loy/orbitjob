@@ -3,7 +3,9 @@ import { Button, Checkbox, Dialog, Select, TextField } from '@radix-ui/themes';
 import { CalendarClock } from 'lucide-react';
 import {
   generateSchedule,
+  jobScheduleParts,
   MINUTE_INTERVALS,
+  namedTimeZone,
   scheduleDraftFromValue,
   WEEKDAYS,
   type ScheduleDraft,
@@ -14,6 +16,7 @@ import './schedule-generator.css';
 export type ScheduleGeneratorProps = {
   value: string;
   timeZone?: string;
+  allowJobTimeZone?: boolean;
   disabled?: boolean;
   onChange: (value: string) => void;
 };
@@ -21,24 +24,38 @@ export type ScheduleGeneratorProps = {
 export function ScheduleGenerator({
   value,
   timeZone = 'UTC',
+  allowJobTimeZone = false,
   disabled = false,
   onChange,
 }: ScheduleGeneratorProps) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [initial, setInitial] = useState(() => scheduleDraftFromValue(value));
+  const [initial, setInitial] = useState(() =>
+    scheduleDraftFromValue(allowJobTimeZone ? jobScheduleParts(value).cron : value),
+  );
   const [draft, setDraft] = useState<ScheduleDraft>(initial.draft);
+  const [zoneDraft, setZoneDraft] = useState(() => jobScheduleParts(value).timeZone);
   const generated = generateSchedule(draft);
-  const error = 'error' in generated ? generated.error : undefined;
-  const zone = timeZone || 'UTC';
+  const zone = allowJobTimeZone ? namedTimeZone(zoneDraft.trim()) : timeZone || 'UTC';
+  const zoneError =
+    allowJobTimeZone && !zone ? 'Enter an IANA time zone, such as America/New_York.' : '';
+  const error = 'error' in generated ? generated.error : zoneError;
+  const cron =
+    'cron' in generated
+      ? allowJobTimeZone && zone && zone !== 'UTC'
+        ? `CRON_TZ=${zone} ${generated.cron}`
+        : generated.cron
+      : '';
   function update(next: Partial<ScheduleDraft>) {
     setDraft((current) => ({ ...current, ...next }));
   }
   function changeOpen(next: boolean) {
     if (next) {
-      const current = scheduleDraftFromValue(value);
+      const parts = jobScheduleParts(value);
+      const current = scheduleDraftFromValue(allowJobTimeZone ? parts.cron : value);
       setInitial(current);
       setDraft(current.draft);
+      setZoneDraft(parts.timeZone);
     }
     setOpen(next);
   }
@@ -53,7 +70,8 @@ export function ScheduleGenerator({
       <Dialog.Content maxWidth="440px" className="schedule-generator-dialog">
         <Dialog.Title>Generate a schedule</Dialog.Title>
         <Dialog.Description size="2" className="schedule-generator-description">
-          Choose a frequency and review the cron expression. Time zone: {zone}.
+          Choose a frequency and review the cron expression.
+          {!allowJobTimeZone && ` Time zone: ${zone}.`}
         </Dialog.Description>
         {initial.replacingCustom && (
           <p className="schedule-generator-custom">
@@ -62,6 +80,25 @@ export function ScheduleGenerator({
           </p>
         )}
         <div className="schedule-generator-controls">
+          {allowJobTimeZone && (
+            <label className="schedule-generator-field" htmlFor={`${id}-time-zone`}>
+              Schedule time zone
+              <TextField.Root
+                id={`${id}-time-zone`}
+                placeholder="America/New_York"
+                value={zoneDraft}
+                disabled={disabled}
+                aria-invalid={!!zoneError}
+                aria-describedby={zoneError ? `${id}-zone-error` : undefined}
+                onChange={(event) => setZoneDraft(event.target.value)}
+              />
+              {zoneError && (
+                <span id={`${id}-zone-error`} className="schedule-generator-error">
+                  {zoneError}
+                </span>
+              )}
+            </label>
+          )}
           <label className="schedule-generator-field">
             <span id={`${id}-frequency-label`}>Frequency</span>
             <Select.Root
@@ -159,12 +196,14 @@ export function ScheduleGenerator({
               {generated.error}
             </p>
           ) : (
-            <>
-              <p>
-                {generated.summary} ({zone})
-              </p>
-              <code aria-label="Generated cron expression">{generated.cron}</code>
-            </>
+            !zoneError && (
+              <>
+                <p>
+                  {generated.summary} ({zone})
+                </p>
+                <code aria-label="Generated cron expression">{cron}</code>
+              </>
+            )
           )}
         </div>
         <div className="schedule-generator-actions">
@@ -177,8 +216,8 @@ export function ScheduleGenerator({
             type="button"
             disabled={disabled || !!error}
             onClick={() => {
-              if (disabled || 'error' in generated) return;
-              onChange(generated.cron);
+              if (disabled || error) return;
+              onChange(cron);
               setOpen(false);
             }}
           >

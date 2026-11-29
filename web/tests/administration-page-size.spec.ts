@@ -93,7 +93,7 @@ test('panel and workspace switches reset the page without adding fake pagination
   await page
     .getByRole('row')
     .filter({ hasText: rows[10].name })
-    .getByRole('button', { name: 'Manage access', exact: true })
+    .getByRole('button', { name: 'Manage API access', exact: true })
     .click();
   await expect(page.getByRole('tab', { name: 'API keys', exact: true })).toHaveAttribute(
     'aria-selected',

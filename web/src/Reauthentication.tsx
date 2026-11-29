@@ -5,10 +5,12 @@ import { ErrorState } from './components';
 
 export function Reauthentication({
   accounts,
+  onCloseAutoFocus,
   onDone,
   onCancel,
 }: {
   accounts: AccountClient;
+  onCloseAutoFocus(event: Event): void;
   onDone(snapshot: AccountSnapshot): void;
   onCancel(): void;
 }) {
@@ -22,10 +24,15 @@ export function Reauthentication({
         if (!open && !pending) onCancel();
       }}
     >
-      <Dialog.Content maxWidth="420px">
+      <Dialog.Content
+        className="console-dialog"
+        maxWidth="420px"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <Dialog.Title>Confirm your password</Dialog.Title>
         <Dialog.Description>
-          Confirm your password to manage access. After confirmation, choose the action again.
+          Confirm your password to manage access. If you were saving a change, submit it again after
+          confirmation.
         </Dialog.Description>
         <form
           onSubmit={async (event) => {
@@ -58,7 +65,7 @@ export function Reauthentication({
             mt="2"
           />
           {error && <ErrorState error={error} />}
-          <Flex gap="3" mt="4" justify="end">
+          <Flex gap="3" mt="4" justify="end" wrap="wrap">
             <Button variant="outline" type="button" disabled={pending} onClick={onCancel}>
               Cancel
             </Button>

@@ -1,6 +1,7 @@
 import { Button, Flex, Text, TextField } from '@radix-ui/themes';
 import { useState, type ReactNode } from 'react';
 import { queryWindow, queryWindowParams } from './api/query-window';
+import './history-window.css';
 
 type Props = {
   params: URLSearchParams;

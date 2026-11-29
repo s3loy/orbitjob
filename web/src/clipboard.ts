@@ -1,6 +1,9 @@
 // A synchronous copy keeps the user's gesture intact in embedded WebKit.
 // Async Clipboard remains the fallback for browsers without legacy copy support.
-export async function copyText(text: string): Promise<boolean> {
+export async function copyText(
+  text: string,
+  container: HTMLElement = document.body,
+): Promise<boolean> {
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const selection = window.getSelection();
   const ranges = selection
@@ -13,7 +16,7 @@ export async function copyText(text: string): Promise<boolean> {
   input.setAttribute('aria-hidden', 'true');
   input.style.cssText =
     'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
-  document.body.append(input);
+  container.append(input);
   let copied = false;
   try {
     input.focus({ preventScroll: true });

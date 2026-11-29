@@ -1,3 +1,4 @@
+import '../job-run-workspace.css';
 import { SourceControlPanel } from '../SourceControlPanel';
 import { WorkflowSnapshot } from '../WorkflowSnapshot';
 import { Button, Flex, Heading, Table, Tabs, Text, TextField } from '@radix-ui/themes';
@@ -15,7 +16,7 @@ import { useM4Operations } from '../m4-state';
 import { APIError, OBSERVATION_MS, PAGE_SIZE, observationDelay } from '../api/transport';
 import { pageLimit, pageLimitParams, pageOffset, pageParams } from '../list-state';
 import type { WorkflowRun, WorkflowRunDetail } from '../api/m4';
-import { PinnedWorkflowGraph } from '../workflow-history';
+import { PinnedWorkflowGraph, useWorkflowStepAccess, WorkflowStepLink } from '../workflow-history';
 import { HistoryWindow } from '../HistoryWindow';
 import { queryWindow, collectionSearch, collectionSearchParams } from '../api/query-window';
 import { useAdministrationAuthenticationError } from '../administration-state';
@@ -56,7 +57,7 @@ export function Workflows() {
       <PageHeading
         title="Workflows"
         action={
-          <Flex gap="3" wrap="wrap">
+          <Flex gap="2" wrap="wrap">
             <Refresh
               run={() => query.refetch()}
               busy={query.isFetching || Boolean(limitedUntil) || !!searchError || !!rejected}
@@ -75,7 +76,7 @@ export function Workflows() {
           </Flex>
         }
       />
-      <Flex className="list-tools" align="center" gap="3" wrap="wrap">
+      <Flex className="list-tools workload-list-tools" align="center" gap="3" wrap="wrap">
         <TextField.Root
           size="2"
           type="search"
@@ -152,6 +153,7 @@ export function Workflows() {
                       >
                         {w.name}
                       </Link>
+                      <span className="workflow-compact-namespace">{w.namespace}</span>
                     </Table.RowHeaderCell>
                     <Table.Cell>
                       {w.schedule ? (
@@ -311,6 +313,9 @@ export function WorkflowView() {
   const rejected = useAdministrationAuthenticationError(client);
   const location = useLocation();
   const back = useBack('/workflows');
+  const backLabel = /^\/workflows\/[^/]+\/runs\//.test(back)
+    ? 'Back to Workflow run'
+    : 'Back to Workflows';
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') === 'runs' ? 'runs' : 'definition';
   const query = useQuery({
@@ -321,7 +326,7 @@ export function WorkflowView() {
   if (rejected)
     return (
       <>
-        <Back to={back}>Back to Workflows</Back>
+        <Back to={back}>{backLabel}</Back>
         <ErrorState error={rejected} />
       </>
     );
@@ -330,12 +335,12 @@ export function WorkflowView() {
   const concurrencyPolicy = item?.concurrency_policy || 'Allow';
   const failurePolicy = item?.fail_policy || '';
   return (
-    <>
-      <Back to={back}>Back to Workflows</Back>
+    <div className="workload-detail">
+      <Back to={back}>{backLabel}</Back>
       <PageHeading
         title={item?.name ?? `Workflow #${id}`}
         action={
-          <Flex gap="2">
+          <Flex gap="2" wrap="wrap">
             <Refresh run={() => query.refetch()} busy={query.isFetching || Boolean(limitedUntil)} />
             {item && (
               <>
@@ -357,7 +362,7 @@ export function WorkflowView() {
         <M4ReadError kind="workflow" error={query.error} retry={() => void query.refetch()} />
       )}
       {item && (
-        <div className="run-meta">
+        <div className="workload-context">
           <Text size="2">
             {item.suspend
               ? 'Schedule paused'
@@ -392,7 +397,19 @@ export function WorkflowView() {
         <Tabs.Content className="tab-content" value="definition">
           {item ? (
             <>
-              <CurrentGraph key={id} workflow={item} />
+              <CurrentGraph
+                workflow={item}
+                selectedTask={params.get('task')}
+                onSelect={(name) => {
+                  const next = new URLSearchParams(params);
+                  next.set('task', name);
+                  setParams(next, {
+                    replace: true,
+                    state: location.state,
+                    preventScrollReset: true,
+                  });
+                }}
+              />
               <section className="m4-section">
                 <Heading as="h2" size="3" weight="medium">
                   Configuration
@@ -460,7 +477,7 @@ export function WorkflowView() {
           <WorkflowHistory id={id} />
         </Tabs.Content>
       </Tabs.Root>
-    </>
+    </div>
   );
 }
 
@@ -546,6 +563,8 @@ function WorkflowRunContent({ id, runId }: { id: string; runId: string }) {
       }),
   });
   const currentDefinition = definition.error ? undefined : definition.data;
+  const stepAccess = useWorkflowStepAccess(query.data?.steps, !!query.data && !rejected);
+  const deniedStepIds = stepAccess.error ? undefined : stepAccess.data;
   useEffect(() => {
     const timer = setTimeout(
       () => setExpired(since),
@@ -553,10 +572,13 @@ function WorkflowRunContent({ id, runId }: { id: string; runId: string }) {
     );
     return () => clearTimeout(timer);
   }, [since]);
-  function refresh() {
+  async function refresh() {
     deadline.current = Date.now() + OBSERVATION_MS;
     setSince(Date.now());
-    return query.refetch();
+    const result = await query.refetch();
+    if (!result.error && result.data?.workflow_source_uid) void definition.refetch();
+    if (!result.error && stepAccess.isEnabled) void stepAccess.refetch();
+    return result;
   }
   const readError = rejected ?? query.error;
   const unavailable =
@@ -582,13 +604,21 @@ function WorkflowRunContent({ id, runId }: { id: string; runId: string }) {
       <PageHeading
         title={`Workflow run #${item.id}`}
         action={
-          <Flex gap="2">
+          <Flex gap="2" wrap="wrap">
+            {currentDefinition && (
+              <Button asChild size="1" variant="outline" color="gray">
+                <Link to={`/workflows/${currentDefinition.id}`} state={forwardState(location)}>
+                  Open current workflow
+                </Link>
+              </Button>
+            )}
             <Refresh run={refresh} busy={query.isFetching || Boolean(limitedUntil) || !!rejected} />
             <WorkflowCancel
               workflowId={id}
+              activeWorkflowId={currentDefinition ? String(currentDefinition.id) : undefined}
               run={item}
               refresh={refresh}
-              disabled={Boolean(limitedUntil) || !!readError || paused}
+              disabled={Boolean(limitedUntil) || !!readError || paused || definition.isFetching}
             />
           </Flex>
         }
@@ -601,15 +631,9 @@ function WorkflowRunContent({ id, runId }: { id: string; runId: string }) {
       )}
       <div className="run-meta">
         <PhaseBadge phase={item.phase} />
-        {currentDefinition && (
-          <Link
-            className="record-link"
-            to={`/workflows/${currentDefinition.id}`}
-            state={forwardState(location)}
-          >
-            {currentDefinition.name}
-          </Link>
-        )}
+        <Text size="1" color="gray">
+          Pinned revision #{item.revision_id}
+        </Text>
         <Text size="1" color="gray">
           {item.trigger} trigger at <M4Time value={item.created_at} /> UTC
         </Text>
@@ -627,6 +651,18 @@ function WorkflowRunContent({ id, runId }: { id: string; runId: string }) {
           .
         </M4Notice>
       )}
+      {definition.error && (
+        <Text as="p" size="1" color="gray" mt="2">
+          {definition.error instanceof APIError && definition.error.status === 403
+            ? 'Looking up the current workflow requires separate definition access.'
+            : 'Could not look up the current workflow. Select Refresh to try again.'}
+        </Text>
+      )}
+      {currentDefinition === null && (
+        <Text as="p" size="1" color="gray" mt="2">
+          A current workflow definition is unavailable for this run.
+        </Text>
+      )}
       {item.phase === 'Rejected' && (
         <M4Notice
           title={item.trigger === 'Schedule' ? 'Scheduled start skipped' : 'Execution rejected'}
@@ -637,6 +673,20 @@ function WorkflowRunContent({ id, runId }: { id: string; runId: string }) {
         </M4Notice>
       )}
       <WorkflowCancelNotice workflowId={id} run={item} />
+      {item.phase === 'Canceled' && (
+        <M4Notice
+          title={item.reason ? 'Recorded cancellation reason' : 'Cancellation source unavailable'}
+        >
+          {item.reason && (
+            <>
+              <Text as="span" weight="medium">
+                {item.reason}
+              </Text>{' '}
+            </>
+          )}
+          Review the recorded steps and task decisions to identify which work completed.
+        </M4Notice>
+      )}
       {item.phase === 'ExecutionUnknown' && (
         <M4Notice title="Execution outcome unknown">
           A step's execution has not been confirmed stopped. New steps and retries remain blocked;
@@ -659,7 +709,11 @@ function WorkflowRunContent({ id, runId }: { id: string; runId: string }) {
       {paused && !ended && (
         <M4Notice title="Observation paused">Refresh to resume checking this run.</M4Notice>
       )}
-      <PinnedWorkflowGraph key={String(item.revision_id)} run={item} />
+      <PinnedWorkflowGraph
+        key={String(item.revision_id)}
+        run={item}
+        deniedStepIds={deniedStepIds}
+      />
       <WorkflowSnapshot run={item} />
       <Heading as="h2" size="3" weight="medium" mt="5" mb="3">
         Recorded steps
@@ -681,13 +735,10 @@ function WorkflowRunContent({ id, runId }: { id: string; runId: string }) {
             {item.steps.map((step) => (
               <Table.Row key={String(step.id)}>
                 <Table.RowHeaderCell data-label="Step run">
-                  <Link
-                    className="record-link"
-                    to={`/runs/${step.id}`}
-                    state={forwardState(location)}
-                  >
-                    #{step.id}
-                  </Link>
+                  <WorkflowStepLink
+                    id={step.id}
+                    denied={deniedStepIds?.has(String(step.id)) ?? false}
+                  />
                 </Table.RowHeaderCell>
                 <Table.Cell data-label="Task">{step.task_name || 'Not recorded'}</Table.Cell>
                 <Table.Cell data-label="Phase">

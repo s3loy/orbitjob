@@ -18,6 +18,22 @@ export type DefinitionMerge = {
   spec: string;
 };
 
+function namedTasks(value: Value): Record<string, unknown> | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const tasks: Record<string, unknown> = Object.create(null);
+  for (const task of value) {
+    if (
+      !object(task) ||
+      typeof task.name !== 'string' ||
+      !task.name ||
+      Object.hasOwn(tasks, task.name)
+    )
+      return undefined;
+    tasks[task.name] = task;
+  }
+  return tasks;
+}
+
 function read(input: string): unknown {
   return parse(input, undefined, {
     parseNumber(raw) {
@@ -45,6 +61,10 @@ function equal(a: Value, b: Value): boolean {
   }
   return false;
 }
+export function equalDefinitionSpecs(before: string, after: string): boolean {
+  return equal(read(before), read(after));
+}
+
 function encode(value: Value): string {
   if (value === missing) return 'Field removed';
   return (
@@ -56,18 +76,33 @@ function encode(value: Value): string {
   );
 }
 
-/** Merge disjoint edits; arrays are a single field until their identity is defined. */
+/** Merge disjoint edits. Workflow task names identify entries in the tasks array. */
 export function mergeDefinition(
   base: string,
   local: string,
   live: string,
   choices: Record<string, Choice> = {},
+  workflow = false,
 ): DefinitionMerge {
   const conflicts: FieldConflict[] = [];
   function merge(a: Value, b: Value, c: Value, path: string): Value {
     if (equal(b, c)) return b;
     if (equal(b, a)) return c;
     if (equal(c, a)) return b;
+    if (workflow && path === '/tasks') {
+      const before = namedTasks(a === missing ? [] : a);
+      const mine = namedTasks(b);
+      const current = namedTasks(c);
+      if (before && mine && current) {
+        const merged = merge(before, mine, current, path) as Record<string, unknown>;
+        const order = new Set([
+          ...Object.keys(current),
+          ...Object.keys(mine),
+          ...Object.keys(before),
+        ]);
+        return [...order].filter((name) => Object.hasOwn(merged, name)).map((name) => merged[name]);
+      }
+    }
     if ((object(a) || a === missing) && object(b) && object(c)) {
       const before = object(a) ? a : (Object.create(null) as Record<string, unknown>);
       const result: Record<string, unknown> = Object.create(null);

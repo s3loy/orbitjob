@@ -11,12 +11,14 @@ function ConnectedReceipts() {
   const { client, mode } = useSession();
   const jobs = useDefinitionDraft(client!, 'jobs');
   const workflows = useDefinitionDraft(client!, 'workflows');
+  const taskJob = useDefinitionDraft(client!, 'workflow-task-job');
   return (
     <>
       {(
         [
           ['jobs', jobs],
           ['workflows', workflows],
+          ['workflow-task-job', taskJob],
         ] as const
       ).map(
         ([kind, draft]) =>
@@ -39,8 +41,12 @@ function ConnectedReceipts() {
                       : 'Saved'}
                 .{' '}
               </Text>
-              <Link className="record-link" to={`/definitions/${kind}`}>
-                {draft.receipt ? 'Review saved definition' : 'Review draft'}
+              <Link className="record-link" to={draft.returnPath || `/definitions/${kind}`}>
+                {draft.returnPath
+                  ? 'Return to workflow task'
+                  : draft.receipt
+                    ? 'Review saved definition'
+                    : 'Review draft'}
               </Link>
             </div>
           ),

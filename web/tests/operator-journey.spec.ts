@@ -8,6 +8,74 @@ async function connect(page: Page, path: string) {
   await page.goto(path);
   await signIn(page, 'operator_journey_fixture');
 }
+
+test('Jobs schedule review keeps paused definitions and resets pagination', async ({ page }) => {
+  const fixture = demoClient();
+  const base = await fixture.job(17);
+  fixture.dispose();
+  const manual = {
+    ...base,
+    name: 'manual-recovery',
+    schedule: '',
+    schedule_summary: 'unscheduled',
+  };
+  const paused = {
+    ...base,
+    id: 100,
+    name: 'daily-close',
+    schedule: '0 2 * * *',
+    schedule_summary: 'suspended',
+    suspend: true,
+    source_kind: 'kubernetes',
+  };
+  await page.route('**/openapi.json', (route) =>
+    route.fulfill({
+      json: {
+        paths: { '/api/v1/jobs': { get: { parameters: [{ in: 'query', name: 'schedule' }] } } },
+      },
+    }),
+  );
+  await page.route('**/api/v1/jobs?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    return route.fulfill({
+      json: { items: query.get('schedule') === 'with' ? [paused] : [manual] },
+    });
+  });
+  await page.goto('/console/jobs?namespace=finance-prod&page=2');
+  await signIn(page);
+  await expect(page.getByRole('link', { name: 'manual-recovery' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Schedule', exact: true }).click();
+  const filtered = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/v1/jobs' && url.searchParams.get('schedule') === 'with';
+  });
+  await page.getByRole('option', { name: 'With schedule', exact: true }).click();
+  const url = new URL((await filtered).url());
+  expect(url.searchParams.get('offset')).toBe('0');
+  expect(url.searchParams.get('namespace')).toBe('finance-prod');
+  await expect(page.getByRole('row', { name: /daily-close/ })).toContainText('Paused');
+  await expect(page.getByRole('link', { name: 'manual-recovery' })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('combobox', { name: 'Schedule', exact: true })).toHaveText(
+    'With schedule',
+  );
+  await expect(page.getByRole('link', { name: 'daily-close' })).toBeVisible();
+});
+
+test('an older API does not display unfiltered results for a schedule link', async ({ page }) => {
+  let listRequests = 0;
+  await page.route('**/api/v1/jobs?*', (route) => {
+    listRequests++;
+    return route.fulfill({ json: { items: [] } });
+  });
+  await connect(page, '/console/jobs?schedule=with');
+  await expect(page.getByText('Schedule filter unavailable', { exact: true })).toBeVisible();
+  expect(listRequests).toBe(0);
+  await page.getByRole('button', { name: 'Show jobs without this filter' }).click();
+  await expect(page.getByText('No jobs yet', { exact: true })).toBeVisible();
+  expect(listRequests).toBe(1);
+});
+
 test('mixed execution projections expose only their own actions and preserve Jobs return context', async ({
   page,
 }) => {

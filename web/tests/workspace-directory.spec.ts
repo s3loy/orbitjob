@@ -241,7 +241,7 @@ test('an installation administrator manages foreign workspace access without cha
   await connect(page);
   await page
     .getByRole('row', { name: /\u8d22\u52a1\u56e2\u961f finance-team/ })
-    .getByRole('button', { name: 'Manage access', exact: true })
+    .getByRole('button', { name: 'Manage API access', exact: true })
     .click();
   await expect(page.getByRole('heading', { name: 'API keys', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Management workspace', exact: true })).toHaveText(
@@ -364,7 +364,7 @@ test('administrator table paginates and searches the authorized server directory
   expect(state.reads.at(-1)?.searchParams.get('offset')).toBe('0');
   await page
     .getByRole('row', { name: /\u8d22\u52a1\u56e2\u961f finance-team/ })
-    .getByRole('button', { name: 'Manage access', exact: true })
+    .getByRole('button', { name: 'Manage API access', exact: true })
     .click();
   await expect(page.getByRole('heading', { name: 'API keys', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Management workspace', exact: true })).toHaveText(
@@ -416,10 +416,11 @@ test('multiple unknown management writes remain reachable in their original work
   await connect(page);
   await page
     .getByRole('row', { name: /\u8d22\u52a1\u56e2\u961f finance-team/ })
-    .getByRole('button', { name: 'Manage access', exact: true })
+    .getByRole('button', { name: 'Manage API access', exact: true })
     .click();
   await page.getByRole('tab', { name: 'Policies', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Unknown policy');
+  await page.getByLabel('Policy task template', { exact: true }).selectOption('workloads');
   await page.getByRole('button', { name: 'Create policy', exact: true }).click();
   await expect(
     page.getByRole('button', { name: 'I reconciled the outcome', exact: true }),

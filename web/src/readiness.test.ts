@@ -68,6 +68,6 @@ test('a denied readiness refresh retains the confirmed save without claiming cac
   expect(html).toContain('reviewed-workflow');
   expect(html).toContain('Read denied');
   expect(html).not.toContain('Saved version is ready');
-  expect(html).not.toContain('Open workload and run');
+  expect(html).not.toContain('/workflows/42');
   cache.clear();
 });

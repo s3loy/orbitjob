@@ -26,7 +26,15 @@ function localTime(at: string, zone: string) {
   }
 }
 
-export function WorkflowSchedulePreview({ schedule, zone }: { schedule: string; zone: string }) {
+export function WorkflowSchedulePreview({
+  schedule,
+  zone,
+  paused,
+}: {
+  schedule: string;
+  zone: string;
+  paused: boolean;
+}) {
   const { client } = useSession();
   const rejected = useAdministrationAuthenticationError(client);
   const [result, setResult] = useState<Preview>();
@@ -61,8 +69,14 @@ export function WorkflowSchedulePreview({ schedule, zone }: { schedule: string; 
   return (
     <section className="schedule-preview" aria-label="Schedule preview">
       <Heading as="h3" size="2" mb="3">
-        {expired ? 'Schedule preview expired' : 'Upcoming automatic starts'}
+        {expired ? 'Schedule preview expired' : 'Upcoming schedule times'}
       </Heading>
+      <Text as="p" size="2" color="gray" mb="3">
+        {paused
+          ? 'Automatic starts are paused in this configuration.'
+          : 'Automatic runs follow the saved schedule and execution controls.'}{' '}
+        The preview shows future calendar matches. Missed automatic starts are skipped.
+      </Text>
       <Button
         size="2"
         type="button"
@@ -99,7 +113,7 @@ export function WorkflowSchedulePreview({ schedule, zone }: { schedule: string; 
           }
         }}
       >
-        {pending ? 'Calculating…' : 'Preview next starts'}
+        {pending ? 'Calculating…' : 'Preview schedule times'}
       </Button>
       {error && (
         <div className="form-feedback">
@@ -113,8 +127,8 @@ export function WorkflowSchedulePreview({ schedule, zone }: { schedule: string; 
       )}
       {expired ? (
         <Text as="p" size="2" role="status" mt="3">
-          The first start time has passed. Preview again to see upcoming starts. A preview does not
-          confirm that a run took place.
+          The first previewed time has passed. Preview again for future calendar times. Check Runs
+          to confirm an execution.
         </Text>
       ) : (
         current && (

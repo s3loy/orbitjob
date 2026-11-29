@@ -144,7 +144,9 @@ for (const state of ['denied', 'absent', 'truncated'] as const)
     if (state === 'denied')
       await expect(containerLogs.getByRole('alert')).toContainText('separate log grant');
     if (state === 'absent')
-      await expect(page.getByText('No retained log source', { exact: false })).toBeVisible();
+      await expect(containerLogs.getByRole('status')).toContainText(
+        'Container logs are unavailable for this Attempt.',
+      );
     if (state === 'truncated') {
       await expect(page.getByText('Output was truncated', { exact: false })).toBeVisible();
       await expect(page.getByRole('textbox', { name: 'Container log snapshot' })).toHaveValue(

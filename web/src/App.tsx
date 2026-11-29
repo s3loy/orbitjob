@@ -1,5 +1,5 @@
 import { OperationActivity } from './OperationActivity';
-import { Box, Button, Text } from '@radix-ui/themes';
+import { Button, Text } from '@radix-ui/themes';
 import {
   Activity,
   Gauge,
@@ -15,15 +15,22 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, type ComponentType } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { collectionPath, returnState } from './monitoring-state';
+import {
+  collectionPath,
+  consumedCreateSearch,
+  forwardState,
+  isWorkspaceRecordPath,
+  returnState,
+} from './monitoring-state';
 import { useSession } from './session';
-import { Empty, Loading } from './components';
+import { Loading, PageHeading } from './components';
 import { fixtureProfile, publicDemo, projectHome } from './deployment';
 import { OperationsProvider } from './operations';
 import { M4Provider } from './m4-operations';
 import { workspaceName } from './workspace';
 import { sampleWorkspace } from './sample-workspace';
 import { PageLoadBoundary } from './PageLoadBoundary';
+import { isAuthoringPath } from './workflow-draft-storage';
 
 const Connection = lazy(() =>
   import('./pages/Connection').then((m) => ({ default: m.Connection })),
@@ -106,11 +113,11 @@ function ConsoleShell() {
   const session = useSession();
   const location = useLocation();
   const main = useRef<HTMLElement>(null);
-  const navigation = useRef<HTMLElement>(null);
   const previousPath = useRef(location.pathname);
   const [section, detail] = location.pathname.split('/').filter(Boolean);
   const ready = Boolean(
     session.client &&
+    !session.workspaceAccessLoss &&
     (session.mode === 'demo' ||
       Boolean(session.identity?.target_tenant_id || session.identity?.tenant_id)),
   );
@@ -131,6 +138,29 @@ function ConsoleShell() {
   );
   const scope =
     session.identity?.target_tenant_id || session.identity?.tenant_id || session.targetTenant;
+  const accountScope =
+    ready && scope && session.account?.user && session.account.expires_at
+      ? {
+          workspace: scope,
+          user: session.account.user.id,
+          expiresAt: session.account.expires_at,
+        }
+      : undefined;
+  const accountReturn = !accountScope
+    ? undefined
+    : isAuthoringPath(location.pathname)
+      ? {
+          resumeAuthoring: { ...accountScope, path: location.pathname + location.search },
+        }
+      : isWorkspaceRecordPath(location.pathname)
+        ? {
+            resumeRecord: {
+              ...accountScope,
+              path: location.pathname + consumedCreateSearch(location.search),
+              trail: forwardState(location).trail.slice(1),
+            },
+          }
+        : undefined;
   const workspaceLabel = workspaceName(session.identity, scope);
   const currentWorkspace = session.mode === 'demo' ? sampleWorkspace.name : workspaceLabel;
   useEffect(() => {
@@ -138,18 +168,25 @@ function ConsoleShell() {
       main.current?.focus({ preventScroll: true });
       window.scrollTo(0, 0);
     }
-    const nav = navigation.current;
-    if (nav && nav.scrollWidth > nav.clientWidth)
-      nav.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({
-        block: 'nearest',
-        inline: 'nearest',
-      });
     previousPath.current = location.pathname;
   }, [location.pathname, session.client]);
+  const installationManagement =
+    location.pathname === '/administration' &&
+    (location.state as { installationManagement?: boolean } | null)?.installationManagement ===
+      true &&
+    session.account?.user?.installation_admin;
+  if (
+    !session.restoring &&
+    session.workspaceAccessLoss &&
+    location.pathname !== '/connection' &&
+    !installationManagement
+  )
+    return <Navigate to="/connection" replace />;
   function protect(View: ComponentType) {
     return session.restoring ? (
       <Loading />
-    ) : ready || (View === Administration && session.account?.user?.installation_admin) ? (
+    ) : ready ||
+      (View === Administration && session.client && session.account?.user?.installation_admin) ? (
       <View key={`${session.generation}:${location.pathname}`} />
     ) : (
       <Navigate
@@ -160,18 +197,18 @@ function ConsoleShell() {
     );
   }
   const groups = [
-    { label: 'Workspace', items: [['Overview', '/overview', LayoutDashboard]] },
+    { label: '', items: [['Overview', '/overview', LayoutDashboard]] },
     {
       label: 'Workloads',
       items: [
         ['Jobs', collectionPath(location, 'jobs'), Layers],
         ['Workflows', collectionPaths.workflows, GitBranch],
         ['Functions', collectionPaths.functions, Zap],
+        ['Runs', collectionPaths.runs, List],
       ],
     },
-    { label: 'Execution history', items: [['Runs', collectionPaths.runs, List]] },
     {
-      label: 'Reliability',
+      label: 'Monitoring',
       items: [
         ['Checks', collectionPath(location, 'checks'), Activity],
         ['SLOs', collectionPath(location, 'slos'), Gauge],
@@ -181,7 +218,14 @@ function ConsoleShell() {
   ] as const;
   return (
     <div className={`app-shell${!ready ? ' setup-shell' : ''}`}>
-      <a className="skip-link" href="#main">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(event) => {
+          event.preventDefault();
+          main.current?.focus();
+        }}
+      >
         Skip to content
       </a>
       {!ready && (
@@ -207,36 +251,38 @@ function ConsoleShell() {
             <Text as="p" size="2" weight="medium">
               <Link
                 to="/connection"
+                state={accountReturn}
                 className="workspace-context-link"
                 aria-label={`Review ${currentWorkspace} workspace`}
+                title={currentWorkspace}
               >
                 {currentWorkspace}
               </Link>
             </Text>
           </div>
-          {ready && (
-            <nav aria-label="Main navigation" ref={navigation}>
-              {groups.map((group) => (
-                <div className="nav-group" key={group.label}>
+          <nav aria-label="Main navigation">
+            {groups.map((group) => (
+              <div className="nav-group" key={group.label}>
+                {group.label && (
                   <Text as="p" size="1" className="nav-group-label">
                     {group.label}
                   </Text>
-                  {group.items.map(([name, path, Icon]) => (
-                    <Link
-                      key={name}
-                      to={path}
-                      state={returnState(location.state, path)}
-                      className={`nav-item ${path.split('?')[0] === `/${activeSection}` ? 'active' : ''}`}
-                      aria-current={path.split('?')[0] === `/${activeSection}` ? 'page' : undefined}
-                    >
-                      <Icon size={17} />
-                      {name}
-                    </Link>
-                  ))}
-                </div>
-              ))}
-            </nav>
-          )}
+                )}
+                {group.items.map(([name, path, Icon]) => (
+                  <Link
+                    key={name}
+                    to={path}
+                    state={returnState(location.state, path)}
+                    className={`nav-item ${path.split('?')[0] === `/${activeSection}` ? 'active' : ''}`}
+                    aria-current={path.split('?')[0] === `/${activeSection}` ? 'page' : undefined}
+                  >
+                    <Icon size={17} aria-hidden />
+                    {name}
+                  </Link>
+                ))}
+              </div>
+            ))}
+          </nav>
           <div className="sidebar-bottom">
             {publicDemo && (
               <a href={projectHome} className="nav-item">
@@ -254,6 +300,7 @@ function ConsoleShell() {
             )}
             <NavLink
               to="/connection"
+              state={accountReturn}
               className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
             >
               <UserRound size={17} />
@@ -309,12 +356,17 @@ function ConsoleShell() {
                 <Route
                   path="*"
                   element={
-                    <Box>
-                      <Empty title="Page not found">This console route does not exist.</Empty>
-                      <Button asChild size="1">
-                        <Link to={home}>Back to workspace</Link>
+                    <div className="missing-route">
+                      <PageHeading title="Page not found" />
+                      <Text as="p" size="2">
+                        {ready
+                          ? 'Check the address or return to your workspace.'
+                          : 'Check the address or sign in to open a workspace.'}
+                      </Text>
+                      <Button asChild mt="4" variant="outline">
+                        <Link to={home}>{ready ? 'Back to workspace' : 'Back to sign in'}</Link>
                       </Button>
-                    </Box>
+                    </div>
                   }
                 />
               </Routes>

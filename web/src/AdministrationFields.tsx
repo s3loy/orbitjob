@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { Button, Checkbox, Text, TextField } from '@radix-ui/themes';
-import { Check, Search } from 'lucide-react';
+import { Check, ChevronDown, Search } from 'lucide-react';
 import type { Policy } from './api/administration';
 import { policySummary } from './administration-policy';
 
@@ -58,12 +58,15 @@ export function NamedPicker({
         ref={trigger}
         onClick={() => setOpen(!open)}
       >
-        {selected?.name ||
-          (value
-            ? `Selected ${value.slice(0, 8)}…`
-            : optional
-              ? emptyLabel
-              : `Choose ${label.toLowerCase()}`)}
+        <span>
+          {selected?.name ||
+            (value
+              ? `Selected ${value.slice(0, 8)}…`
+              : optional
+                ? emptyLabel
+                : `Choose ${label.toLowerCase()}`)}
+        </span>
+        <ChevronDown size={16} aria-hidden="true" />
       </Button>
       {open && (
         <div
@@ -149,6 +152,8 @@ export function PolicyPicker({
   loading = false,
   onRetry,
   canCreate = true,
+  label = 'Permissions for this key',
+  reviewSelection = false,
 }: {
   policies: Policy[];
   selected: string[];
@@ -156,10 +161,12 @@ export function PolicyPicker({
   unavailable: boolean;
   knownNames?: Record<string, string>;
   disabled?: boolean;
-  onCreate(): void;
+  onCreate?(): void;
   loading?: boolean;
   onRetry?(): void;
   canCreate?: boolean;
+  label?: string;
+  reviewSelection?: boolean;
 }) {
   const [search, setSearch] = useState('');
   const [manual, setManual] = useState('');
@@ -167,7 +174,7 @@ export function PolicyPicker({
     `${policy.name} ${policy.description}`.toLowerCase().includes(search.toLowerCase()),
   );
   return (
-    <section className="admin-field-group" aria-label="Permissions for this key">
+    <section className="admin-field-group" aria-label={label}>
       <Text as="p" weight="medium">
         Policies
       </Text>
@@ -187,7 +194,9 @@ export function PolicyPicker({
               checked={selected.includes(policy.id)}
               onCheckedChange={(checked) =>
                 onChange(
-                  checked ? [...selected, policy.id] : selected.filter((id) => id !== policy.id),
+                  checked === true
+                    ? [...selected, policy.id]
+                    : selected.filter((id) => id !== policy.id),
                 )
               }
             />
@@ -216,7 +225,9 @@ export function PolicyPicker({
         </Button>
       )}
       {!!selected.length &&
-        (search || selected.some((id) => !visible.some((policy) => policy.id === id))) && (
+        (reviewSelection ||
+          search ||
+          selected.some((id) => !visible.some((policy) => policy.id === id))) && (
           <Text as="p" size="2" role="status">
             Selected:{' '}
             {selected
@@ -269,9 +280,9 @@ export function PolicyPicker({
             ))}
         </details>
       )}
-      {canCreate && (
+      {canCreate && onCreate && (
         <Button type="button" variant="outline" size="1" disabled={disabled} onClick={onCreate}>
-          Create a policy first
+          {policies.length || loading || unavailable ? 'Create policy' : 'Create a policy first'}
         </Button>
       )}
     </section>

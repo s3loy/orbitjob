@@ -19,6 +19,7 @@ export type Intent = {
   kind: Kind;
   target: Target;
   pending: boolean;
+  waitSeconds?: number;
   receipt?: M4Receipt;
   error?: Error;
   unknown?: boolean;
@@ -39,9 +40,13 @@ export const M4Context = createContext<{
   cancellations: Record<string, Cancellation>;
   limitedUntil: number;
   prepare: (kind: Kind, target: Target) => Intent;
-  submit: (key: string) => Promise<boolean>;
+  submit: (key: string, waitSeconds?: number) => Promise<boolean>;
   dismiss: (key: string) => void;
-  cancel: (id: string, run: WorkflowRunDetail) => Promise<boolean>;
+  cancel: (
+    workflowId: string,
+    run: WorkflowRunDetail,
+    activeWorkflowId: string,
+  ) => Promise<boolean>;
 } | null>(null);
 export function useM4Operations() {
   const value = useContext(M4Context);

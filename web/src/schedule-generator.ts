@@ -22,6 +22,21 @@ export type ScheduleDraft = {
 
 export type GeneratedSchedule = { cron: string; summary: string } | { error: string };
 
+export function jobScheduleParts(value: string) {
+  const match = /^(?:CRON_TZ|TZ)=([^ ]+) +(.+)$/.exec(value);
+  const zone = match?.[1];
+  return { timeZone: zone && zone !== 'Local' ? zone : 'UTC', cron: match?.[2] ?? value };
+}
+
+export function namedTimeZone(value: string) {
+  if (!value || /^[+-]/.test(value)) return '';
+  try {
+    return new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    return '';
+  }
+}
+
 function defaultDraft(): ScheduleDraft {
   return { frequency: 'daily', interval: '5', minute: '0', time: '02:00', weekdays: [1] };
 }

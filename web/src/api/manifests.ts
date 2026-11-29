@@ -83,8 +83,32 @@ export function initialDraft(kind: ManifestKind): Draft {
     ],
   };
 }
+const integer = (s: string) => (/^-?\d+$/.test(s) ? BigInt(s) : s);
+
+function workflowTaskSpec(t: Task) {
+  return {
+    name: t.name,
+    jobRef: { name: t.job },
+    ...(t.dependencies.length ? { dependsOn: t.dependencies } : {}),
+    ...(t.combination
+      ? {
+          condition: {
+            type: t.combination,
+            rules: t.rules.map((r) => ({
+              task: r.task,
+              field: r.field,
+              operator: r.operator,
+              ...(['lt', 'le', 'gt', 'ge'].includes(r.operator)
+                ? { number: integer(r.number) }
+                : { values: r.values }),
+            })),
+          },
+        }
+      : {}),
+  };
+}
+
 export function manifestObject(d: Draft, checkProjection = false) {
-  const integer = (s: string) => (/^-?\d+$/.test(s) ? BigInt(s) : s);
   const formSpec =
     d.kind === 'ScheduledJob'
       ? {
@@ -118,26 +142,7 @@ export function manifestObject(d: Draft, checkProjection = false) {
           failPolicy: d.failPolicy,
           timeoutSeconds: integer(d.timeout),
           history: { successfulRuns: integer(d.success), failedRuns: integer(d.failed) },
-          tasks: d.tasks.map((t) => ({
-            name: t.name,
-            jobRef: { name: t.job },
-            ...(t.dependencies.length ? { dependsOn: t.dependencies } : {}),
-            ...(t.combination
-              ? {
-                  condition: {
-                    type: t.combination,
-                    rules: t.rules.map((r) => ({
-                      task: r.task,
-                      field: r.field,
-                      operator: r.operator,
-                      ...(['lt', 'le', 'gt', 'ge'].includes(r.operator)
-                        ? { number: integer(r.number) }
-                        : { values: r.values }),
-                    })),
-                  },
-                }
-              : {}),
-          })),
+          tasks: d.tasks.map(workflowTaskSpec),
         };
   // Only bounded int32s are converted for the generated schema validator.
   // Workflow int64 rule operands are range-checked separately without rounding.
@@ -169,6 +174,52 @@ export function manifestObject(d: Draft, checkProjection = false) {
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function workflowTasksFromSpec(tasks: unknown): Task[] {
+  const text = (value: unknown) => (value == null ? '' : String(value));
+  const list = (value: unknown) => (Array.isArray(value) ? value.map(text) : []);
+  if (!Array.isArray(tasks)) return [];
+  return tasks.map((value) => {
+    const task = record(value) ? value : {};
+    const condition = record(task.condition) ? task.condition : {};
+    return {
+      name: text(task.name),
+      job: record(task.jobRef) ? text(task.jobRef.name) : '',
+      dependencies: list(task.dependsOn),
+      combination: text(condition.type) as Task['combination'],
+      rules: Array.isArray(condition.rules)
+        ? condition.rules.map((value: unknown) => {
+            const rule = record(value) ? value : {};
+            return {
+              task: text(rule.task),
+              field: text(rule.field),
+              operator: text(rule.operator),
+              values: list(rule.values),
+              number: text(rule.number),
+            };
+          })
+        : [],
+    };
+  });
+}
+
+// Preserve stored defaults and untouched fields when changing an existing task.
+export function updateWorkflowTaskSpec(
+  source: unknown,
+  previous: Task[],
+  edited: Task[],
+  sourceIndices?: number[],
+) {
+  const original = Array.isArray(source) ? source : [];
+  return edited.map((task, index) => {
+    const originalIndex = sourceIndices?.[index] ?? index;
+    const before = previous[originalIndex];
+    const next = workflowTaskSpec(task);
+    return before
+      ? overlayFormChanges(original[originalIndex], workflowTaskSpec(before), next)
+      : next;
+  });
 }
 
 function sameValue(a: unknown, b: unknown): boolean {

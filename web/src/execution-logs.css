@@ -6,6 +6,21 @@
 .execution-log-view > .rt-Flex:first-child > .rt-Flex {
   align-items: center;
 }
+.execution-log-reference {
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid var(--gray-6);
+  border-radius: 8px;
+}
+.execution-log-reference:focus-visible {
+  outline: 2px solid var(--console-link);
+  outline-offset: 2px;
+}
+.execution-log-reference pre {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .execution-log-actions {
   position: relative;
 }
@@ -112,8 +127,8 @@
   user-select: none;
 }
 .execution-line time {
-  width: 90px;
-  flex: 0 0 90px;
+  width: 28ch;
+  flex: 0 0 28ch;
   color: #8d99aa;
   user-select: none;
 }

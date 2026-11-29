@@ -270,6 +270,42 @@ test('reuse reads the authoritative definition only after selection and keeps th
   expectReadBoundary(state);
 });
 
+test('a denied cluster check opens the same reusable draft for handoff', async ({ page }) => {
+  const { source } = await fixture(page);
+  const name = `${source.name}-copy`;
+  const writes: boolean[] = [];
+  await page.route(`**/api/v1/definitions/jobs/target-space/${name}*`, (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    writes.push(route.request().postDataJSON().dry_run);
+    return route.fulfill({
+      status: 403,
+      json: { error: { code: 'FORBIDDEN', message: 'permission denied' } },
+    });
+  });
+  await connect(page);
+  await page.getByRole('combobox', { name: 'Namespace', exact: true }).selectOption('target-space');
+  await chooseSource(page, source);
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(name);
+  const before = await draft(page);
+  await page.getByRole('button', { name: 'Review and save', exact: true }).click();
+  await page.getByRole('button', { name: 'Check against cluster', exact: true }).click();
+  const denial = page.getByRole('alert').filter({ hasText: 'Permission required' });
+  await expect(denial).toContainText('job:Apply');
+  await expect(denial).toContainText(`target-space/${name}`);
+  await expect(page.getByRole('button', { name: 'Save definition', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Open draft YAML', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Generated YAML', exact: true })).toHaveValue(
+    before.yaml,
+  );
+  expect(writes).toEqual([true]);
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Generated YAML', exact: true })).toHaveValue(
+    before.yaml,
+  );
+  await page.getByRole('tab', { name: 'Configuration', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(name);
+});
+
 test('existing input is retained until one explicit replacement confirmation and custom image only moves focus', async ({
   page,
 }) => {

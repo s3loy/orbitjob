@@ -4,6 +4,7 @@ import type { AccountClient, AccountSnapshot } from './api/accounts';
 import type { Identity } from './api/identity';
 
 export type Mode = 'demo' | 'live' | 'disconnected';
+export type WorkspaceAccessLoss = { id: string; name?: string };
 export type Session = {
   generation: number;
   restoring?: boolean;
@@ -13,6 +14,7 @@ export type Session = {
   restore?(): Promise<void>;
   authenticated?(account: AccountSnapshot): Promise<void>;
   targetTenant?: string;
+  workspaceAccessLoss?: WorkspaceAccessLoss;
   identity?: Identity;
   selectTenant?(tenant: string): Promise<Identity | undefined> | void;
   mode: Mode;

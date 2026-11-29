@@ -46,6 +46,7 @@ for (const accepted of [true, false])
   test(`${accepted ? 'accepted' : 'unknown'} Workflow cancellation remains discoverable after navigation without replay`, async ({
     page,
   }) => {
+    if (!accepted) await page.setViewportSize({ width: 320, height: 844 });
     const writes = await fixture(page, accepted);
     await page.getByRole('button', { name: 'Request cancel', exact: true }).click();
     await page.getByRole('button', { name: 'Confirm cancel request', exact: true }).click();
@@ -56,7 +57,7 @@ for (const accepted of [true, false])
     const activity = page.locator('details.operation-activity');
     await expect(activity).toHaveAttribute('open', '');
     await expect(activity.locator('.activity-count')).toHaveText('1');
-    if (!accepted) await expect(activity.locator('summary').first()).toContainText('1 need review');
+    if (!accepted) await expect(activity.getByText('1 to review', { exact: true })).toBeVisible();
     const receipt = activity.getByRole('region', {
       name: 'Workflow cancellation receipt for run 94',
       exact: true,

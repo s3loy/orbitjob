@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type { Job, Receipt } from './api/contracts';
 export type TriggerIntent = {
   key: string;
-  job: Job;
+  job: Pick<Job, 'id' | 'name' | 'source_uid' | 'tenant_id'>;
   pending: boolean;
   receipt?: Receipt;
   error?: Error;

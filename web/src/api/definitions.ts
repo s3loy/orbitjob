@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Request } from './monitoring';
+import { schedulePreviewSchema } from './contracts';
 
 export type DefinitionKind = 'jobs' | 'workflows';
 export const definitionSchema = z.object({
@@ -14,19 +15,20 @@ export const definitionSchema = z.object({
   last_request_id: z.string(),
   last_manifest_digest: z.string(),
 });
-const resultSchema = definitionSchema.extend({
+export const definitionResultSchema = definitionSchema.extend({
   request_id: z.string(),
   state: z.enum(['validated', 'accepted', 'reconciled']),
+  schedule_preview: schedulePreviewSchema.optional(),
 });
 export type Definition = z.infer<typeof definitionSchema>;
-export type DefinitionResult = z.infer<typeof resultSchema>;
+export type DefinitionResult = z.infer<typeof definitionResultSchema>;
 const operationSchema = z.object({
   request_id: z.string(),
   kind: z.string(),
   namespace: z.string(),
   name: z.string(),
   state: z.enum(['checked', 'dispatching', 'accepted', 'rejected', 'unknown', 'expired']),
-  result: resultSchema.nullish(),
+  result: definitionResultSchema.nullish(),
   admitted_uid: z.string().optional(),
 });
 export type DefinitionOperationResult = z.infer<typeof operationSchema>;
@@ -47,6 +49,14 @@ const logSchema = z.object({
   attempt: z.number().int(),
   container: z.string(),
   reason: z.string(),
+  scheduling: z
+    .object({
+      pod_name: z.string(),
+      reason: z.string(),
+      message: z.string(),
+      last_transition: z.string().optional(),
+    })
+    .optional(),
 });
 export type LogSnapshot = z.infer<typeof logSchema>;
 export type LogParent =
@@ -64,6 +74,7 @@ export interface DefinitionClient {
     namespace: string,
     name: string,
     input: DefinitionInput,
+    beforePermissionRefresh?: () => void,
   ): Promise<DefinitionResult>;
   attemptLogs(parent: LogParent, attempt: number, tail: number): Promise<LogSnapshot>;
 }
@@ -77,8 +88,16 @@ export function definitionClient(request: Request): DefinitionClient {
         operationSchema,
       ),
     definition: (kind, namespace, name) => request(path(kind, namespace, name), definitionSchema),
-    applyDefinition: (kind, namespace, name, input) =>
-      request(path(kind, namespace, name), resultSchema, 'PUT', undefined, input),
+    applyDefinition: (kind, namespace, name, input, beforePermissionRefresh) =>
+      request(
+        path(kind, namespace, name),
+        definitionResultSchema,
+        'PUT',
+        undefined,
+        input,
+        undefined,
+        beforePermissionRefresh,
+      ),
     attemptLogs: (parent, attempt, tail) =>
       request(
         parent.kind === 'instance'

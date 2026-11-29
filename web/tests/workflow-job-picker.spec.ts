@@ -170,8 +170,12 @@ test('the definition form reuses namespace job choices and preserves the rest of
   await page.getByRole('button', { name: 'Choose an existing job', exact: true }).first().click();
   const picker = page.getByRole('region', { name: 'Jobs in workflow namespace' });
   await picker.getByRole('button', { name: 'Use job first-job', exact: true }).click();
-  await expect(page.getByLabel('Task 1 job', { exact: true })).toHaveValue('first-job');
-  await expect(page.getByLabel('Task 2 dependencies', { exact: true })).toHaveValue('extract');
+  await expect(page.getByLabel('Referenced Job name', { exact: true })).toHaveValue('first-job');
+  await page
+    .getByRole('region', { name: 'Workflow graph' })
+    .getByRole('button', { name: 'publish', exact: true })
+    .click();
+  await expect(page.getByLabel('Dependencies', { exact: true })).toHaveValue('extract');
   expect(state.reads[0].searchParams.get('namespace')).toBe('orbitjob');
   expect(state.details).toBe(0);
 });

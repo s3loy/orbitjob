@@ -1,30 +1,67 @@
-import { Button, Dialog, Flex, Text } from '@radix-ui/themes';
-import { useRef, useState } from 'react';
+import { Button, Dialog, Flex, Text, TextField } from '@radix-ui/themes';
+import { useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSession } from './session';
-import { useM4Operations, cancellationKey, sameTarget, type Kind, type Target } from './m4-state';
-import { ErrorState } from './components';
+import { useM4Operations, cancellationKey, sameTarget, type Target } from './m4-state';
+import { ErrorState, PhaseBadge } from './components';
 import { M4ReceiptObservation } from './M4ReceiptObservation';
-import type { WorkflowRunDetail } from './api/m4';
+import type { FunctionDefinition, WorkflowRunDetail } from './api/m4';
 import { useAdministrationAuthenticationError } from './administration-state';
+import { APIError } from './api/transport';
+import { withCredential } from './credential-requests';
+import { Facts } from './monitoring-ui';
+import { ContainerEntries } from './m4-ui';
+
+type DefinitionRead = {
+  key: string;
+  pending?: boolean;
+  item?: FunctionDefinition;
+  error?: Error;
+};
 
 export function M4Action({
   kind,
   item,
   disabled = false,
+  runOnce = false,
 }: {
-  kind: Kind;
-  item: Target;
   disabled?: boolean;
-}) {
+  runOnce?: boolean;
+} & ({ kind: 'workflow'; item: Target } | { kind: 'function'; item: FunctionDefinition })) {
   const ops = useM4Operations();
-  const { mode, client } = useSession();
+  const cache = useQueryClient();
+  const { mode, client, generation } = useSession();
   const rejected = useAdministrationAuthenticationError(client);
   const [key, setKey] = useState<string | null>(null);
+  const [wait, setWait] = useState('0');
+  const [definitionRead, setDefinitionRead] = useState<DefinitionRead>();
+  const waitField = useId();
   const keep = useRef<HTMLButtonElement>(null);
   const receiptFocus = useRef<string | null>(null);
   const intent = key ? ops.intents[key] : undefined;
+  const definitionConflict =
+    kind === 'function' &&
+    intent?.error instanceof APIError &&
+    intent.error.status === 409 &&
+    intent.error.code === 'CONFLICT' &&
+    ['expected_version', 'status'].includes(intent.error.field) &&
+    !intent.unknown;
+  const read = definitionConflict && definitionRead?.key === key ? definitionRead : undefined;
+  const reviewed = read?.item;
+  const reviewedReady = Boolean(
+    reviewed &&
+    reviewed.version > (intent?.target.version ?? 0) &&
+    reviewed.status === 'active' &&
+    reviewed.ready &&
+    (reviewed.active_revision_version == null ||
+      reviewed.active_revision_version === reviewed.version),
+  );
   const verb = kind === 'workflow' ? 'Trigger' : 'Invoke';
+  const canWait = kind === 'function' && mode === 'live';
+  const waitSeconds = Number(wait);
+  const invalidWait =
+    canWait && (!wait || !Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 60);
   const blocked =
     disabled ||
     Boolean(rejected) ||
@@ -33,12 +70,63 @@ export function M4Action({
     Object.values(ops.intents).some(
       (i) => i.kind === kind && sameTarget(kind, i.target, item) && (i.pending || i.unknown),
     );
+  const errorBlocksConfirmation = Boolean(intent?.error) && !reviewedReady;
+
+  async function readCurrentDefinition() {
+    if (!client || !key || kind !== 'function' || !definitionConflict || read?.pending || rejected)
+      return;
+    setDefinitionRead({ key, pending: true });
+    try {
+      const current = await withCredential(client, () =>
+        client.functionDefinition(String(item.id)),
+      );
+      if (
+        String(current.id) !== String(item.id) ||
+        current.tenant_id !== item.tenant_id ||
+        current.resource_group_id !== item.resource_group_id
+      ) {
+        throw new APIError(
+          'The definition response does not match this Function.',
+          200,
+          'INVALID_RESPONSE',
+        );
+      }
+      cache.setQueryData<FunctionDefinition>(
+        ['m4', generation, 'function', String(item.id)],
+        (cached) => (!cached || current.version >= cached.version ? current : cached),
+      );
+      setDefinitionRead({ key, item: current });
+    } catch (cause) {
+      const error =
+        cause instanceof Error ? cause : new Error('Unable to read the current Function.');
+      setDefinitionRead({ key, error });
+    }
+  }
+
+  async function confirm() {
+    if (!key) return;
+    let submissionKey = key;
+    if (definitionConflict) {
+      if (!reviewed || !reviewedReady || read?.pending) return;
+      const next = ops.prepare('function', reviewed);
+      if (next.pending || next.unknown || next.target.version !== reviewed.version) return;
+      submissionKey = next.key;
+      setKey(submissionKey);
+    }
+    if (await ops.submit(submissionKey, canWait ? waitSeconds : undefined)) {
+      receiptFocus.current = submissionKey;
+      setKey(null);
+    }
+  }
   return (
     <Dialog.Root
       open={key !== null}
       onOpenChange={(open) => {
         if (open) {
-          if (!blocked) setKey(ops.prepare(kind, item).key);
+          if (!blocked) {
+            setWait('0');
+            setKey(ops.prepare(kind, item).key);
+          }
         } else if (!intent?.pending) {
           receiptFocus.current = intent?.receipt || intent?.error ? key : null;
           if (key && !intent?.error && !intent?.receipt) ops.dismiss(key);
@@ -47,8 +135,13 @@ export function M4Action({
       }}
     >
       <Dialog.Trigger>
-        <Button size="1" color="gray" disabled={blocked} aria-label={`${verb} ${item.name}`}>
-          {verb}
+        <Button
+          size="1"
+          color="gray"
+          disabled={blocked}
+          aria-label={`${runOnce ? 'Run once' : verb} ${item.name}`}
+        >
+          {runOnce ? 'Run once' : verb}
         </Button>
       </Dialog.Trigger>
       <Dialog.Content
@@ -75,7 +168,7 @@ export function M4Action({
         }}
       >
         <Dialog.Title size="4">
-          {verb} {intent?.target.name ?? item.name}?
+          {runOnce ? 'Run once' : verb} {intent?.target.name ?? item.name}?
         </Dialog.Title>
         <Dialog.Description size="2">
           {kind === 'workflow'
@@ -85,12 +178,34 @@ export function M4Action({
         <Text as="p" size="1" color="gray" mt="3">
           {kind === 'workflow'
             ? `Definition revision #${item.id}.`
-            : `Only definition version ${intent?.target.version ?? item.version} can be invoked from this request.`}
+            : reviewed
+              ? `The rejected request reviewed definition version ${intent?.target.version}.`
+              : `Only definition version ${intent?.target.version ?? item.version} can be invoked from this request.`}
         </Text>
         {mode === 'demo' && (
           <Text as="p" size="1" mt="3">
             This action only changes the sample data.
           </Text>
+        )}
+        {canWait && (
+          <div className="form-field function-invocation-wait">
+            <label htmlFor={waitField}>Wait for an outcome (seconds)</label>
+            <TextField.Root
+              id={waitField}
+              aria-describedby={`${waitField}-help`}
+              type="number"
+              min={0}
+              max={60}
+              step={1}
+              value={wait}
+              aria-invalid={invalidWait || undefined}
+              disabled={intent?.pending || errorBlocksConfirmation || read?.pending}
+              onChange={(event) => setWait(event.target.value)}
+            />
+            <Text as="span" size="1" color="gray" id={`${waitField}-help`}>
+              Enter 0 for an immediate receipt, or wait up to 60 seconds for an outcome.
+            </Text>
+          </div>
         )}
         {intent?.error && <ErrorState error={intent.error} />}
         {intent?.unknown && (
@@ -99,11 +214,46 @@ export function M4Action({
             receipt.
           </Text>
         )}
-        {intent?.error && !intent.unknown && (
+        {intent?.error && !intent.unknown && !definitionConflict && (
           <Text as="p" size="2" mt="3">
             This request was rejected. Close, refresh the definition and review before confirming
             another request.
           </Text>
+        )}
+        {definitionConflict && (
+          <>
+            {read?.error && <ErrorState error={read.error} />}
+            {reviewed ? (
+              <section aria-label="Current Function definition">
+                <Text as="p" size="2" mt="3" role="status">
+                  {reviewedReady
+                    ? `Definition version ${reviewed.version} is ready. Review these settings before invoking.`
+                    : reviewed.status === 'paused'
+                      ? 'The current Function is paused.'
+                      : reviewed.version <= (intent?.target.version ?? 0)
+                        ? 'The current read still shows the rejected version. Check again before invoking.'
+                        : `Definition version ${reviewed.version} is getting ready. Check again before invoking.`}
+                </Text>
+                <Facts
+                  rows={[
+                    ['Definition version', reviewed.version],
+                    ['Active execution version', reviewed.active_revision_version],
+                    ['Image', <code>{reviewed.image}</code>],
+                    [
+                      'Command',
+                      <ContainerEntries entries={reviewed.command} empty="Image default" />,
+                    ],
+                    ['Arguments', <ContainerEntries entries={reviewed.args} />],
+                  ]}
+                />
+              </section>
+            ) : (
+              <Text as="p" size="2" mt="3">
+                Read the current Function to check its invocation state, version and container
+                settings.
+              </Text>
+            )}
+          </>
         )}
         <Flex gap="3" justify="end" mt="5" wrap="wrap">
           <Dialog.Close>
@@ -111,25 +261,37 @@ export function M4Action({
               Keep reviewing
             </Button>
           </Dialog.Close>
+          {definitionConflict && (
+            <Button
+              type="button"
+              size="1"
+              color="gray"
+              variant="outline"
+              loading={read?.pending}
+              disabled={Boolean(rejected) || Boolean(ops.limitedUntil)}
+              onClick={() => void readCurrentDefinition()}
+            >
+              Read current definition
+            </Button>
+          )}
           <Button
             size="1"
             color="gray"
             loading={intent?.pending}
             disabled={
-              Boolean(intent?.error) ||
+              errorBlocksConfirmation ||
               Boolean(rejected) ||
               Boolean(ops.limitedUntil) ||
+              invalidWait ||
               disabled ||
-              item.status === 'paused'
+              item.status === 'paused' ||
+              read?.pending
             }
-            onClick={async () => {
-              if (key && (await ops.submit(key))) {
-                receiptFocus.current = key;
-                setKey(null);
-              }
-            }}
+            onClick={() => void confirm()}
           >
-            Confirm {verb.toLowerCase()}
+            {reviewedReady
+              ? `Confirm invoke version ${reviewed!.version}`
+              : `Confirm ${verb.toLowerCase()}`}
           </Button>
         </Flex>
       </Dialog.Content>
@@ -174,11 +336,16 @@ export function M4Receipts() {
                 {i.receipt
                   ? i.receipt.phase === 'Rejected'
                     ? 'This request was rejected because another workflow execution is still open. No steps were started.'
-                    : 'Acceptance does not confirm completion. The matching execution appears below once it is recorded.'
+                    : i.kind === 'function' && i.waitSeconds
+                      ? 'Phase at response'
+                      : 'Acceptance does not confirm completion. The matching execution appears below once it is recorded.'
                   : i.unknown
                     ? 'No response confirmed this request. Retry the same request before starting another execution of this target.'
                     : 'Review this request before proceeding.'}
               </Text>
+              {i.kind === 'function' && Boolean(i.waitSeconds) && i.receipt && (
+                <PhaseBadge phase={i.receipt.phase} />
+              )}
               <details>
                 <summary>Request identity and original response</summary>
                 <dl className="definition-list">
@@ -243,11 +410,13 @@ export function M4Receipts() {
 
 export function WorkflowCancel({
   workflowId,
+  activeWorkflowId,
   run,
   refresh,
   disabled = false,
 }: {
   workflowId: string;
+  activeWorkflowId?: string;
   run: WorkflowRunDetail;
   refresh: () => unknown;
   disabled?: boolean;
@@ -261,6 +430,7 @@ export function WorkflowCancel({
   const ended = ['Succeeded', 'Failed', 'Canceled', 'Rejected'].includes(run.phase);
   const blocked =
     disabled ||
+    !activeWorkflowId ||
     Boolean(rejected) ||
     Boolean(ops.limitedUntil) ||
     ended ||
@@ -343,7 +513,7 @@ export function WorkflowCancel({
               loading={cancellation?.pending}
               disabled={blocked}
               onClick={async () => {
-                if (await ops.cancel(workflowId, run)) {
+                if (activeWorkflowId && (await ops.cancel(workflowId, run, activeWorkflowId))) {
                   setOpen(false);
                   void refresh();
                 }

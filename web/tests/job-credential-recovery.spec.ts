@@ -1,5 +1,5 @@
 import { signIn } from './support';
-import { expect, test, type Page } from './support';
+import { expect, fixtureIdentity, test, type Page } from './support';
 import { demoClient } from '../src/api/demo';
 
 test.use({ baseURL: process.env.ORBITJOB_BROWSER_INSTALLED_URL || 'http://127.0.0.1:4174' });
@@ -41,8 +41,20 @@ async function fixture(page: Page) {
   await page.route('**/api/v1/**', (route) => {
     if (new URL(route.request().url()).pathname.startsWith('/api/v1/auth/'))
       return route.fallback();
-    const path = new URL(route.request().url()).pathname;
-    if (path === '/api/v1/identity') return route.fallback();
+    const { pathname: path, searchParams } = new URL(route.request().url());
+    if (path === '/api/v1/identity') {
+      const resources = searchParams.getAll('resource');
+      return route.fulfill({
+        json: {
+          ...fixtureIdentity,
+          capabilities: searchParams.getAll('action').map((action, index) => ({
+            action,
+            resource: resources[index],
+            allowed: action === 'job:Apply',
+          })),
+        },
+      });
+    }
     if (route.request().method() === 'GET') state.reads.push(path);
     if (path === state.failure || (state.failure === 'logs' && path.endsWith('/logs')))
       return route.fulfill({

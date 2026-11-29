@@ -8,6 +8,71 @@ async function connect(page: Page, path: string) {
   await page.goto(path);
   await signIn(page, 'activity_recovery_fixture');
 }
+
+test('editing a shared Job compares checked changes to the resource version that was loaded', async ({
+  page,
+}) => {
+  const path = '/api/v1/definitions/jobs/orbitjob/nightly-reporting';
+  const saved = {
+    kind: 'jobs',
+    namespace: 'orbitjob',
+    name: 'nightly-reporting',
+    uid: 'reporting-job-uid',
+    resource_version: '82',
+    generation: 4,
+    spec_json: JSON.stringify({
+      schedule: '0 3 * * *',
+      jobTemplate: { image: 'busybox:1.37', command: ['sh', '-c'], args: ['printf saved'] },
+      privateExtension: 'fixture-for-unrelated-advanced-value',
+    }),
+    manifest_digest: 'loaded-spec-digest',
+    last_request_id: '',
+    last_manifest_digest: '',
+  };
+  await page.route('**/api/v1/definitions/jobs/orbitjob/nightly-reporting*', (route) => {
+    if (new URL(route.request().url()).pathname !== path) return route.fallback();
+    if (route.request().method() === 'GET') return route.fulfill({ json: saved });
+    const input = route.request().postDataJSON();
+    expect(input.expected_uid).toBe(saved.uid);
+    expect(input.expected_resource_version).toBe(saved.resource_version);
+    return route.fulfill({
+      json: {
+        ...saved,
+        state: 'validated',
+        request_id: input.request_id,
+        manifest_digest: 'checked-spec-digest',
+        spec_json: input.spec_json,
+      },
+    });
+  });
+  await connect(page, '/console/definitions/jobs?namespace=orbitjob&name=nightly-reporting');
+  const script = page.getByRole('textbox', { name: 'Shell script', exact: true });
+  await expect(script).toHaveValue('printf saved');
+  await script.fill('printf colleague-update');
+  await page.getByRole('button', { name: 'Review changes', exact: true }).click();
+  const diff = page.getByRole('region', { name: 'Job configuration changes', exact: true });
+  await expect(diff).toContainText('Based on saved resource version 82.');
+  await expect(diff.getByRole('rowheader')).toHaveText(['Arguments']);
+  await expect(diff.getByRole('list', { name: 'Saved arguments' })).toHaveText('printf saved');
+  await expect(diff.getByRole('list', { name: 'Proposed arguments' })).toHaveText(
+    'printf colleague-update',
+  );
+  await page.getByRole('button', { name: 'Check against cluster', exact: true }).click();
+  await page.getByRole('button', { name: 'Save definition', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Save changes?' });
+  await expect(dialog.getByRole('rowheader')).toHaveText(['Arguments']);
+  await expect(dialog.getByRole('list', { name: 'Saved arguments' })).toHaveText('printf saved');
+  await expect(dialog.getByRole('list', { name: 'Proposed arguments' })).toHaveText(
+    'printf colleague-update',
+  );
+  await expect(
+    dialog
+      .getByRole('region', { name: 'Job configuration changes' })
+      .getByText('fixture-for-unrelated-advanced-value', { exact: false }),
+  ).toHaveCount(0);
+  await expect(dialog.getByLabel('Checked definition spec')).not.toBeVisible();
+});
+
 test('Activity collapses across navigation while receipts and nonterminal observation remain mounted', async ({
   page,
 }) => {
@@ -216,13 +281,11 @@ for (const variant of ['status-only', 'spec-changed', 'uid-replaced'] as const)
     await expect(page.getByLabel('Timeout in seconds', { exact: true })).toHaveValue('300');
     await page.getByLabel('Timeout in seconds', { exact: true }).fill('301');
     await page.getByRole('button', { name: 'Check against cluster', exact: true }).click();
-    await page.getByRole('button', { name: 'Refresh version and keep edits', exact: true }).click();
     await expect(page.getByLabel('Timeout in seconds', { exact: true })).toHaveValue('301');
-    expect(requests).toHaveLength(1);
-    expect(requests[0].expected_resource_version).toBe('100');
     if (variant === 'status-only') {
-      await expect(page.getByText('Live version refreshed.', { exact: false })).toBeVisible();
-      await page.getByRole('button', { name: 'Check against cluster', exact: true }).click();
+      await expect(
+        page.getByText('Live version refreshed and cluster dry-run passed.', { exact: false }),
+      ).toBeVisible();
       await expect(
         page.getByRole('button', { name: 'Save definition', exact: true }),
       ).toBeEnabled();
@@ -246,5 +309,6 @@ for (const variant of ['status-only', 'spec-changed', 'uid-replaced'] as const)
       else await expect(conflict.getByRole('button', { name: 'Merge changes' })).toBeVisible();
       expect(requests).toHaveLength(1);
     }
+    expect(requests[0].expected_resource_version).toBe('100');
     expect(requests.every((request) => request.dry_run === true)).toBe(true);
   });

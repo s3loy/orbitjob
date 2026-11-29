@@ -7,7 +7,13 @@ import { useSession } from './session';
 import { useAdministrationAuthenticationError } from './administration-state';
 import { ErrorState } from './components';
 
-export function MonitoringSourceLink({ value }: { value: unknown }) {
+export function MonitoringSourceLink({
+  value,
+  checkSearch,
+}: {
+  value: unknown;
+  checkSearch?: string;
+}) {
   const { client, generation } = useSession();
   const rejected = useAdministrationAuthenticationError(client);
   const location = useLocation();
@@ -24,7 +30,15 @@ export function MonitoringSourceLink({ value }: { value: unknown }) {
     <>
       {query.data ? (
         <>
-          <Link className="record-link" to={query.data.to} state={forwardState(location)}>
+          <Link
+            className="record-link"
+            to={
+              query.data.kind === 'checks' && checkSearch
+                ? { pathname: query.data.to, search: checkSearch }
+                : query.data.to
+            }
+            state={forwardState(location)}
+          >
             {query.data.label}
           </Link>
           <Text className="monitoring-source-kind" size="1" color="gray">

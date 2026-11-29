@@ -117,6 +117,9 @@ test('named workspace and permission selections create exactly one clearly named
   await page.getByRole('button', { name: 'Management workspace', exact: true }).click();
   await page.getByLabel('Search workspace', { exact: true }).fill('finance');
   await page.getByRole('button', { name: 'Finance', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Management workspace', exact: true }),
+  ).toBeFocused();
   await page.getByLabel('Key name', { exact: true }).fill('Finance deploy service');
   await expect(page.getByLabel('Search policies')).toHaveCount(0);
   await expect(page.getByRole('checkbox', { name: /Diagnostics reader/ })).toBeVisible();
@@ -153,10 +156,79 @@ test('named workspace and permission selections create exactly one clearly named
   await expect(page.getByRole('rowheader', { name: /Finance deploy service/ })).toBeVisible();
 });
 
-test('policy defaults are valid and advanced Deny documents stay lossless', async ({ page }) => {
+test('long workspace names keep every picker option reachable at 320px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 667 });
+  await prepare(page);
+  await page.route('**/api/v1/workspaces?*', (route) =>
+    route.fulfill({
+      json: {
+        has_more: false,
+        items: [
+          {
+            id: tenant,
+            name: `Operations-${'W'.repeat(116)}`,
+            slug: 'operations',
+            status: 'active',
+          },
+          { id: finance, name: 'Finance', slug: 'finance', status: 'active' },
+        ],
+      },
+    }),
+  );
+  await page.getByRole('tab', { name: 'API keys', exact: true }).click();
+  const picker = page.getByRole('button', { name: 'Management workspace', exact: true });
+  await picker.click();
+  const options = page.getByRole('group', { name: 'Workspace options', exact: true });
+  await expect(options.getByRole('button')).toHaveCount(2);
+  expect(await options.evaluate((list) => list.scrollWidth <= list.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await options.getByRole('button', { name: 'Finance', exact: true }).click();
+  await expect(picker).toHaveText('Finance');
+  await expect(picker).toBeFocused();
+});
+
+test('a custom policy starts empty and retains scope when the administrator changes templates', async ({
+  page,
+}) => {
+  const writes = await prepare(page);
+  await page.getByRole('tab', { name: 'Policies', exact: true }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Batch relief');
+  const form = page.getByRole('region', { name: 'Create policy', exact: true });
+  const template = form.getByLabel('Policy task template', { exact: true });
+  const submit = form.getByRole('button', { name: 'Create policy', exact: true });
+  await expect(template).toHaveValue('');
+  await expect(submit).toBeDisabled();
+  await form.getByText('Limit resource type or exact resource ID', { exact: true }).click();
+  await form.getByLabel('Policy resource type', { exact: true }).selectOption('job');
+  const resourceID = form.getByLabel('Policy resource ID', { exact: true });
+  await resourceID.fill('');
+  await resourceID.fill('42');
+  await template.selectOption('workloads');
+  await expect(resourceID).toHaveValue('42');
+  await template.selectOption('');
+  await expect(resourceID).toHaveValue('42');
+  await expect(submit).toBeDisabled();
+  await form.getByText('Choose actions', { exact: true }).click();
+  await expect(form.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await form.getByRole('checkbox', { name: 'job:Get', exact: true }).check();
+  await form.getByRole('checkbox', { name: 'job:Trigger', exact: true }).check();
+  await submit.click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].body.document).toEqual({
+    version: '1',
+    statement: [
+      { effect: 'Allow', action: ['job:Get', 'job:Trigger'], resource: ['orbitjob:self:*:job/42'] },
+    ],
+  });
+  await expect(submit).toBeDisabled();
+  await expect(template).toHaveValue('');
+});
+
+test('explicit policy templates and advanced Deny documents stay lossless', async ({ page }) => {
   const writes = await prepare(page);
   await page.getByRole('tab', { name: 'Policies', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Platform operator');
+  await page.getByLabel('Policy task template', { exact: true }).selectOption('workloads');
   await page.getByRole('button', { name: 'Create policy', exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0].body.document).toEqual(JSON.parse(policyDocument()));

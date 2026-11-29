@@ -47,11 +47,14 @@ export type RunFilter = {
   created_from?: string;
   created_before?: string;
   phase?: string;
+  trigger?: string;
   source_uid?: string;
   occurrence_key?: string;
   offset?: number;
   limit?: number;
 };
+export type JobScheduleFilter = 'with' | 'without';
+
 export interface Client
   extends
     MonitoringClient,
@@ -64,17 +67,28 @@ export interface Client
   jobs(
     offset?: number,
     search?: string,
-    filter?: { namespace?: string; source_uid?: string; limit?: number },
+    filter?: {
+      namespace?: string;
+      source_uid?: string;
+      schedule?: JobScheduleFilter;
+      limit?: number;
+    },
   ): Promise<Job[]>;
-  job(id: ID): Promise<JobDetail>;
+  supportsJobScheduleFilter(): Promise<boolean>;
+  supportsRunTriggerFilter(): Promise<boolean>;
+  job(id: ID, options?: { schedulePreview?: boolean }): Promise<JobDetail>;
   runs(filter?: RunFilter): Promise<Run[]>;
   runSummary(
     filter?: RunFilter,
   ): Promise<{ total: number | string; phases: Record<string, number | string> }>;
-  run(id: ID): Promise<RunDetail>;
+  run(id: ID, options?: { recordedJob?: boolean }): Promise<RunDetail>;
   trigger(id: ID, key: string): Promise<Receipt>;
   cancel(id: ID): Promise<void>;
   supportsCorrelation(): Promise<boolean>;
+  runHistorySupport(): Promise<{ correlation: boolean; timeWindow: boolean }>;
+  supportsWorkflowCorrelation(): Promise<boolean>;
+  supportsFunctionCorrelation(): Promise<boolean>;
+  supportsCheckResultWindow(): Promise<boolean>;
   dispose(): void;
 }
 export const PAGE_SIZE = 20;
@@ -96,6 +110,8 @@ export function liveClient(key: string, targetTenant = '', csrf?: string): Clien
     method = 'GET',
     intent?: string,
     payload?: unknown,
+    timeoutMs = 15_000,
+    beforePermissionRefresh?: () => void,
   ): Promise<T> {
     if (Date.now() < limitedUntil)
       throw new APIError(
@@ -125,7 +141,7 @@ export function liveClient(key: string, targetTenant = '', csrf?: string): Clien
         method,
         credentials: csrf === undefined ? 'omit' : 'same-origin',
         redirect: 'error',
-        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]),
+        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(timeoutMs)]),
         headers: {
           ...(csrf === undefined ? { Authorization: `Bearer ${key}` } : {}),
           ...(csrf !== undefined && method !== 'GET' ? { 'X-CSRF-Token': csrf } : {}),
@@ -168,8 +184,10 @@ export function liveClient(key: string, targetTenant = '', csrf?: string): Clien
     if (!response.ok) {
       if (csrf !== undefined && response.status === 401)
         accountEvents.dispatchEvent(new Event('unauthorized'));
-      if (csrf !== undefined && response.status === 403)
+      if (csrf !== undefined && response.status === 403) {
+        beforePermissionRefresh?.();
         accountEvents.dispatchEvent(new Event('refresh'));
+      }
       const error = z
         .object({
           error: z.object({ message: z.string(), code: z.string(), field: z.string().optional() }),
@@ -213,6 +231,29 @@ export function liveClient(key: string, targetTenant = '', csrf?: string): Clien
     });
     return `/api/v1/instances?${params}`;
   };
+  const queryContract = () =>
+    request('/openapi.json', z.object({ paths: z.record(z.string(), z.unknown()) }));
+  function queryParameters(doc: Awaited<ReturnType<typeof queryContract>>, path: string) {
+    const operation = z
+      .object({
+        get: z.object({
+          parameters: z.array(z.object({ name: z.string(), in: z.string() })).optional(),
+        }),
+      })
+      .safeParse(doc.paths[path]);
+    return operation.success
+      ? (operation.data.get.parameters ?? [])
+          .filter((parameter) => parameter.in === 'query')
+          .map((parameter) => parameter.name)
+      : [];
+  }
+  async function supportsQueryParameters(paths: string | string[], names: string[]) {
+    const doc = await queryContract();
+    return (typeof paths === 'string' ? [paths] : paths).every((path) => {
+      const available = queryParameters(doc, path);
+      return names.every((name) => available.includes(name));
+    });
+  }
   return {
     ...administrationClient(request, PAGE_SIZE),
     ...definitionClient(request),
@@ -221,15 +262,26 @@ export function liveClient(key: string, targetTenant = '', csrf?: string): Clien
     ...sourceControlClient(request),
     ...monitoringClient(request, PAGE_SIZE),
     ...m4Client(request, PAGE_SIZE),
-    jobs: async (offset = 0, search = '', filter = {}) =>
-      (
-        await request(
-          `/api/v1/jobs?limit=${filter.limit ?? PAGE_SIZE}&offset=${offset}${search ? `&search=${encodeURIComponent(search)}` : ''}${filter.namespace ? `&namespace=${encodeURIComponent(filter.namespace)}` : ''}${filter.source_uid ? `&source_uid=${encodeURIComponent(filter.source_uid)}` : ''}`,
-          jobsSchema,
-        )
-      ).items,
-    job: (id) => request(`/api/v1/jobs/${id}`, jobDetailSchema),
+    jobs: async (offset = 0, search = '', filter = {}) => {
+      const params = new URLSearchParams({
+        limit: String(filter.limit ?? PAGE_SIZE),
+        offset: String(offset),
+      });
+      if (search) params.set('search', search);
+      if (filter.namespace) params.set('namespace', filter.namespace);
+      if (filter.source_uid) params.set('source_uid', filter.source_uid);
+      if (filter.schedule) params.set('schedule', filter.schedule);
+      return (await request(`/api/v1/jobs?${params}`, jobsSchema)).items;
+    },
+    supportsJobScheduleFilter: () => supportsQueryParameters('/api/v1/jobs', ['schedule']),
+    job: (id, options) =>
+      request(
+        `/api/v1/jobs/${id}${options?.schedulePreview ? '?schedule_preview=true' : ''}`,
+        jobDetailSchema,
+      ),
     runs: async (filter) => (await request(list(filter), runsSchema)).items,
+    supportsRunTriggerFilter: () =>
+      supportsQueryParameters(['/api/v1/instances', '/api/v1/instances/summary'], ['trigger']),
     runSummary: (filter = {}) => {
       const query = new URLSearchParams();
       for (const [k, v] of Object.entries(filter))
@@ -244,32 +296,30 @@ export function liveClient(key: string, targetTenant = '', csrf?: string): Clien
         z.object({ total: count, phases: z.record(z.string(), count) }),
       );
     },
-    run: (id) => request(`/api/v1/instances/${id}`, runDetailSchema),
+    run: (id, options) =>
+      request(
+        `/api/v1/instances/${id}${options?.recordedJob ? '?recorded_job=true' : ''}`,
+        runDetailSchema,
+      ),
     trigger: (id, intent) => request(`/api/v1/jobs/${id}/trigger`, receiptSchema, 'POST', intent),
     cancel: async (id) => {
       await request(`/api/v1/instances/${id}/cancel`, cancelSchema, 'POST');
     },
-    supportsCorrelation: async () => {
-      const doc = await request(
-        '/openapi.json',
-        z.object({
-          paths: z.record(z.string(), z.unknown()),
-        }),
-      );
-      const operation = z
-        .object({
-          get: z.object({
-            parameters: z.array(z.object({ name: z.string(), in: z.string() })).optional(),
-          }),
-        })
-        .safeParse(doc.paths['/api/v1/instances']);
-      return (
-        operation.success &&
-        ['source_uid', 'occurrence_key'].every((name) =>
-          operation.data.get.parameters?.some((p) => p.name === name && p.in === 'query'),
-        )
-      );
+    supportsCorrelation: () =>
+      supportsQueryParameters('/api/v1/instances', ['source_uid', 'occurrence_key']),
+    runHistorySupport: async () => {
+      const available = queryParameters(await queryContract(), '/api/v1/instances');
+      return {
+        correlation: available.includes('source_uid') && available.includes('occurrence_key'),
+        timeWindow: available.includes('created_from') && available.includes('created_before'),
+      };
     },
+    supportsWorkflowCorrelation: () =>
+      supportsQueryParameters('/api/v1/workflows/{id}/runs', ['occurrence_key']),
+    supportsFunctionCorrelation: () =>
+      supportsQueryParameters('/api/v1/functions/{id}/runs', ['occurrence_key']),
+    supportsCheckResultWindow: () =>
+      supportsQueryParameters('/api/v1/check-runs', ['created_from', 'created_before']),
     dispose: () => lifetime.abort(),
   };
 }

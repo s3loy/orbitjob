@@ -1,5 +1,13 @@
 import { ulid } from 'ulid';
-import { test, expect, fixtureAccount, fixtureIdentity, type Page, type Route } from './support';
+import {
+  test,
+  expect,
+  fixtureAccount,
+  fixtureIdentity,
+  signIn,
+  type Page,
+  type Route,
+} from './support';
 import type { AccountSnapshot } from '../src/api/accounts';
 import { demoClient } from '../src/api/demo';
 
@@ -172,14 +180,18 @@ test.describe('account session reliability with mocked HTTP', () => {
     });
   }
 
-  for (const replacedUser of [false, true]) {
-    test(`a refreshed ${replacedUser ? 'different account' : 'session binding'} rebuilds business credentials without replaying a rejected write`, async ({
+  for (const scenario of [
+    { replacedUser: false, identityFails: false },
+    { replacedUser: true, identityFails: false },
+    { replacedUser: true, identityFails: true },
+  ]) {
+    test(`a refreshed ${scenario.replacedUser ? 'different account' : 'session binding'} ${scenario.identityFails ? 'clears cached records before a failed identity read' : 'rebuilds business credentials without replaying a rejected write'}`, async ({
       page,
     }) => {
       const original = account('mock-original-user');
       const replacement: AccountSnapshot = {
         ...original,
-        user: replacedUser
+        user: scenario.replacedUser
           ? { ...original.user!, id: ulid(), username: 'mock-replacement-user' }
           : original.user,
         csrf_token: 'mock-replacement-csrf',
@@ -195,6 +207,11 @@ test.describe('account session reliability with mocked HTTP', () => {
       let identityRequests = 0;
       await page.route('**/api/v1/identity*', async (route) => {
         identityRequests++;
+        if (scenario.identityFails && identityRequests === 2)
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: 'unavailable', message: 'Workspace identity is unavailable.' } },
+          });
         await route.fallback();
       });
       await page.route('**/api/v1/jobs**', (route) => {
@@ -234,11 +251,23 @@ test.describe('account session reliability with mocked HTTP', () => {
       await page.goto('/console/jobs');
       await page.getByRole('button', { name: `Trigger ${beforeName}`, exact: true }).click();
       await page.getByRole('button', { name: 'Confirm trigger', exact: true }).click();
+      if (scenario.identityFails) {
+        const recovery = page.getByRole('region', { name: 'Session recovery', exact: true });
+        await expect(recovery).toContainText('Workspace identity is unavailable.');
+        await expect(page.getByRole('link', { name: beforeName, exact: true })).toHaveCount(0);
+        await expect(page.getByRole('region', { name: 'Operation activity' })).toHaveCount(0);
+        expect(writes).toEqual(['fixture-csrf']);
+        await recovery.getByRole('button', { name: 'Try again' }).click();
+        await page
+          .getByRole('navigation', { name: 'Main navigation' })
+          .getByRole('link', { name: 'Jobs', exact: true })
+          .click();
+      }
       await expect(
         page.getByRole('button', { name: `Trigger ${afterName}`, exact: true }),
       ).toBeVisible();
       await expect(page.getByRole('link', { name: beforeName, exact: true })).toHaveCount(0);
-      expect(identityRequests).toBe(2);
+      expect(identityRequests).toBe(scenario.identityFails ? 3 : 2);
       expect(writes).toEqual(['fixture-csrf']);
       await page.getByRole('button', { name: `Trigger ${afterName}`, exact: true }).click();
       await page.getByRole('button', { name: 'Confirm trigger', exact: true }).click();
@@ -246,6 +275,204 @@ test.describe('account session reliability with mocked HTTP', () => {
       await expectNotStored(page, 'fixture-csrf', 'mock-replacement-csrf');
     });
   }
+
+  test('a signed-in account can sign out when workspace identity is unavailable', async ({
+    page,
+  }) => {
+    const signedIn = account('mock-workspace-recovery-user');
+    let snapshot = signedIn;
+    await mockInstallation(page, () => snapshot);
+    await page.route('**/api/v1/identity*', (route) =>
+      route.fulfill({
+        status: 503,
+        json: { error: { code: 'unavailable', message: 'Workspace identity is unavailable.' } },
+      }),
+    );
+    await page.route('**/api/v1/auth/logout', (route) => {
+      snapshot = anonymous();
+      return route.fulfill({ status: 204 });
+    });
+
+    await page.goto('/console/jobs');
+    const recovery = page.getByRole('region', { name: 'Session recovery', exact: true });
+    await expect(recovery).toContainText('Workspace identity is unavailable.');
+    const logout = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/v1/auth/logout',
+    );
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    const response = await logout;
+    expect(response.status()).toBe(204);
+    expect(response.request().method()).toBe('POST');
+    expect(response.request().headers()['x-csrf-token']).toBe(signedIn.csrf_token);
+    await expect(page.getByRole('heading', { name: 'Sign in to OrbitJob' })).toBeVisible();
+    await expect(recovery).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+  });
+
+  test('a browser sign-out notification keeps an independently renewed session', async ({
+    page,
+  }) => {
+    const first = account('mock-shared-browser-account');
+    const renewed: AccountSnapshot = {
+      ...first,
+      user: { ...first.user!, display_name: 'Renewed browser account' },
+      csrf_token: 'renewed-browser-binding',
+    };
+    let current = first;
+    await mockInstallation(page, () => current);
+    await page.goto('/console/connection');
+    await expect(page.getByRole('heading', { name: first.user!.display_name! })).toBeVisible();
+
+    current = renewed;
+    await page.evaluate(() => {
+      const sender = new BroadcastChannel('orbitjob.console.account');
+      sender.postMessage('signed-out');
+      sender.close();
+    });
+    await expect(page.getByRole('heading', { name: 'Renewed browser account' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
+  });
+
+  test('an unavailable sign-out recheck clears the old account with a restore error', async ({
+    page,
+  }) => {
+    const first = account('mock-shared-browser-account');
+    await mockInstallation(page, () => first);
+    await page.goto('/console/connection');
+    await expect(page.getByRole('heading', { name: first.user!.display_name! })).toBeVisible();
+    await page.route('**/api/v1/auth/session', (route) =>
+      route.fulfill({
+        status: 503,
+        json: { error: { code: 'unavailable', message: 'Installation temporarily unavailable.' } },
+      }),
+    );
+
+    await page.evaluate(() => {
+      const sender = new BroadcastChannel('orbitjob.console.account');
+      sender.postMessage('signed-out');
+      sender.close();
+    });
+    await expect(page.getByRole('region', { name: 'Session recovery', exact: true })).toContainText(
+      'Installation temporarily unavailable.',
+    );
+    await expect(page.getByRole('heading', { name: first.user!.display_name! })).toHaveCount(0);
+    await expect(page.getByText('Your session has ended.', { exact: false })).toHaveCount(0);
+  });
+
+  test('a browser sign-in notification rebinds a previously signed-in Account tab', async ({
+    page,
+    context,
+  }) => {
+    const viewer = account('mock-report-viewer');
+    const lead = {
+      ...account('mock-report-admin', true),
+      workspaces: viewer.workspaces,
+      csrf_token: 'mock-replacement-account-binding',
+    };
+    let current = anonymous();
+    const second = await context.newPage();
+    for (const [tab, response] of [
+      [page, viewer],
+      [second, lead],
+    ] as const) {
+      await mockInstallation(tab, () => current);
+      await tab.route('**/api/v1/auth/login', (route) => {
+        current = response;
+        return route.fulfill({ json: current });
+      });
+      await tab.goto('/console/connection');
+      await expect(tab.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    }
+
+    await signIn(page);
+    await page.getByRole('link', { name: 'Account', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'mock-report-viewer', exact: true }),
+    ).toBeVisible();
+    await expect(second.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await signIn(second);
+    await expect(
+      page.getByRole('heading', { name: 'mock-report-admin', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'mock-report-viewer', exact: true }),
+    ).toHaveCount(0);
+  });
+
+  test('a permission response for another account is withheld until the browser account is verified', async ({
+    page,
+  }) => {
+    const viewer = account('mock-probe-viewer');
+    const lead = { ...account('mock-probe-admin'), workspaces: viewer.workspaces };
+    let current = viewer;
+    await mockInstallation(page, () => current);
+    await page.route('**/api/v1/identity?*', (route) => {
+      const url = new URL(route.request().url());
+      const action = url.searchParams.get('action');
+      const resource = url.searchParams.get('resource');
+      if (action) current = lead;
+      return route.fulfill({
+        json: {
+          ...fixtureIdentity,
+          user_id: current.user!.id,
+          target_tenant_id: viewer.workspaces[0].id,
+          tenant_id: viewer.workspaces[0].id,
+          capabilities: action && resource ? [{ action, resource, allowed: true }] : [],
+        },
+      });
+    });
+    await page.goto('/console/connection');
+    await expect(
+      page.getByRole('heading', { name: 'mock-probe-viewer', exact: true }),
+    ).toBeVisible();
+    await page.getByText('Check a permission', { exact: true }).click();
+    const resource = `orbitjob:${viewer.workspaces[0].id}:*:workflow/31`;
+    await page
+      .getByRole('textbox', { name: 'Capability action', exact: true })
+      .fill('workflow:Trigger');
+    await page.getByRole('textbox', { name: 'Capability resource', exact: true }).fill(resource);
+    await page.getByRole('button', { name: 'Check policy grant', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'mock-probe-admin', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('workflow:Trigger: Allowed by policy', { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Copy permission check', exact: true }),
+    ).toHaveCount(0);
+  });
+
+  test('workspace verification with a different account never opens a protected record', async ({
+    page,
+  }) => {
+    const viewer = account('mock-restore-viewer');
+    const other = account('mock-restore-other');
+    let recordReads = 0;
+    await mockInstallation(page, () => viewer);
+    await page.route('**/api/v1/identity?*', (route) =>
+      route.fulfill({
+        json: {
+          ...fixtureIdentity,
+          user_id: other.user!.id,
+          target_tenant_id: viewer.workspaces[0].id,
+          tenant_id: viewer.workspaces[0].id,
+        },
+      }),
+    );
+    await page.route('**/api/v1/jobs?*', (route) => {
+      recordReads++;
+      return route.fulfill({ json: { items: [] } });
+    });
+    await page.goto('/console/jobs');
+    await expect(page.getByRole('region', { name: 'Session recovery', exact: true })).toContainText(
+      'The account changed during workspace verification.',
+    );
+    expect(recordReads).toBe(0);
+  });
 
   type CapabilityKind = 'setup' | 'invite' | 'reset';
   const submitNames = {
@@ -327,7 +554,7 @@ test.describe('account session reliability with mocked HTTP', () => {
     await expect(page.getByText(/Accept this invitation as/)).toContainText(
       signedIn.user!.username,
     );
-    expect(logins).toEqual([{ username: signedIn.user!.username, password, remember: true }]);
+    expect(logins).toEqual([{ username: signedIn.user!.username, password, remember: false }]);
     expect(accepts).toEqual([]);
     await expect(page.getByLabel('Username', { exact: true })).toHaveCount(0);
     await expect(page.locator('input[type="password"]')).toHaveCount(0);
@@ -399,7 +626,7 @@ test.describe('account session reliability with mocked HTTP', () => {
       await page.reload();
       await expect(
         page.getByRole('heading', {
-          name: 'Sign in to OrbitJob',
+          name: kind === 'setup' ? 'Finish installation setup' : 'Sign in to OrbitJob',
           exact: true,
         }),
       ).toBeVisible();
@@ -482,7 +709,9 @@ test.describe('account session reliability with mocked HTTP', () => {
     });
     await page.goto('/console/administration');
     const administration = page.getByRole('region', { name: 'Account administration' });
-    await expect(administration.getByRole('cell', { name: member.username })).toBeVisible();
+    await expect(
+      administration.getByRole('cell', { name: member.username, exact: true }),
+    ).toBeVisible();
     await expect(administration.getByRole('button', { name: 'Disable member' })).toBeVisible();
     await expect(
       administration.getByRole('button', { name: 'Create password reset link', exact: true }),

@@ -133,7 +133,11 @@ export interface paths {
          */
         get: operations["listConsoleMembers"];
         put?: never;
-        post?: never;
+        /**
+         * Grant workspace access to an existing account
+         * @description Add an existing active account to the selected workspace by its exact username. Requires an active administrator membership in that workspace and password confirmation within 15 minutes. The grant must stay within the caller's effective permissions and boundary. Installation administrator status alone does not grant this authority. Existing memberships must be changed through the membership endpoint. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+         */
+        post: operations["addConsoleMember"];
         delete?: never;
         options?: never;
         head?: never;
@@ -155,9 +159,29 @@ export interface paths {
         head?: never;
         /**
          * Change a workspace membership
-         * @description Change a member's status, role, policies or boundary in the selected workspace. Requires an active administrator membership in that active workspace and password confirmation within 15 minutes. Changed grants and reactivation must remain within the caller's effective grants and boundary. Installation administrator status alone does not grant this authority. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+         * @description Change a member's status, role, policies or boundary in the selected workspace. Supply expected_access from the member list to receive HTTP 409 member_access_changed when its access differs at save time. Downgrading or disabling the last active workspace administrator returns HTTP 409 last_workspace_admin. The comparison, administrator check and update share one transaction. Requires an active administrator membership in that active workspace and password confirmation within 15 minutes. Changed grants and reactivation must remain within the caller's effective grants and boundary. Installation administrator status alone does not grant this authority. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
          */
         patch: operations["updateConsoleMember"];
+        trace?: never;
+    };
+    "/api/v1/auth/members/{user_id}/access-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a member's recent workspace access updates
+         * @description Read up to 20 committed access updates for one member in the workspace selected by tenant_id, newest first. has_more indicates that older updates were omitted. Includes recorded changes to access settings or membership status. Initial membership grants and raw audit payloads are excluded. Requires an active administrator membership in that active workspace and password confirmation within 15 minutes. Installation administrator status alone does not grant workspace membership access. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+         */
+        get: operations["listConsoleMemberAccessHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/auth/members/{user_id}/password-reset": {
@@ -170,8 +194,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Issue a single-use account password reset
-         * @description Issue a single-use password reset capability valid for one hour for the selected installation account. Requires installation administrator status and password confirmation within 15 minutes. Workspace administrator membership alone is insufficient; tenant_id does not narrow this installation-scoped authority. Issuing a new reset capability invalidates earlier outstanding reset capabilities for that account. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+         * Replace the account's single-use password link
+         * @description Issue a single-use password reset capability valid for one hour for the selected installation account. Requires installation administrator status and password confirmation within 15 minutes. Workspace administrator membership alone is insufficient; tenant_id does not narrow this installation-scoped authority. Issuing a new reset capability invalidates earlier outstanding reset capabilities for that account. The password_setup_pending response field indicates whether the account still needs its first password. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
          */
         post: operations["issueConsolePasswordReset"];
         delete?: never;
@@ -211,7 +235,7 @@ export interface paths {
         put?: never;
         /**
          * Consume a single-use password reset capability
-         * @description Consume a valid, unexpired single-use reset capability and set a new account password. No session is required. Success revokes all of that account's sessions and outstanding reset capabilities and clears the current cookie. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+         * @description Consume a valid, unexpired single-use reset capability and set a new account password. No session is required. Success revokes all of that account's sessions and outstanding reset capabilities and clears the current cookie. An unavailable capability returns HTTP 400 with code password_link_unavailable. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
          */
         post: operations["resetConsolePassword"];
         delete?: never;
@@ -329,11 +353,15 @@ export interface paths {
         };
         /**
          * List installation accounts
-         * @description List installation accounts. Requires installation administrator status and password confirmation within 15 minutes; workspace administrator membership alone is insufficient. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+         * @description List installation accounts, including whether each account still needs its first password. Requires installation administrator status and password confirmation within 15 minutes; workspace administrator membership alone is insufficient. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
          */
         get: operations["listConsoleUsers"];
         put?: never;
-        post?: never;
+        /**
+         * Create an account and issue its password setup link
+         * @description Create an ordinary installation account without workspace memberships. The response contains a single-use capability valid for one hour, which the account holder submits to the password reset endpoint to set their password. Requires installation administrator status and password confirmation within 15 minutes. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+         */
+        post: operations["provisionConsoleUser"];
         delete?: never;
         options?: never;
         head?: never;
@@ -360,6 +388,26 @@ export interface paths {
         patch: operations["updateConsoleUser"];
         trace?: never;
     };
+    "/api/v1/auth/users/{id}/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the account's single-use password link
+         * @description Issue a single-use password reset capability valid for one hour for the selected installation account. Requires installation administrator status and password confirmation within 15 minutes. Issuing a new reset capability invalidates earlier outstanding reset capabilities for that account. The password_setup_pending response field indicates whether the account still needs its first password. Browser credentials are HttpOnly SameSite=Strict cookies. Credential and capability submissions require the exact configured Origin; cookie-authenticated writes additionally require X-CSRF-Token from the same-origin session snapshot. Session and account authority are evaluated against current server state. API keys cannot administer human accounts.
+         */
+        post: operations["issueConsoleUserPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/check-runs": {
         parameters: {
             query?: never;
@@ -369,7 +417,7 @@ export interface paths {
         };
         /**
          * List check runs
-         * @description List check execution runs for one tenant, filtered through each parent Check's resource group. Authorization must cover the whole tenant/group query domain, including explicit Deny and boundaries. If that proof fails or exceeds its budget, the entire request returns 403 without reading items or counts; filters and pagination do not bypass this check.
+         * @description List check execution runs for one tenant, ordered by created_at DESC then id DESC. Filter by Check, status, and inclusive created_from or exclusive created_before RFC3339 bounds on the result's created_at before pagination. Authorization must cover the whole tenant/group query domain, including explicit Deny and boundaries. If that proof fails or exceeds its budget, the entire request returns 403 without reading items or counts; filters and pagination do not bypass this check.
          */
         get: operations["listCheckRuns"];
         put?: never;
@@ -389,7 +437,7 @@ export interface paths {
         };
         /**
          * Get one check run
-         * @description Get one check run by id. Authorization resolves its stored parent Check's actual resource group, including for ungrouped credentials, so group-specific Deny remains effective. A credential scoped to another group reads this target as not found.
+         * @description Get one check run by id. Authorization resolves its stored parent Check's actual resource group, including for ungrouped credentials, so group-specific Deny remains effective. A credential scoped to another group reads this target as not found. A retained, verified HTTP probe revision can supply its planned comparison. The response excludes the probe URL and script. The linked Run ID requires independent instance:Get on the matching retained Run and an ungrouped credential.
          */
         get: operations["getCheckRun"];
         put?: never;
@@ -409,7 +457,7 @@ export interface paths {
         };
         /**
          * List checks
-         * @description List inspection checks within the authenticated tenant and resource group. Optional search is a case-insensitive literal substring of name or description, trimmed and bounded to 128 characters, applied before pagination. Percent and underscore are literal characters, not wildcards.
+         * @description List inspection checks within the authenticated tenant and credential scope. Supply resource_group_id to restrict the list to one resource group. The caller must be authorized for the entire requested group collection, and a group-bound credential can only select its assigned group. Success confirms an explicitly requested group in the resource_group_id response field. Group, search and status filters apply before pagination. Search is a case-insensitive literal substring of name or description, trimmed and bounded to 128 characters. Percent and underscore are literal characters.
          */
         get: operations["listChecks"];
         put?: never;
@@ -457,7 +505,7 @@ export interface paths {
         };
         /**
          * get source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         get: operations["getcheckExecutionControls"];
         put?: never;
@@ -467,7 +515,7 @@ export interface paths {
         head?: never;
         /**
          * update source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         patch: operations["updatecheckExecutionControls"];
         trace?: never;
@@ -526,7 +574,7 @@ export interface paths {
         get: operations["getjobDefinition"];
         /**
          * Validate or apply typed job definition
-         * @description Only configured tenant namespaces and ungrouped credentials. spec_json is a canonical typed JSON string preserving integer precision. PUT dry_run performs Kubernetes admission without persistence; actual writes require its digest, stable request UUID and expected UID/resourceVersion. Accepted CRs do not assert operator projection. Repeating the same accepted request and digest reconciles; changed identity or content conflicts.
+         * @description Only configured tenant namespaces and ungrouped credentials. spec_json is a canonical typed JSON string preserving integer precision. PUT dry_run performs Kubernetes admission without persistence; actual writes require its digest, stable request UUID and expected UID/resourceVersion. Accepted CRs do not assert operator projection. Repeating the same accepted request and digest reconciles; changed identity or content conflicts. Checked calendar schedules may include schedule_preview with the scheduler time zone, calculation timestamp and upcoming UTC instants. A preview describes calendar times before execution controls and admission.
          */
         put: operations["applyjobDefinition"];
         post?: never;
@@ -697,7 +745,7 @@ export interface paths {
         };
         /**
          * get source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         get: operations["getfunctionExecutionControls"];
         put?: never;
@@ -707,7 +755,7 @@ export interface paths {
         head?: never;
         /**
          * update source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         patch: operations["updatefunctionExecutionControls"];
         trace?: never;
@@ -723,7 +771,7 @@ export interface paths {
         put?: never;
         /**
          * Invoke a function
-         * @description Invoke a function by publishing a JobRun custom resource; the operator materializes the ledger run from the pinned revision and starts a new Kubernetes Job and Pod for execution. Scheduling, image availability and container startup affect execution timing; no warm execution pool is used. The request carries no body: v1 functions are parameterless, and parameters are baked into the definition. With wait_seconds omitted or zero, the call returns an asynchronous invocation receipt without waiting for completion. A positive wait_seconds (capped at 60) polls the custom resource until a terminal phase or the wait budget expires, then returns the observed phase. The wait budget does not limit the workload's execution timeout. The receipt reports the observed phase; run observations carry timestamps and the exit outcome. This invoke response contains no log text or function response body; bounded retained diagnostic logs use the separate function:ReadLogs route. Invoking a paused function is a conflict. Optional expected_version must match both the saved definition and the active executable revision; a stale review or pending projection returns 409 without publishing an older version. Omitting it preserves legacy active-revision invocation. Use the X-OrbitJob-Idempotency-Key header to prevent duplicate invocations; version-pinned calls scope that identity to the reviewed version.
+         * @description Invoke the active Function revision. Send no request body. The revision supplies the command and arguments. Pass expected_version to require a reviewed version. A paused Function, a changed definition or an active revision that does not match the requested version returns 409. Omit expected_version to use the active revision while an edit is awaiting projection. The API publishes a JobRun. Each dispatched Attempt starts a new Kubernetes Job and Pod through the Operator and Kubernetes. Scheduling, image availability and container startup affect when the command runs. By default the API returns an asynchronous invocation receipt. Pass wait_seconds (1 to 60) to wait for a terminal phase. When the wait budget expires, the receipt reports the phase observed so far. Waiting does not limit the workload's execution timeout. The receipt contains no log text or function response body. Use invocation history for timestamps and exit details and the separate function:ReadLogs operation for retained output. To retry the same request, reuse its X-OrbitJob-Idempotency-Key. A version-pinned request also includes the reviewed version in its identity.
          */
         post: operations["invokeFunction"];
         delete?: never;
@@ -741,7 +789,7 @@ export interface paths {
         };
         /**
          * List function invocations
-         * @description List a function's terminal invocations from the function_runs read model, ordered by triggered_at DESC then id DESC. Supports offset/limit and inclusive created_from/exclusive created_before RFC3339 bounds applied to triggered_at (the invocation time), not projection created_at. The model records outcomes only -- success, failed, canceled -- because live progress lives on the run's JobRun custom resource and the ledger row. occurrence_key is the actual key from a unique same-tenant, same-Function ledger mapping, or null when the retained mapping is missing or ambiguous; clients must never derive it from run_id. attempts and last_attempt are null on list rows; read the invocation detail to load retained attempt facts.
+         * @description List a function's terminal invocations from the function_runs read model, ordered by triggered_at DESC then id DESC. Supports an exact occurrence_key filter from an invocation receipt and inclusive created_from/exclusive created_before RFC3339 bounds on triggered_at before offset/limit pagination. The filter returns a terminal row only when the complete key matches a unique same-tenant, same-Function ledger mapping for the pinned revision. An empty result leaves the terminal history unconfirmed. Unfiltered rows can have a null occurrence_key when their retained alignment is missing or ambiguous. Use the returned run_id to read invocation detail and retained attempts. Live progress is available through the Instances ledger.
          */
         get: operations["listFunctionRuns"];
         put?: never;
@@ -761,7 +809,7 @@ export interface paths {
         };
         /**
          * Get one function invocation
-         * @description Get one terminal invocation by its deterministic run id. attempts lists actual retained execution attempts in ascending attempt_number order through a unique same-tenant, same-Function ledger mapping; last_attempt is the largest retained number. An empty array confirms no attempt exists. A missing or ambiguous mapping returns attempts=null and last_attempt=null; clients must never guess attempt 1. Log access retains its separate function:ReadLogs permission.
+         * @description Get one terminal invocation by its deterministic run id. A unique same-tenant, same-Function retained ledger mapping identifies its execution revision and Function definition version. With exact function:Get access, recorded_inputs gives the image, command and arguments from that pinned definition when retained. Attempts lists actual attempts in ascending attempt_number order through the same mapping; last_attempt is the largest retained number. An empty array confirms no attempt exists. A missing or ambiguous mapping returns attempts=null and last_attempt=null and omits the revision and recorded inputs. Log access retains its separate function:ReadLogs permission.
          */
         get: operations["getFunctionRun"];
         put?: never;
@@ -781,7 +829,7 @@ export interface paths {
         };
         /**
          * Read bounded retained task logs
-         * @description attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. Absence is not a durability promise.
+         * @description attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. Absence is not a durability promise.
          */
         get: operations["getFunctionAttemptLogs"];
         put?: never;
@@ -800,15 +848,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * read durable execution logs
-         * @description Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+         * Read archived logs for a Function invocation
+         * @description Read one page of retained records with the collection state and any known gaps. can_delete is present and true only when the caller has the independent DeleteLogs permission on the resolved archive resource. Filter by Attempt or text. Pass the returned next cursor as after to continue reading. If the archive reader fails, the API returns 503.
          */
         get: operations["readfunctionExecutionArchive"];
         put?: never;
         post?: never;
         /**
-         * delete durable execution logs
-         * @description Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+         * Request deletion of a Function invocation log archive
+         * @description Request cleanup of the entire archive for a completed execution, including every Attempt. Read filters and cursors cannot narrow the deletion. The API records the request and its audit event together. Cleanup runs asynchronously and preserves the execution summary.
          */
         delete: operations["deletefunctionExecutionArchive"];
         options?: never;
@@ -824,8 +872,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * download durable execution logs
-         * @description Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+         * Download archived logs for a Function invocation
+         * @description Download retained records as plain text. The export starts after the supplied cursor and applies any Attempt and text filters across pages. The limit controls the size of each page. If the first page cannot be read, the API returns 503. After the download starts, inspect the file for output gaps and the final export marker.
          */
         get: operations["downloadfunctionExecutionArchive"];
         put?: never;
@@ -865,7 +913,7 @@ export interface paths {
         };
         /**
          * List runs
-         * @description List runs from the control-plane ledger, newest first. Each entry carries the run's phase, its attempt count against max_attempts, and the actor that triggered it. Optionally filter by phase, exact source_uid, exact occurrence_key, inclusive created_from or exclusive created_before (RFC3339, ledger created_at). Both identity filters together identify one accepted trigger; an empty list can mean the operator has not projected its run yet. source_name, source_namespace and source_kind come from the exact pinned revision joined on revision ID, tenant and source UID, including inactive revisions. They are null when that mapping is unavailable or inconsistent; current definitions never substitute for historical metadata.
+         * @description List runs from the control-plane ledger, newest first. Each entry carries the run's phase, its attempt count against max_attempts, and the actor that triggered it. Optionally filter by phase, recorded trigger, exact source_uid, exact occurrence_key, inclusive created_from or exclusive created_before (RFC3339, ledger created_at). Both identity filters together identify one accepted trigger; an empty list can mean the operator has not projected its run yet. source_name, source_namespace and source_kind come from the exact pinned revision joined on revision ID, tenant and source UID, including inactive revisions. They are null when that mapping is unavailable or inconsistent; current definitions never substitute for historical metadata.
          */
         get: operations["listInstances"];
         put?: never;
@@ -885,7 +933,7 @@ export interface paths {
         };
         /**
          * Summarize matching runs
-         * @description Count the entire matching ledger, with the same tenant, phase, source_uid, occurrence_key and inclusive created_from/exclusive created_before filters as listInstances. Requires an ungrouped key. Returns total and counts by actual stored phase; no fixed time window or pagination applies.
+         * @description Count the entire matching ledger, with the same tenant, phase, trigger, source_uid, occurrence_key and inclusive created_from/exclusive created_before filters as listInstances. Requires an ungrouped key. Returns total and counts by actual stored phase; no fixed time window or pagination applies.
          */
         get: operations["summarizeInstances"];
         put?: never;
@@ -905,7 +953,7 @@ export interface paths {
         };
         /**
          * Get one run
-         * @description Get one run from the ledger by run id, with its full attempt trail in the same response. Answers "did it run, how many times, and who triggered it": the body carries phase, attempt, max_attempts and actor.
+         * @description Read a Run and its full Attempt trail by ledger ID. Use the id returned by the run list. The phase reports the Run's current state. Succeeded, Failed and Canceled are terminal. Use an ungrouped credential. A recorded parent Workflow reference requires independent workflow:Get on its pinned Workflow revision. A recorded Check result reference requires independent checkrun:Get on that result. Set recorded_job=true to include the retained ScheduledJob definition if job:Get allows reading the Run's pinned revision.
          */
         get: operations["getInstance"];
         put?: never;
@@ -945,7 +993,7 @@ export interface paths {
         };
         /**
          * Read bounded retained task logs
-         * @description attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. Absence is not a durability promise.
+         * @description attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. Absence is not a durability promise.
          */
         get: operations["getInstanceAttemptLogs"];
         put?: never;
@@ -984,15 +1032,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * read durable execution logs
-         * @description Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+         * Read archived logs for a Job Run
+         * @description Read one page of retained records with the collection state and any known gaps. can_delete is present and true only when the caller has the independent DeleteLogs permission on the resolved archive resource. Filter by Attempt or text. Pass the returned next cursor as after to continue reading. If the archive reader fails, the API returns 503.
          */
         get: operations["readinstanceExecutionArchive"];
         put?: never;
         post?: never;
         /**
-         * delete durable execution logs
-         * @description Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+         * Request deletion of a Job Run log archive
+         * @description Request cleanup of the entire archive for a completed execution, including every Attempt. Read filters and cursors cannot narrow the deletion. The API records the request and its audit event together. Cleanup runs asynchronously and preserves the execution summary.
          */
         delete: operations["deleteinstanceExecutionArchive"];
         options?: never;
@@ -1008,8 +1056,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * download durable execution logs
-         * @description Authenticated execution evidence across attempts. Cursor reads support bounded reconnectable follow; logs have per-execution and installation byte limits. Protected archives survive Pod cleanup for 15 days after completion/seal. Gaps and capacity rejection are explicit. Delete commits an audited cleanup request and does not claim immediate deletion.
+         * Download archived logs for a Job Run
+         * @description Download retained records as plain text. The export starts after the supplied cursor and applies any Attempt and text filters across pages. The limit controls the size of each page. If the first page cannot be read, the API returns 503. After the download starts, inspect the file for output gaps and the final export marker.
          */
         get: operations["downloadinstanceExecutionArchive"];
         put?: never;
@@ -1029,7 +1077,7 @@ export interface paths {
         };
         /**
          * List job definitions
-         * @description List active ScheduledJob projections in the tenant (source_kind=kubernetes). Function, Workflow and Check projections use their dedicated APIs. Search is a case-insensitive literal substring of name or namespace; namespace and source_uid are exact predicates. Kind isolation and all filters apply before pagination. ScheduledJob authoring uses the separate typed definition apply routes. limit defaults to 50 when omitted.
+         * @description List active ScheduledJob projections in the tenant (source_kind=kubernetes). Function, Workflow and Check projections use their dedicated APIs. Search is a case-insensitive literal substring of name or namespace; namespace and source_uid are exact predicates. Use schedule=with for definitions with a configured schedule, including suspended definitions, and schedule=without for definitions without a schedule. Kind isolation and all filters apply before pagination. ScheduledJob authoring uses the separate typed definition apply routes. limit defaults to 50 when omitted.
          */
         get: operations["listJobs"];
         put?: never;
@@ -1049,7 +1097,7 @@ export interface paths {
         };
         /**
          * Get one job definition
-         * @description Get the active ScheduledJob revision by revision id. Function, Workflow, Check and inactive revisions return not found. The revision is immutable: a later edit makes a new revision active.
+         * @description Get the active ScheduledJob revision by revision id. Function, Workflow, Check and inactive revisions return not found. The revision is immutable: a later edit makes a new revision active. Set schedule_preview=true to include upcoming UTC calendar times when the saved schedule supports them. Calendar times do not predict admission or execution.
          */
         get: operations["getJob"];
         put?: never;
@@ -1069,7 +1117,7 @@ export interface paths {
         };
         /**
          * get source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         get: operations["getjobExecutionControls"];
         put?: never;
@@ -1079,7 +1127,7 @@ export interface paths {
         head?: never;
         /**
          * update source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         patch: operations["updatejobExecutionControls"];
         trace?: never;
@@ -1091,11 +1139,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Recover a retained manual trigger identity
+         * @description Read the retained ledger identity using the original Job revision id, source_uid, tenant and X-OrbitJob-Idempotency-Key. Use the same authenticated principal and an ungrouped credential. The exact match can identify an inactive revision. A 404 leaves the request unconfirmed, including before the ledger stores it or after the evidence is pruned. This request never publishes work. Use instance:List to read the execution outcome with the returned identity.
+         */
+        get: operations["getJobTrigger"];
         put?: never;
         /**
          * Trigger a manual run
-         * @description Publish a JobRun custom resource for a manual execution. The operator writes the run row together with its audit trail and records the calling credential as the run's actor, so "who triggered it" is answerable after the fact. Use the X-OrbitJob-Idempotency-Key header to prevent duplicate triggers.
+         * @description Publish a JobRun for the selected active job revision. The receipt identifies the requested resource. The Operator records the authenticated actor when it admits the Run into the ledger. To find the ledger ID, list runs with the job's source_uid and the receipt's occurrence_key. Use an ungrouped credential.
          */
         post: operations["triggerJob"];
         delete?: never;
@@ -1144,7 +1196,7 @@ export interface paths {
         post?: never;
         /**
          * Delete one policy
-         * @description Delete a policy the caller's tenant owns. Platform presets are never deletable, and a policy still bound to a key is refused rather than cascaded.
+         * @description Delete a policy the caller's tenant owns. Platform presets are immutable. API key bindings and workspace membership policy assignments or permission boundaries prevent deletion.
          */
         delete: operations["deletePolicy"];
         options?: never;
@@ -1209,7 +1261,7 @@ export interface paths {
         };
         /**
          * Get one SLI
-         * @description Get one service level indicator by id.
+         * @description Get one service level indicator by id. can_delete is true only when the caller has sli:Delete on this indicator's resolved tenant and resource group.
          */
         get: operations["getSLI"];
         put?: never;
@@ -1341,7 +1393,7 @@ export interface paths {
         };
         /**
          * List SLO budget history
-         * @description List error budget history entries for one SLO. Authorization uses that SLO's actual resource group and ID before reading the history or count. Group-specific Deny remains effective; another credential group reads the parent as not found.
+         * @description List error budget history entries for one SLO. Use budget_id to read an exact retained budget window by its history item's ID. Omit offset for an exact lookup. Authorization uses that SLO's actual resource group and ID before reading the history or count. Group-specific Deny remains effective; another credential group reads the parent as not found.
          */
         get: operations["listSLOBudgets"];
         put?: never;
@@ -1445,7 +1497,7 @@ export interface paths {
         };
         /**
          * List API keys
-         * @description List API keys for a tenant. Full keys and hashes are never exposed.
+         * @description List API keys for a tenant with references to their saved policy bindings, permission boundary and resource group. A group-bound caller receives binding references only for keys in its own group. Policy documents and group names require separate authorization. Full keys and hashes are never exposed.
          */
         get: operations["listAPIKeys"];
         put?: never;
@@ -1577,7 +1629,7 @@ export interface paths {
         };
         /**
          * get source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         get: operations["getworkflowExecutionControls"];
         put?: never;
@@ -1587,7 +1639,7 @@ export interface paths {
         head?: never;
         /**
          * update source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt.
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         patch: operations["updateworkflowExecutionControls"];
         trace?: never;
@@ -1601,7 +1653,7 @@ export interface paths {
         };
         /**
          * List workflow runs
-         * @description List one workflow's runs from the workflow ledger, ordered by created_at DESC then id DESC. The parent revision may be inactive; tenant and original source UID still define the authorized history. Supports inclusive created_from/exclusive created_before RFC3339 bounds before offset/limit pagination. Each entry carries the workflow-level phase -- the DAG's lifecycle, not any single step's -- its trigger, and the actor that asked for it.
+         * @description List one workflow's runs from the workflow ledger, ordered by created_at DESC then id DESC. The parent revision may be inactive; tenant and original source UID still define the authorized history. Filter by exact occurrence_key from an accepted trigger receipt or by inclusive created_from and exclusive created_before RFC3339 bounds before offset/limit pagination. When an exact manual occurrence has no ledger row and the query has no time bounds or offset, request_status can describe the Kubernetes request as present, not_observed, or unavailable. A present request can report a stable blocking_reason. These observations do not confirm execution, absence, or cancellation. Each ledger entry carries the workflow-level phase, trigger, and actor.
          */
         get: operations["listWorkflowRuns"];
         put?: never;
@@ -1746,6 +1798,14 @@ export interface components {
             field?: string;
             message: string;
         };
+        APIKeyAccess: {
+            /** @description ID of the permission boundary, when assigned. */
+            boundary_policy_id?: string;
+            /** @description IDs of attached policies. An empty list confirms that the key has no attached policies. */
+            policy_ids: string[];
+            /** @description ID of the resource-group restriction, when assigned. */
+            resource_group_id?: string;
+        };
         APIKeyCreateResult: {
             created_at: string;
             id: string;
@@ -1754,6 +1814,8 @@ export interface components {
             name: string;
         };
         APIKeyListItem: {
+            /** @description Saved bindings, when supported by the Admin API and visible within the caller's resource-group scope. */
+            access?: components["schemas"]["APIKeyAccess"];
             /** Format: date-time */
             created_at: string;
             id: string;
@@ -1783,6 +1845,17 @@ export interface components {
             /** @description Account username, normalized by trimming surrounding whitespace and converting to lowercase. The normalized value must match [a-z0-9][a-z0-9._-]{2,63} (3 to 64 ASCII characters). Required for a new account; optional for an existing account and must match its authenticated session when supplied. */
             username?: string;
         };
+        AddMemberRequest: {
+            /** @description Optional boundary policy ID. An empty value inherits the caller's membership boundary; delegated grants must preserve that boundary. */
+            boundary_policy_id?: string;
+            /** @description Optional explicit policy IDs. Omitted or empty uses the selected role's preset; the resulting grant must be contained within the caller's effective permissions. */
+            policy_ids?: string[];
+            /** @enum {string} */
+            role: "admin" | "operator" | "viewer";
+            tenant_id: string;
+            /** @description Account username, normalized by trimming surrounding whitespace and converting to lowercase. The normalized value must match [a-z0-9][a-z0-9._-]{2,63} (3 to 64 ASCII characters). Use the username of an existing active account. */
+            username: string;
+        };
         AlertListResponse: {
             items: components["schemas"]["SloalertListItem"][];
         };
@@ -1809,6 +1882,25 @@ export interface components {
             /** @description JSON-encoded typed ScheduledJobSpec or WorkflowJobSpec. This is a string, not a nested object or full Kubernetes manifest. Unknown spec fields are rejected and integers retain precision. The typed apply request has an additional 256 KiB decoder limit. */
             spec_json: string;
         };
+        ArchivePageResponse: {
+            can_delete?: boolean;
+            gaps: components["schemas"]["Gap"][];
+            has_more: boolean;
+            /** Format: int64 */
+            limit_bytes: number | string;
+            /** Format: int64 */
+            next: number | string;
+            outcome: string;
+            /** Format: int64 */
+            output_bytes: number | string;
+            /** Format: date-time */
+            protected_until?: string | null;
+            reason: string;
+            records: components["schemas"]["Record"][];
+            /** Format: int64 */
+            retained_bytes: number | string;
+            state: string;
+        };
         AssertionRule: {
             metric: string;
             /** @enum {string} */
@@ -1825,7 +1917,9 @@ export interface components {
             /** Format: date-time */
             started_at?: string | null;
         };
+        /** @description One recorded Attempt of a Run. Each Attempt owns at most one Kubernetes Job identity. */
         AttemptItem: {
+            /** @description Attempt ordinal within the parent Run, starting at one. */
             attempt_number: number;
             /** Format: date-time */
             completed_at?: string | null;
@@ -1836,15 +1930,23 @@ export interface components {
             execution_unknown_since?: string | null;
             /** Format: int64 */
             id: number | string;
+            /** @description Kubernetes Job name assigned to the Attempt. */
             kubernetes_job_name: string;
+            /** @description Observed Kubernetes Job UID when available. A replacement Job can reuse a name with a different UID. */
             kubernetes_job_uid?: string | null;
             observed_resource_version?: string | null;
             owner_run_uid?: string | null;
+            /** @description Attempt state. Consult the parent Run for the overall execution outcome. */
             phase: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Numeric ledger ID of the parent Run.
+             */
             run_id: number | string;
             /** Format: date-time */
             started_at?: string | null;
+            /** @description Distinct Kubernetes nodes observed in retained Pod termination evidence for this Attempt. Omitted when placement was not recorded. */
+            worker_nodes?: string[];
         };
         AttemptListResponse: {
             items: components["schemas"]["AttemptItem"][];
@@ -1911,6 +2013,7 @@ export interface components {
         };
         CheckListResponse: {
             items: components["schemas"]["CheckListItem"][];
+            resource_group_id?: string;
         };
         CheckRunListResponse: {
             items: components["schemas"]["CheckrunListItem"][];
@@ -1924,6 +2027,11 @@ export interface components {
             evaluation_result: {
                 [key: string]: unknown;
             };
+            /**
+             * Format: int64
+             * @description Ledger ID of the exact retained Run for this result, when independently readable by the caller.
+             */
+            execution_run_id?: number | string | null;
             /** Format: date-time */
             finished_at?: string | null;
             /** Format: int64 */
@@ -1931,6 +2039,7 @@ export interface components {
             output: {
                 [key: string]: unknown;
             };
+            recorded_probe?: components["schemas"]["RecordedProbe"];
             run_id: string;
             /** Format: date-time */
             scheduled_at: string;
@@ -2144,6 +2253,16 @@ export interface components {
         DeletedResponse: {
             deleted: boolean;
         };
+        DirectoryUser: {
+            /** Format: date-time */
+            created_at: string;
+            display_name: string;
+            id: string;
+            installation_admin: boolean;
+            password_setup_pending?: boolean | null;
+            status: string;
+            username: string;
+        };
         Document: {
             statement?: components["schemas"]["Statement"][];
             version?: string;
@@ -2246,6 +2365,8 @@ export interface components {
             attempts: components["schemas"]["Attempt"][] | null;
             /** Format: date-time */
             created_at: string;
+            /** Format: int64 */
+            definition_version?: number | string | null;
             duration_ms?: number | null;
             /** Format: date-time */
             finished_at?: string | null;
@@ -2255,6 +2376,9 @@ export interface components {
             id: number | string;
             last_attempt?: number | null;
             occurrence_key?: string | null;
+            recorded_inputs?: components["schemas"]["RecordedInputs"];
+            /** Format: int64 */
+            revision_id?: number | string | null;
             run_id: string;
             /** Format: date-time */
             started_at?: string | null;
@@ -2288,6 +2412,7 @@ export interface components {
             namespace: string;
             retry_max_attempts: number;
             schedule: string;
+            schedule_preview?: components["schemas"]["SchedulePreview"];
             schedule_summary: string;
             source_mode: string;
             source_uid: string;
@@ -2328,7 +2453,7 @@ export interface components {
             version: number;
         };
         Grant: {
-            /** @description Optional boundary policy ID. An empty value inherits the inviting administrator's membership boundary; delegated grants must preserve that boundary. */
+            /** @description Optional boundary policy ID. An empty value inherits the caller's membership boundary; delegated grants must preserve that boundary. */
             boundary_policy_id?: string;
             /** @description Optional explicit policy IDs. Omitted or empty uses the selected role's preset; the resulting grant must be contained within the caller's effective permissions. */
             policy_ids?: string[];
@@ -2373,6 +2498,7 @@ export interface components {
             backoff_limit: number;
             command?: string[];
             image: string;
+            resources?: components["schemas"]["Resources"];
         };
         ListItem: {
             actor: string;
@@ -2413,14 +2539,38 @@ export interface components {
             /** Format: int64 */
             limit_bytes: number | string;
             reason: string;
+            scheduling?: components["schemas"]["PodScheduling"];
             state: string;
             /** Format: int64 */
             tail_lines: number | string;
             text: string;
             truncated: boolean;
         };
+        MemberAccessEvent: {
+            actor_username?: string;
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            recorded_access: boolean;
+            role?: string;
+            status?: string;
+        };
+        MemberAccessHistory: {
+            has_more: boolean;
+            items: components["schemas"]["MemberAccessEvent"][];
+        };
+        MemberAccessSnapshot: {
+            boundary_policy_id?: string;
+            policy_ids: string[];
+            /** @enum {string} */
+            role: "admin" | "operator" | "viewer";
+            /** @enum {string} */
+            status: "active" | "disabled";
+        };
         MemberChangeRequest: {
             boundary_policy_id?: string | null;
+            /** @description Optional member snapshot from the time the editor opened. The role, status, policy set and boundary must match the current membership. */
+            expected_access?: components["schemas"]["MemberAccessSnapshot"];
             /** @description Explicit IDs replace the current policy bindings. An empty array resets bindings to the selected role's preset. Omit or use null to retain current bindings unless role changes, which selects the new role's preset. The resulting grant must fit the administrator's effective permissions and boundary. */
             policy_ids?: string[];
             /** @description Set role to admin, operator or viewer. Omit or use null to keep the current role. */
@@ -2458,24 +2608,6 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        Page: {
-            gaps: components["schemas"]["Gap"][];
-            has_more: boolean;
-            /** Format: int64 */
-            limit_bytes: number | string;
-            /** Format: int64 */
-            next: number | string;
-            outcome: string;
-            /** Format: int64 */
-            output_bytes: number | string;
-            /** Format: date-time */
-            protected_until?: string | null;
-            reason: string;
-            records: components["schemas"]["Record"][];
-            /** Format: int64 */
-            retained_bytes: number | string;
-            state: string;
-        };
         PasswordChangeRequest: {
             /** @description Current account password. At most 1024 UTF-8 bytes; login and password confirmation do not apply the new-password length or quality rules. */
             current_password: string;
@@ -2492,9 +2624,23 @@ export interface components {
              */
             password: string;
         };
+        PasswordResetLink: {
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            password_setup_pending?: boolean | null;
+            token: string;
+        };
         PasswordResetRequest: {
             /** @description Optional compatibility field. Password reset issuance requires installation administrator authority regardless of this value. */
             tenant_id?: string;
+        };
+        PodScheduling: {
+            /** Format: date-time */
+            last_transition?: string | null;
+            message: string;
+            pod_name: string;
+            reason: string;
         };
         PolicyCreateResult: {
             description: string;
@@ -2527,6 +2673,16 @@ export interface components {
             effect: string;
             resource: string[];
         };
+        ProvisionAccountRequest: {
+            /** @description Display name encoded as valid UTF-8, with at most 128 Unicode code points. */
+            display_name?: string;
+            /** @description Account username, normalized by trimming surrounding whitespace and converting to lowercase. The normalized value must match [a-z0-9][a-z0-9._-]{2,63} (3 to 64 ASCII characters). */
+            username: string;
+        };
+        ProvisionedAccount: {
+            password_setup: components["schemas"]["Capability"];
+            user: components["schemas"]["User"];
+        };
         Record: {
             attempt: number;
             container: string;
@@ -2545,6 +2701,20 @@ export interface components {
             /** Format: date-time */
             time: string;
             time_source: string;
+        };
+        RecordedInputs: {
+            args: string[];
+            command: string[];
+            image: string;
+        };
+        RecordedProbe: {
+            /** Format: int64 */
+            check_version: number | string;
+            expected_status: number;
+            method: string;
+            /** Format: int64 */
+            revision_id: number | string;
+            timeout_seconds: number;
         };
         RenameAPIKeyRequest: {
             name: string;
@@ -2590,44 +2760,75 @@ export interface components {
             namespace: string;
             request_id?: string;
             resource_version: string;
+            schedule_preview?: components["schemas"]["SchedulePreview"];
             spec_json: string;
             state?: string;
             uid: string;
         };
+        /** @description Run recorded in the execution ledger. */
         RunGetItem: {
             actor: string;
             attempt: number;
             attempts: components["schemas"]["AttemptItem"][];
+            /**
+             * Format: int64
+             * @description Exact retained Check result ID for this occurrence, when recorded and independently readable by the caller.
+             */
+            check_result_id?: number | string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: int64 */
             id: number | string;
             max_attempts: number;
             occurrence_key: string;
+            /** @description Exact parent Workflow run and pinned revision, when recorded and independently readable by the caller. */
+            parent_workflow?: components["schemas"]["WorkflowRunReference"];
             phase: string;
+            /** @description Retained ScheduledJob definition pinned by the Run, when requested and independently readable by the caller. */
+            recorded_job?: components["schemas"]["GetItem"];
             /** Format: int64 */
             revision_id: number | string;
+            /** Format: date-time */
+            scheduled_for?: string | null;
             source_uid: string;
             tenant_id: string;
             trigger: string;
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description Run recorded in the execution ledger. */
         RunListItem: {
+            /** @description Recorded initiating principal or controller identity. */
             actor: string;
+            /** @description Current Attempt number. Zero means the Run has yet to allocate an Attempt. */
             attempt: number;
             /** Format: date-time */
             created_at: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Exact numeric ledger ID for run detail, cancellation and log queries.
+             */
             id: number | string;
+            /** @description Maximum Attempts allowed for this Run, including the first. */
             max_attempts: number;
+            /** @description Execution occurrence identity. For manual JobRuns, this matches the trigger receipt. */
             occurrence_key: string;
+            /** @description Current ledger phase. Succeeded, Failed and Canceled are terminal. */
             phase: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Exact numeric ID of the definition revision pinned by the Run.
+             */
             revision_id: number | string;
+            /**
+             * Format: date-time
+             * @description Planned occurrence instant recorded in the execution ledger. Omitted when the ledger has no scheduled instant, including manual starts and older rows.
+             */
+            scheduled_for?: string | null;
             source_kind?: string | null;
             source_name?: string | null;
             source_namespace?: string | null;
+            /** @description Stable source identity across definition revisions. */
             source_uid: string;
             tenant_id: string;
             trigger: string;
@@ -2636,6 +2837,12 @@ export interface components {
         };
         RunListResponse: {
             items: components["schemas"]["RunListItem"][];
+        };
+        SchedulePreview: {
+            /** Format: date-time */
+            calculated_at: string;
+            time_zone: string;
+            upcoming: string[];
         };
         SessionListItem: {
             /** Format: date-time */
@@ -2657,6 +2864,7 @@ export interface components {
             initialized: boolean;
             /** Format: date-time */
             recent_auth_until?: string | null;
+            recovery_contact?: string;
             user?: components["schemas"]["User"];
             workspaces: components["schemas"]["Workspace"][];
         };
@@ -2691,7 +2899,9 @@ export interface components {
             version: number;
         };
         SliGetItem: {
+            active_from?: string;
             aggregation: string;
+            can_delete?: boolean;
             created_at: string;
             description?: string | null;
             good_event_criteria: {
@@ -2806,6 +3016,8 @@ export interface components {
             budget_remaining: number;
             budget_total: number;
             burn_rate: number;
+            evaluated_at?: string;
+            evaluation_reason?: string;
             status: string;
             version: number;
             window_end: string;
@@ -2816,14 +3028,23 @@ export interface components {
             budget_remaining: number;
             budget_total: number;
             burn_rate: number;
+            evaluated_at?: string;
+            evaluation_reason?: string;
+            /** Format: int64 */
+            id?: number | string;
             status: string;
             window_end: string;
             window_start: string;
+        };
+        SourceControlPermission: {
+            action: string;
+            resource: string;
         };
         SourceControlResponse: {
             actor?: string;
             can_manage: boolean;
             execution_paused: boolean;
+            manage_permission?: components["schemas"]["SourceControlPermission"];
             schedule_paused: boolean;
             source_mode: string;
             source_uid: string;
@@ -2884,12 +3105,25 @@ export interface components {
         TenantListResponse: {
             items: components["schemas"]["TenantListItem"][];
         };
-        TriggerResult: {
-            created: boolean;
-            name: string;
-            namespace: string;
+        TriggerLookupResult: {
             occurrence_key: string;
+            /** Format: int64 */
+            revision_id: number | string;
+            source_uid: string;
+        };
+        /** @description Receipt for a manual JobRun publication. Correlate it with the execution ledger after Operator admission. */
+        TriggerResult: {
+            /** @description True for a new JobRun (201), false when an existing JobRun is reconciled (200). */
+            created: boolean;
+            /** @description Kubernetes name of the JobRun in that namespace. */
+            name: string;
+            /** @description Kubernetes namespace of the JobRun. */
+            namespace: string;
+            /** @description Match this value and the selected job's source_uid in GET /api/v1/instances to obtain the ledger ID. */
+            occurrence_key: string;
+            /** @description JobRun phase at response time. It can be empty before Operator observation. */
             phase: string;
+            /** @description Execution origin. This endpoint returns Manual. */
             trigger: string;
         };
         UpdateFunctionRequest: {
@@ -2951,7 +3185,7 @@ export interface components {
             status?: string | null;
         };
         UserListResponse: {
-            items: components["schemas"]["User"][];
+            items: components["schemas"]["DirectoryUser"][];
         };
         VersionRequest: {
             /** @description Current observed resource version. Stale Check/SLO writes return 409; the current SLI delete store returns 404 for either a stale version or an absent row. Reload and review before submitting a new intent. */
@@ -3006,6 +3240,10 @@ export interface components {
         };
         WorkflowListResponse: {
             items: components["schemas"]["WorkflowListItem"][];
+        };
+        WorkflowRequestStatus: {
+            blocking_reason?: string;
+            state: string;
         };
         WorkflowRuleItem: {
             field: string;
@@ -3063,6 +3301,19 @@ export interface components {
         };
         WorkflowRunListResponse: {
             items: components["schemas"]["WorkflowRunItem"][];
+            request_status?: components["schemas"]["WorkflowRequestStatus"];
+        };
+        WorkflowRunReference: {
+            /**
+             * Format: int64
+             * @description Pinned Workflow revision ID for the parent run detail route.
+             */
+            revision_id: number | string;
+            /**
+             * Format: int64
+             * @description Ledger ID of the original parent Workflow run.
+             */
+            run_id: number | string;
         };
         WorkflowSchedulePreviewRequest: {
             /**
@@ -3970,6 +4221,137 @@ export interface operations {
             };
         };
     };
+    addConsoleMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Trace-ID"?: string;
+                "X-CSRF-Token"?: string;
+                Origin?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description Account operation completed */
+            201: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Membership"];
+                };
+            };
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
+            400: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Operation forbidden, CSRF rejected, or recent_auth_required where required */
+            403: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No active account with the requested username */
+            404: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflicting state, including last administrator protection */
+            409: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request body exceeds the shared 1 MiB limit */
+            413: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Minimum seconds until the request may be retried (default 1) */
+                    "Retry-After"?: string;
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error, including unavailable authorization context or permission loading */
+            500: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication, authorization or operation dependency unavailable; retain the original write identity */
+            503: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     updateConsoleMember: {
         parameters: {
             query?: never;
@@ -4090,6 +4472,135 @@ export interface operations {
             };
         };
     };
+    listConsoleMemberAccessHistory: {
+        parameters: {
+            query: {
+                tenant_id: string;
+            };
+            header?: {
+                "X-Trace-ID"?: string;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Account operation completed */
+            200: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberAccessHistory"];
+                };
+            };
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
+            400: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Operation forbidden, CSRF rejected, or recent_auth_required where required */
+            403: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No member with the requested ID in the selected workspace */
+            404: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflicting state, including last administrator protection */
+            409: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request body exceeds the shared 1 MiB limit */
+            413: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Minimum seconds until the request may be retried (default 1) */
+                    "Retry-After"?: string;
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error, including unavailable authorization context or permission loading */
+            500: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication, authorization or operation dependency unavailable; retain the original write identity */
+            503: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     issueConsolePasswordReset: {
         parameters: {
             query?: never;
@@ -4117,7 +4628,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Capability"];
+                    "application/json": components["schemas"]["PasswordResetLink"];
                 };
             };
             /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
@@ -5146,6 +5657,126 @@ export interface operations {
             };
         };
     };
+    provisionConsoleUser: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Trace-ID"?: string;
+                "X-CSRF-Token"?: string;
+                Origin?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProvisionAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Account operation completed */
+            201: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisionedAccount"];
+                };
+            };
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
+            400: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Operation forbidden, CSRF rejected, or recent_auth_required where required */
+            403: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflicting state, including last administrator protection */
+            409: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request body exceeds the shared 1 MiB limit */
+            413: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Minimum seconds until the request may be retried (default 1) */
+                    "Retry-After"?: string;
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error, including unavailable authorization context or permission loading */
+            500: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication, authorization or operation dependency unavailable; retain the original write identity */
+            503: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     updateConsoleUser: {
         parameters: {
             query?: never;
@@ -5266,12 +5897,132 @@ export interface operations {
             };
         };
     };
+    issueConsoleUserPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Trace-ID"?: string;
+                "X-CSRF-Token"?: string;
+                Origin?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Account operation completed */
+            201: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetLink"];
+                };
+            };
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
+            400: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Operation forbidden, CSRF rejected, or recent_auth_required where required */
+            403: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflicting state, including last administrator protection */
+            409: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request body exceeds the shared 1 MiB limit */
+            413: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Minimum seconds until the request may be retried (default 1) */
+                    "Retry-After"?: string;
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error, including unavailable authorization context or permission loading */
+            500: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication, authorization or operation dependency unavailable; retain the original write identity */
+            503: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     listCheckRuns: {
         parameters: {
             query?: {
                 tenant_id?: string;
                 check_id?: number | string;
                 status?: "pending" | "running" | "success" | "failed";
+                created_from?: string;
+                created_before?: string;
                 limit?: number;
                 offset?: number;
             };
@@ -5498,6 +6249,7 @@ export interface operations {
             query?: {
                 search?: string;
                 tenant_id?: string;
+                resource_group_id?: string;
                 status?: "active" | "paused";
                 limit?: number;
                 offset?: number;
@@ -8546,6 +9298,7 @@ export interface operations {
                 offset?: number;
                 created_from?: string;
                 created_before?: string;
+                occurrence_key?: string;
                 tenant_id?: string;
                 limit?: number;
             };
@@ -8934,7 +9687,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Archive page, retained output export or cleanup receipt */
+            /** @description Archive page with retained records, collection state, gaps, the next cursor and the caller's optional deletion capability */
             200: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -8942,10 +9695,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page"];
+                    "application/json": components["schemas"]["ArchivePageResponse"];
                 };
             };
-            /** @description Invalid cursor or request */
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
             400: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -8967,7 +9720,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Independent log permission denied */
+            /** @description Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group */
             403: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -8978,7 +9731,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Archive not registered */
+            /** @description The archive or its parent resource could not be found */
             404: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -9041,10 +9794,6 @@ export interface operations {
         parameters: {
             query?: {
                 tenant_id?: string;
-                after?: number | string;
-                limit?: number;
-                attempt?: number;
-                search?: string;
             };
             header?: {
                 "X-Trace-ID"?: string;
@@ -9059,7 +9808,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Archive page, retained output export or cleanup receipt */
+            /** @description Cleanup requested for the entire archive */
             202: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -9067,10 +9816,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "state": "requested"
+                     *     }
+                     */
                     "application/json": components["schemas"]["CleanupReceipt"];
                 };
             };
-            /** @description Invalid cursor or request */
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
             400: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -9092,7 +9846,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Independent log permission denied */
+            /** @description Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group */
             403: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -9103,7 +9857,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Archive not registered */
+            /** @description The archive or its parent resource could not be found */
             404: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -9138,7 +9892,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Internal error, including unavailable authorization context or permission loading */
+            /** @description The cleanup request could not be recorded, including when completion has not been recorded or cleanup was already requested */
             500: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -9182,7 +9936,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Archive page, retained output export or cleanup receipt */
+            /** @description Plain-text export of retained records with collection status and gap markers */
             200: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -9193,7 +9947,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Invalid cursor or request */
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
             400: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -9215,7 +9969,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Independent log permission denied */
+            /** @description Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group */
             403: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -9226,7 +9980,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Archive not registered */
+            /** @description The archive or its parent resource could not be found */
             404: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -9400,6 +10154,7 @@ export interface operations {
                 source_uid?: string;
                 occurrence_key?: string;
                 phase?: "Pending" | "CreatingAttempt" | "Running" | "RetryWaiting" | "Succeeded" | "Failed" | "CancelRequested" | "Canceled" | "CancelUnknown" | "ExecutionUnknown";
+                trigger?: "Schedule" | "Manual" | "Retry" | "Check" | "Workflow" | "Function";
                 limit?: number;
                 offset?: number;
                 tenant_id?: string;
@@ -9510,6 +10265,7 @@ export interface operations {
                 source_uid?: string;
                 occurrence_key?: string;
                 phase?: "Pending" | "CreatingAttempt" | "Running" | "RetryWaiting" | "Succeeded" | "Failed" | "CancelRequested" | "Canceled" | "CancelUnknown" | "ExecutionUnknown";
+                trigger?: "Schedule" | "Manual" | "Retry" | "Check" | "Workflow" | "Function";
                 created_from?: string;
                 created_before?: string;
                 tenant_id?: string;
@@ -9617,6 +10373,7 @@ export interface operations {
     getInstance: {
         parameters: {
             query?: {
+                recorded_job?: boolean;
                 tenant_id?: string;
             };
             header?: {
@@ -10132,7 +10889,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Archive page, retained output export or cleanup receipt */
+            /** @description Archive page with retained records, collection state, gaps, the next cursor and the caller's optional deletion capability */
             200: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10140,10 +10897,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page"];
+                    "application/json": components["schemas"]["ArchivePageResponse"];
                 };
             };
-            /** @description Invalid cursor or request */
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
             400: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10165,7 +10922,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Independent log permission denied */
+            /** @description Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group */
             403: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10176,7 +10933,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Archive not registered */
+            /** @description The archive or its parent resource could not be found */
             404: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10239,10 +10996,6 @@ export interface operations {
         parameters: {
             query?: {
                 tenant_id?: string;
-                after?: number | string;
-                limit?: number;
-                attempt?: number;
-                search?: string;
             };
             header?: {
                 "X-Trace-ID"?: string;
@@ -10256,7 +11009,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Archive page, retained output export or cleanup receipt */
+            /** @description Cleanup requested for the entire archive */
             202: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10264,10 +11017,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "state": "requested"
+                     *     }
+                     */
                     "application/json": components["schemas"]["CleanupReceipt"];
                 };
             };
-            /** @description Invalid cursor or request */
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
             400: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10289,7 +11047,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Independent log permission denied */
+            /** @description Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group */
             403: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10300,7 +11058,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Archive not registered */
+            /** @description The archive or its parent resource could not be found */
             404: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10335,7 +11093,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Internal error, including unavailable authorization context or permission loading */
+            /** @description The cleanup request could not be recorded, including when completion has not been recorded or cleanup was already requested */
             500: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10378,7 +11136,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Archive page, retained output export or cleanup receipt */
+            /** @description Plain-text export of retained records with collection status and gap markers */
             200: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10389,7 +11147,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Invalid cursor or request */
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
             400: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10411,7 +11169,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Independent log permission denied */
+            /** @description Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group */
             403: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10422,7 +11180,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Archive not registered */
+            /** @description The archive or its parent resource could not be found */
             404: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -10487,6 +11245,7 @@ export interface operations {
                 search?: string;
                 namespace?: string;
                 source_uid?: string;
+                schedule?: "with" | "without";
                 tenant_id?: string;
                 limit?: number;
                 offset?: number;
@@ -10595,6 +11354,7 @@ export interface operations {
         parameters: {
             query?: {
                 tenant_id?: string;
+                schedule_preview?: boolean;
             };
             header?: {
                 "X-Trace-ID"?: string;
@@ -10973,6 +11733,126 @@ export interface operations {
             };
         };
     };
+    getJobTrigger: {
+        parameters: {
+            query: {
+                source_uid: string;
+                tenant_id?: string;
+            };
+            header: {
+                "X-Trace-ID"?: string;
+                "X-OrbitJob-Idempotency-Key": string;
+            };
+            path: {
+                id: number | string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retained trigger identity */
+            200: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerLookupResult"];
+                };
+            };
+            /** @description Malformed request or invalid input; inspect error.code, error.message and optional error.field */
+            400: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authenticated credential lacks the exact target grant, violates its boundary, or cannot select this tenant or resource group */
+            403: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Matching retained trigger unconfirmed */
+            404: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request body exceeds the shared 1 MiB limit */
+            413: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Minimum seconds until the request may be retried (default 1) */
+                    "Retry-After"?: string;
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error, including unavailable authorization context or permission loading */
+            500: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication, authorization or operation dependency unavailable; retain the original write identity */
+            503: {
+                headers: {
+                    /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
+                    "X-Trace-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     triggerJob: {
         parameters: {
             query?: {
@@ -10991,7 +11871,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Existing run returned for idempotent trigger */
+            /** @description Existing JobRun reconciled */
             200: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -11002,7 +11882,7 @@ export interface operations {
                     "application/json": components["schemas"]["TriggerResult"];
                 };
             };
-            /** @description Created run */
+            /** @description JobRun created */
             201: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -11010,6 +11890,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "namespace": "workloads",
+                     *       "name": "invoice-check-fbefe28332774a158c30630eb1249157168bff50a1a705b9b3728b3cd25986ee",
+                     *       "occurrence_key": "fbefe28332774a158c30630eb1249157168bff50a1a705b9b3728b3cd25986ee",
+                     *       "trigger": "Manual",
+                     *       "phase": "",
+                     *       "created": true
+                     *     }
+                     */
                     "application/json": components["schemas"]["TriggerResult"];
                 };
             };
@@ -11057,7 +11947,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Definition is suspended */
+            /** @description Definition suspended or trigger identity conflicts */
             409: {
                 headers: {
                     /** @description Trace identifier echoed back to clients. Generated when request does not provide one. */
@@ -13147,6 +14037,7 @@ export interface operations {
         parameters: {
             query?: {
                 tenant_id?: string;
+                budget_id?: number | string;
                 limit?: number;
                 offset?: number;
             };
@@ -15224,6 +16115,7 @@ export interface operations {
             query?: {
                 created_from?: string;
                 created_before?: string;
+                occurrence_key?: string;
                 tenant_id?: string;
                 limit?: number;
                 offset?: number;

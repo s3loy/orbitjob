@@ -77,6 +77,25 @@ it('records a changed reason even when the collection state stays the same', asy
   expect(result.chunks.join('')).toContain('# Collection: partial — storage rotated');
 });
 
+it('identifies each filtered record without altering its output lines', async () => {
+  const stdout = { ...record(5, 'first line\nsecond line'), attempt: 2, time_source: 'observed' };
+  const stderr: ArchiveRecord = { ...record(6, 'same timestamp\n'), attempt: 2, kind: 'stderr' };
+  const read = async () => page({ records: [stdout, stderr] });
+  const result = await prepareArchiveExport('instance/77', read, {
+    attempt: 2,
+    stage: 'Command output',
+    searchApplied: true,
+  });
+  const text = result.chunks.join('');
+  expect(text).toContain(
+    '# Record 5 [attempt 2] stdout 2026-11-17T00:00:00Z (observed)\nfirst line\nsecond line\n\n',
+  );
+  expect(text).toContain('# Record 6 [attempt 2] stderr 2026-11-17T00:00:00Z\nsame timestamp\n');
+  expect(text).toContain('# END OF RETAINED LOG EXPORT');
+  const full = await prepareArchiveExport('instance/77', read);
+  expect(full.chunks.join('')).not.toContain('# Record');
+});
+
 it('preserves unknown gap ranges and deduplicates them independently of known ranges', async () => {
   const gaps = [
     { from: 0, through: 0, reason: 'exact missing source range is unavailable' },

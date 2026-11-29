@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Activity } from 'lucide-react';
+import { Activity, ChevronDown } from 'lucide-react';
 import { useSession } from './session';
 import { useOperations } from './operation-state';
 import { useM4Operations } from './m4-state';
@@ -25,6 +25,7 @@ function ConnectedActivity() {
   const m4 = useM4Operations();
   const jobDraft = useDefinitionDraft(client!, 'jobs');
   const workflowDraft = useDefinitionDraft(client!, 'workflows');
+  const taskJobDraft = useDefinitionDraft(client!, 'workflow-task-job');
   const credential = useAdministrationCredential(client);
   const creations = useAdministrationCreations(client);
   const visibleCreations = pathname === '/administration' ? [] : creations;
@@ -37,7 +38,9 @@ function ConnectedActivity() {
   const cancellations = Object.entries(m4.cancellations).filter(
     ([, request]) => request.pending || request.receipt || request.error,
   );
-  const definitions = [jobDraft, workflowDraft].filter((d) => d.busy || d.unknown || d.receipt);
+  const definitions = [jobDraft, workflowDraft, taskJobDraft].filter(
+    (d) => d.busy || d.unknown || d.receipt,
+  );
   const keyActive = ['pending', 'revealed', 'unknown'].includes(credential.stage);
   const count =
     events.length +
@@ -82,7 +85,8 @@ function ConnectedActivity() {
         <span>
           Activity <span className="activity-count">{count}</span>
         </span>
-        {attention > 0 && <span className="activity-caption">{attention} need review</span>}
+        {attention > 0 && <span className="activity-caption">{attention} to review</span>}
+        <ChevronDown className="activity-chevron" size={16} aria-hidden="true" />
       </summary>
       <div className="operation-activity-content">
         <AdministrationReceipt />

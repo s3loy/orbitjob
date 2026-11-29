@@ -34,4 +34,30 @@ describe('three-way definition merge', () => {
     });
     expect(() => mergeDefinition('{}', '{"image":"a","image":"b"}', '{}')).toThrow(/Duplicate/);
   });
+  it('merges workflow tasks by name and requires a choice for conflicting edits to one task', () => {
+    const base = '{"tasks":[{"name":"extract","jobRef":"a"},{"name":"publish","jobRef":"b"}]}';
+    const local = '{"tasks":[{"name":"extract","jobRef":"local"},{"name":"publish","jobRef":"b"}]}';
+    const live = '{"tasks":[{"name":"publish","jobRef":"peer"},{"name":"extract","jobRef":"a"}]}';
+    const merged = mergeDefinition(base, local, live, {}, true);
+    expect(merged.conflicts).toEqual([]);
+    expect(JSON.parse(merged.spec)).toEqual({
+      tasks: [
+        { name: 'publish', jobRef: 'peer' },
+        { name: 'extract', jobRef: 'local' },
+      ],
+    });
+
+    const concurrent = live.replace('"a"', '"remote"');
+    const conflict = mergeDefinition(base, local, concurrent, {}, true);
+    expect(conflict.conflicts.map((field) => field.path)).toEqual(['/tasks/extract/jobRef']);
+    expect(mergeResolved(conflict)).toBe(false);
+    const chosen = mergeDefinition(
+      base,
+      local,
+      concurrent,
+      { '/tasks/extract/jobRef': 'live' },
+      true,
+    );
+    expect(JSON.parse(chosen.spec).tasks[1].jobRef).toBe('remote');
+  });
 });

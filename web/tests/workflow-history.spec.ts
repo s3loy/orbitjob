@@ -4,6 +4,8 @@ import { demoClient } from '../src/api/demo';
 
 type Variant =
   | 'pinned'
+  | 'failed-step'
+  | 'step-denied'
   | 'legacy'
   | 'missing'
   | 'definition-denied'
@@ -21,8 +23,11 @@ async function history(page: Page, variant: Variant) {
   let historyOpened = false;
   const lookups: number[] = [];
   const currentReads: string[] = [];
+  const cancellations: string[] = [];
+  const stepAccesses: string[][] = [];
   const current = { ...definition, id: 613, name: 'Renamed current workflow' };
   let retired = variant.startsWith('retired') && variant !== 'retired-cached';
+  if (retired) run.phase = 'Running';
   if (variant === 'legacy') {
     delete run.tasks;
     delete run.task_decisions;
@@ -37,8 +42,30 @@ async function history(page: Page, variant: Variant) {
     run.tasks = null;
     run.pinned_revision_available = false;
   }
-  if (variant === 'pinned')
+  if (variant === 'pinned') {
     run.steps = [{ ...run.steps[0], id: 888, task_name: undefined }, ...run.steps];
+    run.snapshot_version = 1;
+    run.task_snapshots = Object.fromEntries(
+      run
+        .tasks!.filter((task) => task.name === 'extract' || task.name === 'publish')
+        .map((task) => [
+          task.name,
+          {
+            source_uid: `fixture-${task.name}`,
+            revision_id: task.name === 'extract' ? 271 : 275,
+            namespace: 'fixture-execution',
+            name: task.job_ref,
+            image: 'registry.example.invalid/fixture:1',
+          },
+        ]),
+    );
+  }
+  if (variant === 'failed-step') {
+    run.phase = 'Failed';
+    run.steps = [{ ...run.steps[0], id: 888, task_name: 'publish', phase: 'Failed' }];
+    delete run.task_decisions;
+  }
+  if (variant === 'step-denied') run.steps = [{ ...run.steps[0], id: 888 }, ...run.steps];
   await page.route('**/api/v1/**', async (route) => {
     if (new URL(route.request().url()).pathname.startsWith('/api/v1/auth/'))
       return route.fallback();
@@ -49,12 +76,27 @@ async function history(page: Page, variant: Variant) {
         status: 403,
         json: { error: { code: 'FORBIDDEN', message: 'Independent grant denied' } },
       });
-    if (path === '/api/v1/identity')
+    if (path === '/api/v1/identity') {
+      const resources = url.searchParams.getAll('resource');
+      if (variant === 'step-denied' && url.searchParams.get('action') === 'instance:Get') {
+        stepAccesses.push(resources);
+        return route.fulfill({
+          json: {
+            ...fixtureIdentity,
+            capabilities: resources.map((resource) => ({
+              resource,
+              action: 'instance:Get',
+              allowed: !resource.endsWith('/888'),
+            })),
+          },
+        });
+      }
       return route.fulfill({
         json: {
           ...fixtureIdentity,
         },
       });
+    }
     if (path === '/api/v1/workflows') {
       if (retired && historyOpened) {
         const offset = Number(url.searchParams.get('offset'));
@@ -88,6 +130,22 @@ async function history(page: Page, variant: Variant) {
       historyOpened = true;
       return variant === 'run-denied' ? deny() : route.fulfill({ json: run });
     }
+    if (route.request().method() === 'POST' && path.endsWith('/runs/94/cancel')) {
+      cancellations.push(path);
+      return path === '/api/v1/workflows/613/runs/94/cancel'
+        ? route.fulfill({
+            json: {
+              name: current.name,
+              namespace: current.namespace,
+              occurrence_key: run.occurrence_key,
+              phase: 'CancelRequested',
+            },
+          })
+        : route.fulfill({
+            status: 404,
+            json: { error: { code: 'NOT_FOUND', message: 'Inactive revision' } },
+          });
+    }
     return route.fulfill({ json: { items: [] } });
   });
   await page.goto('/console/');
@@ -102,6 +160,8 @@ async function history(page: Page, variant: Variant) {
   return {
     lookups,
     currentReads,
+    cancellations,
+    stepAccesses,
     retireDefinition: () => {
       retired = true;
     },
@@ -112,16 +172,87 @@ async function revealRunContext(page: Page) {
   await context.locator(':scope > summary').click();
   return context;
 }
+
+test('a failed historical workflow opens the failed step evidence and the current workflow', async ({
+  page,
+}) => {
+  await history(page, 'failed-step');
+  const task = page.getByRole('region', { name: 'Selected pinned task', exact: true });
+  await expect(task.getByRole('heading', { name: 'publish', exact: true })).toBeVisible();
+  await expect(task.getByRole('link', { name: 'Step #888 logs and attempts' })).toHaveAttribute(
+    'href',
+    '/console/runs/888',
+  );
+  await expect(page.getByText('Pinned revision #398', { exact: true })).toBeVisible();
+  const current = page.getByRole('link', { name: 'Open current workflow', exact: true });
+  await expect(current).toHaveAttribute('href', '/console/workflows/412');
+  await current.click();
+  await expect(page.getByRole('link', { name: 'Edit definition', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Back to Workflow run', exact: true })).toBeVisible();
+});
+
+test('a denied step stays in the pinned task and ledger without a detail link', async ({
+  page,
+}) => {
+  const { stepAccesses } = await history(page, 'step-denied');
+  const task = page.getByRole('region', { name: 'Selected pinned task' });
+  const ledger = page.getByRole('table').filter({
+    has: page.getByRole('columnheader', { name: 'Step run', exact: true }),
+  });
+  await expect(task.getByText('Run read access required', { exact: true })).toBeVisible();
+  await expect(task.getByRole('link', { name: 'Step #888 logs and attempts' })).toHaveCount(0);
+  await expect(task.getByRole('link', { name: 'Step #1040 logs and attempts' })).toBeVisible();
+  await expect(ledger.getByText('Run read access required', { exact: true })).toBeVisible();
+  await expect(ledger.getByRole('link', { name: '#888', exact: true })).toHaveCount(0);
+  await expect(ledger.getByRole('link', { name: '#1040', exact: true })).toBeVisible();
+  expect(stepAccesses).toHaveLength(1);
+  expect(stepAccesses[0].filter((resource) => resource.endsWith(':instance/888'))).toHaveLength(1);
+});
+
 test('pinned history retains old DAG, skip evidence and exact task mapping', async ({ page }) => {
   await history(page, 'pinned');
   const pinned = page.getByRole('region', { name: 'Pinned workflow history' });
+  const selected = pinned.getByRole('region', { name: 'Selected pinned task' });
   await expect(pinned.getByRole('group', { name: 'Pinned revision tasks' })).toBeVisible();
   await expect(pinned.getByText('Revision #398', { exact: true })).toBeVisible();
   await expect(pinned.getByRole('button', { name: /reconcile/ })).toHaveCount(0);
+  const defaultTask = await selected.getByRole('heading').innerText();
+  const staleLink = new URL(page.url());
+  staleLink.searchParams.set('workspace', fixtureIdentity.tenant_id);
+  staleLink.searchParams.set('task', 'reconcile');
+  await page.goto(staleLink.href);
+  await expect(selected.getByRole('heading')).toHaveText(defaultTask);
   await pinned.getByRole('button', { name: /publish billing-publish-v2/ }).click();
-  await expect(pinned.getByRole('region', { name: 'Selected pinned task' })).toContainText(
-    'Skipped (fail_fast)',
-  );
+  await expect(page).toHaveURL(/task=publish/);
+  expect(new URL(page.url()).searchParams.get('workspace')).toBe(fixtureIdentity.tenant_id);
+  await page.reload();
+  await expect(selected.getByRole('heading')).toHaveText('publish');
+  await expect(selected).toContainText('Skipped (fail_fast)');
+  const pinnedJob = selected.locator('div.fact-pair').filter({
+    has: page.getByText('Pinned Job revision', { exact: true }),
+  });
+  await expect(pinnedJob.locator('dd')).toHaveText('#275');
+  await expect(selected).toContainText('No execution recorded for this task');
+  const validate = selected.getByRole('link', { name: 'validate', exact: true });
+  await expect(
+    selected
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('link', { name: 'validate', exact: true }) }),
+  ).toContainText('Skipped (fail_fast)');
+  await validate.click();
+  await expect(selected.getByRole('heading')).toHaveText('validate');
+  await expect(pinnedJob.locator('dd')).toHaveText('Not recorded');
+  expect(new URL(page.url()).searchParams.get('workspace')).toBe(fixtureIdentity.tenant_id);
+  const extract = selected.getByRole('link', { name: 'extract', exact: true });
+  await expect(
+    selected
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('link', { name: 'extract', exact: true }) }),
+  ).toContainText('Failed');
+  await extract.click();
+  await expect(selected.getByRole('heading')).toHaveText('extract');
+  await expect(pinnedJob.locator('dd')).toHaveText('#271');
+  await expect(selected.getByRole('link', { name: 'Step #1040 logs and attempts' })).toBeVisible();
   await expect(
     page.getByRole('row').filter({ has: page.getByRole('link', { name: '#888', exact: true }) }),
   ).toContainText('Not recorded');
@@ -168,7 +299,7 @@ test('workflow run denial does not show a current graph as historical evidence',
 test('retired parent resolves the current definition by exact source UID across authorized pages', async ({
   page,
 }) => {
-  const { lookups, currentReads } = await history(page, 'retired');
+  const { lookups, currentReads, cancellations } = await history(page, 'retired');
   const pinned = page.getByRole('region', { name: 'Pinned workflow history' });
   const context = await revealRunContext(page);
   await expect(pinned.getByText('Revision #398', { exact: true })).toBeVisible();
@@ -182,6 +313,17 @@ test('retired parent resolves the current definition by exact source UID across 
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(lookups).toEqual([0, 20]);
   expect(currentReads).toEqual(['/api/v1/workflows/613']);
+  await page.getByRole('button', { name: 'Request cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm cancel request', exact: true }).click();
+  await expect(
+    page.getByText('Cancel request accepted. The observed workflow phase determines the outcome.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Review workflow run #94', exact: true, includeHidden: true }),
+  ).toHaveAttribute('href', '/console/workflows/412/runs/94');
+  expect(cancellations).toEqual(['/api/v1/workflows/613/runs/94/cancel']);
 });
 
 for (const variant of ['retired-list-denied', 'retired-get-denied', 'retired-limit'] as const)
@@ -204,6 +346,7 @@ for (const variant of ['retired-list-denied', 'retired-get-denied', 'retired-lim
       context.getByRole('link', { name: /Revision|Open current definition/, includeHidden: true }),
     ).toHaveCount(0);
     await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Request cancel', exact: true })).toBeDisabled();
     expect(lookups).toEqual(
       variant === 'retired-limit'
         ? Array.from({ length: 10 }, (_, i) => i * 20)
