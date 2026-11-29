@@ -2,8 +2,6 @@ package operator
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +12,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	v1alpha1 "orbitjob/api/kubernetes/workloads/v1alpha1"
 	"orbitjob/internal/core/app/controlplane"
@@ -120,19 +118,15 @@ func (r Runtime) ReconcileWorkflowRun(ctx context.Context, obj unstructured.Unst
 	if r.Workflows == nil || r.Revisions == nil || r.Tenants == nil {
 		return fmt.Errorf("workflow run reconciliation is not configured")
 	}
-	spec, err := workflowRunSpecFromUnstructured(obj)
+	live, exists, err := r.current(ctx, workflowRunGVR, obj)
 	if err != nil {
 		return err
-	}
-	live, exists, liveErr := r.current(ctx, workflowRunGVR, obj)
-	if liveErr != nil {
-		return liveErr
 	}
 	if !exists {
 		return nil
 	}
 	obj = live
-	spec, err = workflowRunSpecFromUnstructured(obj)
+	spec, err := workflowRunSpecFromUnstructured(obj)
 	if err != nil {
 		return err
 	}
@@ -202,7 +196,7 @@ func (r Runtime) ReconcileWorkflowRun(ctx context.Context, obj unstructured.Unst
 		stored.Phase = workflow.PhaseCancelRequested
 	}
 
-	return r.patchWorkflowStatus(ctx, obj, tenant, stored)
+	return r.patchWorkflowStatus(ctx, obj, tenant, stored, recordedRevision)
 }
 
 // materializeWorkflowRun creates the ledger row for a WorkflowRun that arrived
@@ -274,7 +268,7 @@ func (r Runtime) materializeWorkflowRun(ctx context.Context, tenant string, spec
 // row's creation — the honest instant the run came to exist — and CompletedAt
 // is the row's last write once terminal; per-attempt timing lives on the step
 // rows and is deliberately not approximated here.
-func (r Runtime) workflowStatus(ctx context.Context, tenant string, row workflow.Run) (v1alpha1.WorkflowRunStatus, error) {
+func (r Runtime) workflowStatus(ctx context.Context, tenant string, row workflow.Run, rev revision.Revision) (v1alpha1.WorkflowRunStatus, error) {
 	status := v1alpha1.WorkflowRunStatus{Phase: string(row.Phase), Reason: row.Reason}
 	if row.Phase != workflow.PhaseRejected {
 		status.StartedAt = &metav1.Time{Time: row.CreatedAt}
@@ -283,10 +277,6 @@ func (r Runtime) workflowStatus(ctx context.Context, tenant string, row workflow
 		status.CompletedAt = &metav1.Time{Time: row.UpdatedAt}
 	}
 
-	rev, err := r.Revisions.RevisionByID(ctx, tenant, row.RevisionID)
-	if err != nil {
-		return status, fmt.Errorf("load pinned revision %d for status: %w", row.RevisionID, err)
-	}
 	var declared v1alpha1.WorkflowJobSpec
 	if err := json.Unmarshal([]byte(rev.NormalizedSpec), &declared); err != nil {
 		return status, fmt.Errorf("decode pinned revision %d: %w", rev.ID, err)
@@ -327,8 +317,12 @@ func (r Runtime) workflowStatus(ctx context.Context, tenant string, row workflow
 // patchWorkflowStatus projects stored workflow state onto the CR that carries
 // it. The reconcile path arrives from a live watch, so a missing object there
 // is an error like any other write failure.
-func (r Runtime) patchWorkflowStatus(ctx context.Context, obj unstructured.Unstructured, tenant string, row workflow.Run) error {
-	fragment, err := workflowStatusFragment(ctx, r, tenant, row)
+func (r Runtime) patchWorkflowStatus(ctx context.Context, obj unstructured.Unstructured, tenant string, row workflow.Run, rev revision.Revision) error {
+	status, err := r.workflowStatus(ctx, tenant, row, rev)
+	if err != nil {
+		return err
+	}
+	fragment, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&status)
 	if err != nil {
 		return err
 	}
@@ -349,66 +343,19 @@ func (r Runtime) PatchWorkflowStatusByName(ctx context.Context, tenant string, r
 	if err != nil {
 		return fmt.Errorf("load pinned revision %d for status: %w", row.RevisionID, err)
 	}
-	fragment, err := workflowStatusFragment(ctx, r, tenant, row)
-	if err != nil {
-		return err
-	}
 	resource := r.Dynamic.Resource(workflowRunGVR).Namespace(rev.Identity.Namespace)
 	obj, found, err := v1alpha1.ResolveRun(ctx, resource, v1alpha1.RunNameCandidates(rev.Identity.Name, row.OccurrenceKey), v1alpha1.RunIdentity{SourceUID: row.SourceUID, OccurrenceKey: row.OccurrenceKey, RevisionID: row.RevisionID, Trigger: v1alpha1.Trigger(row.Trigger), Workflow: true})
 	if err != nil || !found {
 		return err
 	}
-	name := obj.GetName()
-	fragment["conditions"] = r.admissionConditions(*obj, false, "")
 	if row.ResourceUID != "" && string(obj.GetUID()) != row.ResourceUID {
 		return fmt.Errorf("workflow status projection refuses replacement resource")
 	}
-	payload, err := json.Marshal(map[string]any{"metadata": map[string]any{"uid": obj.GetUID(), "resourceVersion": obj.GetResourceVersion()}, "status": fragment})
-	if err != nil {
-		return err
-	}
-	_, err = r.Dynamic.Resource(workflowRunGVR).Namespace(rev.Identity.Namespace).
-		Patch(ctx, name, types.MergePatchType, payload, metav1.PatchOptions{}, "status")
+	err = r.patchWorkflowStatus(ctx, *obj, tenant, row, rev)
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("patch workflow run %s/%s status: %w", rev.Identity.Namespace, name, err)
-	}
-	return nil
-}
-
-// workflowStatusFragment renders the status read model as the patch payload
-// patchStatus expects. The typed status is round-tripped through JSON so the
-// wire keys stay owned by the one struct.
-func workflowStatusFragment(ctx context.Context, r Runtime, tenant string, row workflow.Run) (map[string]any, error) {
-	status, err := r.workflowStatus(ctx, tenant, row)
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := json.Marshal(status)
-	if err != nil {
-		return nil, err
-	}
-	var fragment map[string]any
-	if err := json.Unmarshal(encoded, &fragment); err != nil {
-		return nil, err
-	}
-	return fragment, nil
-}
-
-// functionRunID derives the function_runs read model's run id from the ledger
-// occurrence key: a UUID-shaped rendering of the key's sha256, so a replayed
-// recording addresses the same row. It is the same derivation the check read
-// model uses; a run cannot be both a check and a function, so the two never
-// collide.
-func functionRunID(occurrenceKey string) string {
-	digest := occurrenceKey
-	if len(digest) != sha256.Size*2 {
-		sum := sha256.Sum256([]byte(occurrenceKey))
-		digest = hex.EncodeToString(sum[:])
-	}
-	return digest[0:8] + "-" + digest[8:12] + "-" + digest[12:16] + "-" + digest[16:20] + "-" + digest[20:32]
+	return err
 }
 
 // functionTriggeredAt resolves the read model's triggered_at: the instant the
@@ -458,7 +405,7 @@ func (r Runtime) recordFunctionOutcomeOnce(ctx context.Context, tenant string, r
 			return fmt.Errorf("function run %d has no recorded terminal phase", runID)
 		}
 	}
-	record := function.CompletedRecord{RunID: functionRunID(outcome.OccurrenceKey), FunctionID: functionID, Status: status, TriggeredAt: functionTriggeredAt(outcome, r.now()), StartedAt: outcome.StartedAt, FinishedAt: outcome.CompletedAt}
+	record := function.CompletedRecord{RunID: function.HistoryRunID(outcome.OccurrenceKey), FunctionID: functionID, Status: status, TriggeredAt: functionTriggeredAt(outcome, r.now()), StartedAt: outcome.StartedAt, FinishedAt: outcome.CompletedAt}
 	if !outcome.StartedAt.IsZero() && !outcome.CompletedAt.IsZero() {
 		record.DurationMs = int(outcome.CompletedAt.Sub(outcome.StartedAt).Milliseconds())
 	}

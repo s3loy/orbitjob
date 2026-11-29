@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"orbitjob/internal/platform/scan"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +14,43 @@ import (
 	v1alpha1 "orbitjob/api/kubernetes/workloads/v1alpha1"
 	"orbitjob/internal/core/domain/jobrun"
 	"orbitjob/internal/core/domain/revision"
+	"orbitjob/internal/domain/jobschedule"
+	"orbitjob/internal/platform/scan"
 )
+
+func TestJobCalendarPreviewMatchesScheduledUTCInstants(t *testing.T) {
+	for _, tc := range []struct {
+		name, expression, zone, after, first, second string
+	}{
+		{"default UTC", "30 13 * * 1", "UTC", "2027-03-07T00:00:00+08:00", "2027-03-08T13:30:00Z", "2027-03-15T13:30:00Z"},
+		{"weekday crosses DST", "CRON_TZ=America/New_York 30 8 * * 1", "America/New_York", "2027-03-07T00:00:00Z", "2027-03-08T13:30:00Z", "2027-03-15T12:30:00Z"},
+		{"spring gap", "CRON_TZ=America/New_York 30 2 * * *", "America/New_York", "2027-03-13T00:00:00Z", "2027-03-13T07:30:00Z", "2027-03-15T06:30:00Z"},
+		{"repeated local time", "CRON_TZ=America/New_York 30 1 * * *", "America/New_York", "2027-11-07T00:00:00Z", "2027-11-07T05:30:00Z", "2027-11-07T06:30:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after, err := time.Parse(time.RFC3339, tc.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			zone, upcoming := jobschedule.Preview(tc.expression, after)
+			if zone != tc.zone || len(upcoming) != 3 {
+				t.Fatalf("unexpected preview: %q %v", zone, upcoming)
+			}
+			if upcoming[0].Format(time.RFC3339) != tc.first || upcoming[1].Format(time.RFC3339) != tc.second {
+				t.Fatalf("unexpected upcoming UTC instants: %v", upcoming)
+			}
+			actual, err := (Scheduler{}).parse(tc.expression)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, at := range upcoming {
+				if !actual.Matches(at) {
+					t.Fatalf("scheduler does not match preview time %v", at)
+				}
+			}
+		})
+	}
+}
 
 var controlplaneTenant = scan.GenerateID()
 
@@ -101,7 +136,7 @@ func mustJSON(t *testing.T, spec v1alpha1.ScheduledJobSpec) string {
 	return string(out)
 }
 
-func schedulerAt(at time.Time, revisions *fakeRevisions, runs *fakeRuns, publisher *fakePublisher) Scheduler {
+func schedulerAt(at time.Time, revisions *fakeRevisions, runs RunRecorder, publisher *fakePublisher) Scheduler {
 	return Scheduler{
 		Revisions:    revisions,
 		Runs:         runs,
@@ -399,7 +434,7 @@ func TestFireDefinitionSurfacesInvalidSchedule(t *testing.T) {
 	// fireDefinition is where the refusal happens; Tick logs it and moves on,
 	// so the invalid-cron contract is pinned here at its source.
 	s := schedulerAt(at, revisions, &fakeRuns{}, &fakePublisher{})
-	_, err := s.fireDefinition(context.Background(), controlplaneTenant, revisions.revisions[0], at, time.Hour)
+	_, err := s.fireDefinition(context.Background(), controlplaneTenant, revisions.revisions[0], at, time.Hour, nil)
 	if err == nil {
 		t.Fatal("an invalid cron expression must surface rather than silently never firing")
 	}

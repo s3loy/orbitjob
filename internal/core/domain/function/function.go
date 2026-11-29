@@ -8,10 +8,13 @@
 package function
 
 import (
-	"orbitjob/internal/domain/executionpolicy"
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"time"
+
+	"orbitjob/internal/domain/executionpolicy"
 )
 
 // SourceModeFunction is the job_definition_revisions source_mode a function
@@ -47,6 +50,17 @@ const (
 // for checks.
 func SourceUID(id int64) string {
 	return "function-" + strconv.FormatInt(id, 10)
+}
+
+// HistoryRunID identifies a terminal history row. A reader must verify the
+// complete occurrence key and Function in the ledger before following it.
+func HistoryRunID(occurrenceKey string) string {
+	digest := occurrenceKey
+	if len(digest) != sha256.Size*2 {
+		sum := sha256.Sum256([]byte(occurrenceKey))
+		digest = hex.EncodeToString(sum[:])
+	}
+	return digest[0:8] + "-" + digest[8:12] + "-" + digest[12:16] + "-" + digest[16:20] + "-" + digest[20:32]
 }
 
 // IDFromSourceUID reverses SourceUID. The second return is false for any

@@ -42,6 +42,13 @@ func TestSourceControlsSeparateScheduleExecutionAndCAS(t *testing.T) {
 	if err != nil || found || state.Version != 0 {
 		t.Fatalf("default=%+v found=%t err=%v", state, found, err)
 	}
+	accepted, created, err := f.control.CreateOccurrenceForTenant(t.Context(), f.tenant, jobrun.JobRun{
+		SourceUID: f.extract, RevisionID: strconv.FormatInt(f.extractRevision, 10), OccurrenceKey: fmt.Sprintf("%064x", 4),
+		Trigger: jobrun.Schedule, ScheduledFor: time.Now().UTC(),
+	}, 1, "test")
+	if err != nil || !created || accepted.Phase != jobrun.Pending {
+		t.Fatalf("accepted before pause: run=%+v created=%t err=%v", accepted, created, err)
+	}
 	state, err = controls.UpdateForTenant(t.Context(), f.tenant, "kubernetes", f.extract, 0, true, false, "test")
 	if err != nil || state.Version != 1 || !state.SchedulePaused || state.ExecutionPaused {
 		t.Fatalf("schedule control=%+v err=%v", state, err)
@@ -49,6 +56,20 @@ func TestSourceControlsSeparateScheduleExecutionAndCAS(t *testing.T) {
 	planned := time.Now().UTC().Add(time.Minute)
 	_, _, err = f.control.CreateOccurrenceForTenant(t.Context(), f.tenant, jobrun.JobRun{SourceUID: f.extract, RevisionID: strconv.FormatInt(f.extractRevision, 10), OccurrenceKey: fmt.Sprintf("%064x", 1), Trigger: jobrun.Schedule, ScheduledFor: planned}, 1, "test")
 	requireAdmissionReason(t, err, "schedule_paused")
+	acceptedAttempt := jobrun.Attempt{Number: 1, KubernetesJobName: "accepted-extract", OwnerRunUID: scan.GenerateID()}
+	err = f.control.CreateAttemptWithEnsure(t.Context(), f.tenant, accepted.ID, acceptedAttempt, func(context.Context) (jobrun.Attempt, error) {
+		confirmed := acceptedAttempt
+		confirmed.KubernetesJobUID = scan.GenerateID()
+		confirmed.Phase = jobrun.Running
+		return confirmed, nil
+	})
+	if err != nil {
+		t.Fatalf("schedule pause blocked dispatch for an already admitted run: %v", err)
+	}
+	bound, found, err := f.control.CurrentExecution(t.Context(), f.tenant, accepted.ID)
+	if err != nil || !found || bound.DispatchStage != jobrun.DispatchBound {
+		t.Fatalf("accepted run lost its dispatch: %+v, found=%t err=%v", bound, found, err)
+	}
 	manual := standaloneControlRun(t, f, 2)
 	state, err = controls.UpdateForTenant(t.Context(), f.tenant, "kubernetes", f.extract, state.Version, true, true, "test")
 	if err != nil || state.Version != 2 {

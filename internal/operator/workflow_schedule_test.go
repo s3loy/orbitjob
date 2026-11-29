@@ -126,6 +126,9 @@ func TestWorkflowSchedulePinsTimeAndRepairsAfterRestart(t *testing.T) {
 	if obj.Annotations["orbitjob.io/scheduled-at"] != "2026-10-24T01:00:00Z" {
 		t.Fatalf("planned=%v", obj.Annotations)
 	}
+	if len(obj.OwnerReferences) != 0 {
+		t.Fatalf("scheduled execution still depends on definition garbage collection: %v", obj.OwnerReferences)
+	}
 	if obj.Name != v1alpha1.WorkflowRunObjectName("nightly-pipeline", row.OccurrenceKey) {
 		t.Fatalf("unstable name=%s", obj.Name)
 	}

@@ -2,8 +2,33 @@ package jobrun
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
+
+// RecordedWorkerNodes reports the Pod placements preserved in trusted termination evidence.
+// Older evidence carries no node names, and rotated or revoked evidence cannot supply them.
+func RecordedWorkerNodes(data []byte, jobUID string) []string {
+	if !HasPodTerminationEvidence(data, jobUID) {
+		return nil
+	}
+	var proof struct {
+		Pods []struct {
+			NodeName string `json:"node_name"`
+		} `json:"pods"`
+	}
+	if json.Unmarshal(data, &proof) != nil {
+		return nil
+	}
+	var nodes []string
+	for _, pod := range proof.Pods {
+		if pod.NodeName != "" {
+			nodes = append(nodes, pod.NodeName)
+		}
+	}
+	slices.Sort(nodes)
+	return slices.Compact(nodes)
+}
 
 const PodHoldProtocol = "pod-hold-v1"
 

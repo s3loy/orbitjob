@@ -61,7 +61,7 @@ type RevisionWriter interface {
 // Kubernetes representation.
 type RunRecorder interface {
 	CreateOccurrenceForTenant(ctx context.Context, tenantID string, run jobrun.JobRun, maxAttempts int, actor string) (jobrun.StoredRun, bool, error)
-	OpenRuns(ctx context.Context, tenantID, sourceUID string) ([]jobrun.OpenRun, error)
+	OpenCheckRunsAfter(ctx context.Context, tenantID string, after int64, limit int) ([]jobrun.OpenRun, error)
 }
 
 // RunPublisher exposes a stored run as a JobRun custom resource. It must be
@@ -77,13 +77,15 @@ type TickUseCase struct {
 	revisions RevisionWriter
 	runs      RunRecorder
 	publisher RunPublisher
+	// The single scheduler loop keeps independent progress for each tenant.
+	repairAfter map[string]int64
 	// Now defaults to time.Now; tests pin it so occurrence keys are stable.
 	Now func() time.Time
 }
 
 // NewTickUseCase assembles the check firing loop.
 func NewTickUseCase(checks CheckSource, revisions RevisionWriter, runs RunRecorder, publisher RunPublisher) *TickUseCase {
-	return &TickUseCase{checks: checks, revisions: revisions, runs: runs, publisher: publisher}
+	return &TickUseCase{checks: checks, revisions: revisions, runs: runs, publisher: publisher, repairAfter: make(map[string]int64)}
 }
 
 func (uc *TickUseCase) now() time.Time {
@@ -105,6 +107,9 @@ func (uc *TickUseCase) RunBatch(ctx context.Context, scope Scope, limit int) (in
 	}
 	now := uc.now()
 
+	if err := uc.repairOpenRuns(ctx, scope.TenantID, limit); err != nil {
+		slog.ErrorContext(ctx, "repairing accepted Check runs failed", "tenant", scope.TenantID, "error", err)
+	}
 	checks, err := uc.checks.ListDue(ctx, scope.TenantID, now, limit)
 	if err != nil {
 		return 0, fmt.Errorf("list due checks: %w", err)
@@ -136,13 +141,6 @@ func (uc *TickUseCase) RunBatch(ctx context.Context, scope Scope, limit int) (in
 func (uc *TickUseCase) fireCheck(ctx context.Context, scope Scope, c check.Snapshot, now time.Time) (int, error) {
 	sourceUID := check.CheckSourceUID(c.ID)
 
-	// Repair before firing. A run whose CR was never published sits non-terminal
-	// forever with nothing observing it; republishing open runs here breaks that
-	// cycle the way the job scheduler repairs its own before applying policy.
-	if err := uc.repairOpenRuns(ctx, scope, sourceUID); err != nil {
-		return 0, err
-	}
-
 	revisionID, err := (projection.Service{Revisions: uc.revisions, Now: uc.Now}).
 		ApplyCheck(ctx, c, scope.Namespace, scope.TenantID, ActorCheckScheduler)
 	if err != nil {
@@ -165,6 +163,9 @@ func (uc *TickUseCase) fireCheck(ctx context.Context, scope Scope, c check.Snaps
 	}, c.RetryLimit+1, ActorCheckScheduler)
 	if err != nil {
 		var blocked *jobrun.AdmissionBlockedError
+		if errors.As(err, &blocked) && blocked.Reason == "check_schedule_changed" {
+			return 0, nil
+		}
 		if errors.As(err, &blocked) && blocked.Reason == "before_revision_activation" {
 			// A newly projected version cannot execute a slot from before its
 			// activation. Skip that unaccepted slot without changing its identity
@@ -210,31 +211,47 @@ func (uc *TickUseCase) fireCheck(ctx context.Context, scope Scope, c check.Snaps
 	return 0, nil
 }
 
-// repairOpenRuns republishes the custom resource of every unfinished run of one
-// check. Names and annotations derive from stored state, so a repaired run is
-// indistinguishable from one published at occurrence time.
-func (uc *TickUseCase) repairOpenRuns(ctx context.Context, scope Scope, sourceUID string) error {
-	open, err := uc.runs.OpenRuns(ctx, scope.TenantID, sourceUID)
+// Repair committed work even when its Check is paused, deleted or no longer
+// due. Keyset progress keeps later runs reachable if some publications fail.
+func (uc *TickUseCase) repairOpenRuns(ctx context.Context, tenant string, limit int) error {
+	after := uc.repairAfter[tenant]
+	open, err := uc.runs.OpenCheckRunsAfter(ctx, tenant, after, limit)
+	if err == nil && len(open) == 0 && after != 0 {
+		open, err = uc.runs.OpenCheckRunsAfter(ctx, tenant, 0, limit)
+	}
 	if err != nil {
-		return fmt.Errorf("list open runs for %s: %w", sourceUID, err)
+		return err
 	}
+	uc.repairAfter[tenant] = 0
+	if len(open) == limit {
+		uc.repairAfter[tenant] = open[len(open)-1].ID
+	}
+	var failures []error
 	for _, run := range open {
-		rev, err := uc.revisions.RevisionByID(ctx, scope.TenantID, run.RevisionID)
-		if err != nil {
-			return err
-		}
-		var spec v1alpha1.ScheduledJobSpec
-		if err = json.Unmarshal([]byte(rev.NormalizedSpec), &spec); err != nil {
-			return err
-		}
-		obj := uc.jobRunObject(scope, sourceUID, jobrun.StoredRun{
-			ID: run.ID, RevisionID: run.RevisionID, Phase: run.Phase,
-		}, run.OccurrenceKey, run.ScheduledFor, spec.TimeoutSeconds)
-		if err := uc.publisher.Publish(ctx, obj); err != nil {
-			return fmt.Errorf("repair run %d for %s: %w", run.ID, sourceUID, err)
+		if err := uc.repairOpenRun(ctx, tenant, run); err != nil {
+			failures = append(failures, fmt.Errorf("repair Check run %d: %w", run.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
+}
+
+func (uc *TickUseCase) repairOpenRun(ctx context.Context, tenant string, run jobrun.OpenRun) error {
+	rev, err := uc.revisions.RevisionByID(ctx, tenant, run.RevisionID)
+	if err != nil {
+		return err
+	}
+	if rev.Identity.SourceMode != check.SourceModeCheck || rev.Identity.Namespace == "" {
+		return fmt.Errorf("pinned Check revision identity is unavailable")
+	}
+	var spec v1alpha1.ScheduledJobSpec
+	if err := json.Unmarshal([]byte(rev.NormalizedSpec), &spec); err != nil {
+		return err
+	}
+	obj := uc.jobRunObject(Scope{TenantID: tenant, Namespace: rev.Identity.Namespace}, rev.Identity.SourceUID, jobrun.StoredRun{
+		ID: run.ID, RevisionID: run.RevisionID, Phase: run.Phase,
+	}, run.OccurrenceKey, run.ScheduledFor, spec.TimeoutSeconds)
+	obj.Spec.Actor = run.Actor
+	return uc.publisher.Publish(ctx, obj)
 }
 
 // jobRunObject renders the JobRun CR for one check occurrence. There are no
@@ -265,6 +282,7 @@ func (uc *TickUseCase) jobRunObject(scope Scope, sourceUID string, state jobrun.
 			Actor:              ActorCheckScheduler,
 			TimeoutSeconds:     seconds,
 			OccurrenceKey:      occurrenceKey,
+			CancelRequested:    state.Phase == jobrun.CancelRequested || state.Phase == jobrun.CancelUnknown,
 		},
 	}
 }

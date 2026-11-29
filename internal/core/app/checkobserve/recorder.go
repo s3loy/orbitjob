@@ -184,7 +184,7 @@ func (r *Recorder) recordCheckRun(ctx context.Context, tenantID string, checkID 
 		status = checkrun.StatusSuccess
 	}
 	record := checkrun.CompletedRecord{
-		RunID:       occurrenceRunID(outcome.OccurrenceKey),
+		RunID:       checkrun.OccurrenceRunID(outcome.OccurrenceKey),
 		CheckID:     checkID,
 		Status:      status,
 		ScheduledAt: outcome.ScheduledFor,

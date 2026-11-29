@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -134,7 +135,21 @@ func (r Runtime) patchStatus(ctx context.Context, gvr schema.GroupVersionResourc
 	if r.Dynamic == nil {
 		return fmt.Errorf("dynamic client is required")
 	}
-	payload, err := json.Marshal(map[string]any{"status": status})
+	current, _, _ := unstructured.NestedFieldNoCopy(obj.Object, "status")
+	observed, _ := current.(map[string]any)
+	if !statusPatchChanges(observed, status) {
+		return nil
+	}
+	// Conditions are replaced as an array by merge patch. Guard the same live
+	// version so a concurrent status update or replacement is not overwritten.
+	metadata := map[string]any{}
+	if uid := obj.GetUID(); uid != "" {
+		metadata["uid"] = uid
+	}
+	if version := obj.GetResourceVersion(); version != "" {
+		metadata["resourceVersion"] = version
+	}
+	payload, err := json.Marshal(map[string]any{"metadata": metadata, "status": status})
 	if err != nil {
 		return err
 	}
@@ -146,13 +161,36 @@ func (r Runtime) patchStatus(ctx context.Context, gvr schema.GroupVersionResourc
 	return nil
 }
 
+// Status fragments use Kubernetes' unstructured values and JSON merge-patch
+// semantics: omitted fields stay untouched and null removes an existing key.
+func statusPatchChanges(current, patch map[string]any) bool {
+	for key, desired := range patch {
+		observed, exists := current[key]
+		switch desired := desired.(type) {
+		case nil:
+			if exists {
+				return true
+			}
+		case map[string]any:
+			if child, ok := observed.(map[string]any); !ok || statusPatchChanges(child, desired) {
+				return true
+			}
+		default:
+			if !reflect.DeepEqual(observed, desired) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // patchRunStatus projects stored run progress onto the JobRun CR. The CR is a
 // read model: it is derived from stored state, never the input to it.
 func (r Runtime) patchRunStatus(ctx context.Context, obj unstructured.Unstructured, stored jobrun.StoredRun) error {
 	status := map[string]any{
 		"conditions":             r.admissionConditions(obj, false, ""),
 		"phase":                  string(stored.Phase),
-		"attempt":                int32(stored.Attempt),
+		"attempt":                int64(stored.Attempt),
 		"executionUnknownSince":  nil,
 		"executionUnknownReason": nil,
 	}

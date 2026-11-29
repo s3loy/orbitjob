@@ -34,8 +34,8 @@ func TestRepairUsesPinnedDeadlineAndOriginalTrigger(t *testing.T) {
 	reader := &pinnedRevisions{fakeRevisions: &fakeRevisions{revisions: []revision.Revision{current}}, old: old}
 	runs := &fakeRuns{openRuns: []jobrun.OpenRun{{ID: 42, RevisionID: 3, OccurrenceKey: "old-occurrence", Phase: jobrun.Running, Trigger: jobrun.Function, Actor: "invoker"}}}
 	pub := &fakePublisher{}
-	s := Scheduler{Revisions: reader, Runs: runs, Publisher: pub}
-	if err := s.repairOpenRuns(context.Background(), controlplaneTenant, current); err != nil {
+	s := Scheduler{Revisions: reader, Runs: runs, Publisher: pub, Tenants: []string{controlplaneTenant}}
+	if _, err := s.Tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(pub.published) != 1 || pub.published[0].Spec.TimeoutSeconds != 7 || pub.published[0].Spec.Trigger != v1alpha1.Function || pub.published[0].Spec.Actor != "invoker" {

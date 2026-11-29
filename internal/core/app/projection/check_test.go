@@ -14,6 +14,30 @@ import (
 
 var projectionTenant = scan.GenerateID()
 
+func TestRecordedHTTPProbeRecognizesStoredComparisons(t *testing.T) {
+	for _, version := range []int32{0, 1} {
+		for _, method := range []string{"GET", "HEAD"} {
+			c := checkFixture()
+			c.ExecutionPolicyVersion = version
+			c.RetryLimit = 0
+			c.CheckConfig["method"] = method
+			c.CheckConfig["url"] = "https://service.invalid/it's-ready?mode=quiet"
+			c.CheckConfig["expected_status"] = 418
+			spec, err := CheckJobSpec(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, status, ok := RecordedHTTPProbe(spec); !ok || got != method || status != 418 {
+				t.Fatalf("version %d, method %s: got %s %d (available=%t)", version, method, got, status, ok)
+			}
+			spec.JobTemplate.Args[0] = "echo 200; " + spec.JobTemplate.Args[0]
+			if _, _, ok := RecordedHTTPProbe(spec); ok {
+				t.Fatal("an unrecognized probe program supplied comparison evidence")
+			}
+		}
+	}
+}
+
 func checkFixture() check.Snapshot {
 	cron := "*/5 * * * *"
 	return check.Snapshot{

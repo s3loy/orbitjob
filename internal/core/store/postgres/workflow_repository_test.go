@@ -160,6 +160,30 @@ func TestWorkflowOperationsBindTheTenantGuc(t *testing.T) {
 	}
 }
 
+func TestRunByOccurrenceScopesTheUniqueKeyToTheTenant(t *testing.T) {
+	repo, mock := newWorkflowRepoMock(t)
+	lookup := "SELECT .+ FROM workflow_run_control_plane WHERE source_uid=\\$1 AND occurrence_key=\\$2 AND tenant_id=\\$3"
+	expectWorkflowTx(mock, coreFixtureWorkflowRepositoryAlphaTenantID)
+	mock.ExpectQuery(lookup).WithArgs("wf-nightly", "occ-1", coreFixtureWorkflowRepositoryAlphaTenantID).
+		WillReturnRows(workflowRunRow(11, "Running", "{}"))
+	mock.ExpectCommit()
+	expectWorkflowTx(mock, coreFixtureWorkflowRepositoryBetaTenantID)
+	mock.ExpectQuery(lookup).WithArgs("wf-nightly", "occ-1", coreFixtureWorkflowRepositoryBetaTenantID).
+		WillReturnRows(sqlmock.NewRows(workflowRunScanColumns))
+	mock.ExpectCommit()
+
+	row, found, err := repo.RunByOccurrence(t.Context(), coreFixtureWorkflowRepositoryAlphaTenantID, "wf-nightly", "occ-1")
+	if err != nil || !found || row.ID != 11 {
+		t.Fatalf("owner lookup: row=%+v found=%v err=%v", row, found, err)
+	}
+	if _, found, err := repo.RunByOccurrence(t.Context(), coreFixtureWorkflowRepositoryBetaTenantID, "wf-nightly", "occ-1"); err != nil || found {
+		t.Fatalf("foreign lookup: found=%v err=%v", found, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCreateWorkflowRunForTenantCreatesAndAudits(t *testing.T) {
 	repo, mock := newWorkflowRepoMock(t)
 

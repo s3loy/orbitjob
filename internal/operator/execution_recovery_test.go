@@ -7,7 +7,9 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	v1alpha1 "orbitjob/api/kubernetes/workloads/v1alpha1"
 	"orbitjob/internal/core/app/execution"
@@ -22,6 +24,7 @@ type recoveryRuns struct {
 	*fakeRuns
 	e                          jobrun.Execution
 	unknownWrites, proofWrites int
+	clearWrites                int
 	legacyUID                  string
 }
 
@@ -48,6 +51,7 @@ func (s *recoveryRuns) MarkExecutionUnknown(_ context.Context, _ string, _ jobru
 	return nil
 }
 func (s *recoveryRuns) ClearExecutionUnknown(_ context.Context, _ string, _ jobrun.Execution, owner string) error {
+	s.clearWrites++
 	s.stored.OwnerRunUID = owner
 	s.stored.UnknownSince = nil
 	s.stored.UnknownReason = ""
@@ -252,6 +256,76 @@ func TestRecoveryMissingBoundJobQuarantinesWithoutExecution(t *testing.T) {
 	}
 	if obj.Object["status"].(map[string]any)["executionUnknownReason"] != jobrun.ReasonJobNotFound {
 		t.Fatalf("missing CR diagnostic: %v", obj.Object["status"])
+	}
+}
+
+func TestRecoverySkipsUnchangedProjectionAndRepairsReturningJob(t *testing.T) {
+	r, s, j := recoveryFixture(t)
+	client := r.Dynamic.(*dynamicfake.FakeDynamicClient)
+	resource := client.Resource(jobRunGVR).Namespace(s.e.Namespace)
+	name := v1alpha1.RunObjectName(s.e.DefinitionName, s.e.OccurrenceKey)
+	recoverExecution := func() {
+		t.Helper()
+		s.e.Run = s.stored
+		if err := r.recoverExecution(t.Context(), executionTenant, s.e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	j.job.Status.Active = 1
+	recoverExecution()
+	if s.clearWrites != 0 {
+		t.Fatalf("healthy bound execution made %d ownership writes", s.clearWrites)
+	}
+	j.gone = true
+	recoverExecution()
+	if s.stored.Phase != jobrun.ExecutionUnknown || s.stored.UnknownSince == nil {
+		t.Fatalf("missing Job did not enter uncertainty: %+v", s.stored)
+	}
+	firstUnknown := s.stored.UnknownSince
+	client.ClearActions()
+	for range 3 {
+		recoverExecution()
+	}
+	actions := client.Actions()
+	if len(actions) != 3 {
+		t.Fatalf("stable projections made %d calls, want one read per pass: %v", len(actions), actions)
+	}
+	for _, action := range actions {
+		if !action.Matches("get", jobRunGVR.Resource) {
+			t.Fatalf("stable projection wrote status: %v", action)
+		}
+	}
+	if s.stored.UnknownSince != firstUnknown || s.stored.UnknownReason != jobrun.ReasonJobNotFound {
+		t.Fatalf("repeat scan changed durable uncertainty: %+v", s.stored)
+	}
+	j.gone = false
+	recoverExecution()
+	if s.stored.Phase != jobrun.Running || s.stored.UnknownSince != nil || s.clearWrites != 1 {
+		t.Fatalf("matching Job did not clear uncertainty once: %+v, clears=%d", s.stored, s.clearWrites)
+	}
+	obj, err := resource.Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
+	_, hasUnknown, _ := unstructured.NestedFieldNoCopy(obj.Object, "status", "executionUnknownSince")
+	_, hasReason, _ := unstructured.NestedFieldNoCopy(obj.Object, "status", "executionUnknownReason")
+	if phase != string(jobrun.Running) || hasUnknown || hasReason || len(j.created) != 0 || len(j.deleted) != 0 {
+		t.Fatalf("recovered projection=%v, creates=%d, deletes=%d", obj.Object["status"], len(j.created), len(j.deleted))
+	}
+}
+
+func TestRecoveryLearnsLegacyOwnerFromBoundLiveJob(t *testing.T) {
+	r, s, j := recoveryFixture(t)
+	owner := s.stored.OwnerRunUID
+	s.stored.OwnerRunUID = ""
+	s.e.Run = s.stored
+	j.job.Status.Active = 1
+	if err := r.recoverExecution(t.Context(), executionTenant, s.e); err != nil {
+		t.Fatal(err)
+	}
+	if s.clearWrites != 1 || s.stored.OwnerRunUID != owner {
+		t.Fatalf("matching bound Job did not restore legacy owner: writes=%d owner=%q", s.clearWrites, s.stored.OwnerRunUID)
 	}
 }
 

@@ -418,6 +418,9 @@ func TestCreateOccurrenceForTenantWritesScheduledFor(t *testing.T) {
 
 	expectControlPlaneTx(mock, coreFixtureControlPlaneRepositoryTenantID)
 	expectNewSourceAdmission(mock, coreFixtureControlPlaneRepositoryTenantID, "check-42", "check", 11)
+	mock.ExpectQuery("SELECT c.id FROM checks c JOIN job_definition_revisions").
+		WithArgs(coreFixtureControlPlaneRepositoryTenantID, int64(42), int64(11), scheduled).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
 	mock.ExpectQuery("SELECT is_active AND COALESCE").WillReturnRows(sqlmock.NewRows([]string{"eligible"}).AddRow(true))
 	mock.ExpectQuery("INSERT INTO job_run_control_plane").
 		WithArgs(coreFixtureControlPlaneRepositoryTenantID, "check-42", int64(11), "occ-1", "Check",

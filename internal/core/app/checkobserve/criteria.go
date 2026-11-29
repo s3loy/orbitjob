@@ -1,8 +1,6 @@
 package checkobserve
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strconv"
 	"time"
@@ -119,20 +117,6 @@ func evaluateNumericCondition(actual float64, condition any) (bool, error) {
 	default:
 		return false, fmt.Errorf("unsupported numeric operator: %q", op)
 	}
-}
-
-// occurrenceRunID derives the read model's run id from the ledger occurrence
-// key. The key is a sha256 hex digest, so its first 32 hex characters, shaped
-// as a UUID, are stable and unique per occurrence; a key of any other shape
-// falls back to hashing the same way, so the derivation always answers.
-func occurrenceRunID(occurrenceKey string) string {
-	digest := occurrenceKey
-	if len(digest) != sha256.Size*2 {
-		sum := sha256.Sum256([]byte(occurrenceKey))
-		digest = hex.EncodeToString(sum[:])
-	}
-	hexRuns := []string{digest[0:8], digest[8:12], digest[12:16], digest[16:20], digest[20:32]}
-	return hexRuns[0] + "-" + hexRuns[1] + "-" + hexRuns[2] + "-" + hexRuns[3] + "-" + hexRuns[4]
 }
 
 func formatInt(v int64) string {

@@ -315,14 +315,17 @@ func TestRecordTerminalPhase_DeletedCheckCountsAsUnknown(t *testing.T) {
 // stable UUID instead of an error mid-bookkeeping.
 func TestOccurrenceRunIDIsDeterministic(t *testing.T) {
 	key := "5b1cf2c4a0d9e8f7a6b5c4d3e2f10a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f"
-	first, second := occurrenceRunID(key), occurrenceRunID(key)
+	first, second := checkrun.OccurrenceRunID(key), checkrun.OccurrenceRunID(key)
 	if first != second {
 		t.Fatalf("derivations diverge: %q vs %q", first, second)
+	}
+	if first != "5b1cf2c4-a0d9-e8f7-a6b5-c4d3e2f10a9b" {
+		t.Fatalf("the retained projection ID changed: %q", first)
 	}
 	if len(first) != 36 || first[8] != '-' || first[13] != '-' || first[18] != '-' || first[23] != '-' {
 		t.Fatalf("derived id %q is not UUID-shaped", first)
 	}
-	if occurrenceRunID("short") == occurrenceRunID("short2") {
+	if checkrun.OccurrenceRunID("short") == checkrun.OccurrenceRunID("short2") {
 		t.Fatal("distinct malformed keys must not collide")
 	}
 }

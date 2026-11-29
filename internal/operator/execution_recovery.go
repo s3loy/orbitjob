@@ -242,8 +242,13 @@ func (r Runtime) recoverExecution(ctx context.Context, tenant string, e jobrun.E
 		return r.quarantineExecution(ctx, tenant, e)
 	}
 	if !stopping {
-		if err = store.ClearExecutionUnknown(ctx, tenant, e, id.RunUID); err != nil && !errors.Is(err, corepostgres.ErrRunChanged) {
-			return err
+		// A healthy bound attempt already has its owner and needs no recovery
+		// write on each scan. The Job observation still goes through the store's
+		// current-attempt and resource-version guards.
+		if e.Run.UnknownSince != nil || e.Run.Phase == jobrun.ExecutionUnknown || e.Run.OwnerRunUID == "" {
+			if err = store.ClearExecutionUnknown(ctx, tenant, e, id.RunUID); err != nil && !errors.Is(err, corepostgres.ErrRunChanged) {
+				return err
+			}
 		}
 		raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(job)
 		if err != nil {

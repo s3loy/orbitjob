@@ -21,6 +21,7 @@ import (
 	"orbitjob/internal/core/domain/coordination"
 	"orbitjob/internal/core/domain/jobrun"
 	"orbitjob/internal/core/domain/revision"
+	"orbitjob/internal/domain/jobschedule"
 )
 
 // Label and annotation keys the control plane stamps on published runs.
@@ -61,6 +62,11 @@ type OpenRunLister interface {
 	OpenRuns(ctx context.Context, tenantID, sourceUID string) ([]jobrun.OpenRun, error)
 }
 
+// scheduleOpenRunLister batches the same repair lookup across the tenant's active sources.
+type scheduleOpenRunLister interface {
+	OpenRunsForSources(ctx context.Context, tenantID string, sourceUIDs []string) (map[string][]jobrun.OpenRun, error)
+}
+
 // RunPublisher exposes a created run to Kubernetes. It must be idempotent: the
 // run row already exists, so a failure here is repaired by re-publishing.
 type RunPublisher interface {
@@ -90,7 +96,7 @@ type Scheduler struct {
 	// MaxCatchUp bounds how many missed occurrences a CatchUpBounded definition
 	// may fire in one tick.
 	MaxCatchUp int
-	// SourceExists checks current definition liveness before creating new work.
+	// SourceExists checks current definition liveness before publishing repairs or creating new work.
 	SourceExists func(context.Context, revision.Revision) (bool, error)
 }
 
@@ -122,13 +128,41 @@ func (s Scheduler) Tick(ctx context.Context) (int, error) {
 	}
 
 	created := 0
+	lister, _ := s.Runs.(OpenRunLister)
+	batchLister, _ := s.Runs.(scheduleOpenRunLister)
 	for _, tenant := range s.Tenants {
 		revisions, err := s.Revisions.ActiveRevisions(ctx, tenant)
 		if err != nil {
 			return created, fmt.Errorf("list active revisions for tenant %s: %w", tenant, err)
 		}
+		if len(revisions) == 0 {
+			continue
+		}
+		var openBySource map[string][]jobrun.OpenRun
+		if batchLister != nil {
+			sourceUIDs := make([]string, 0, len(revisions))
+			for _, rev := range revisions {
+				sourceUIDs = append(sourceUIDs, rev.Identity.SourceUID)
+			}
+			openBySource, err = batchLister.OpenRunsForSources(ctx, tenant, sourceUIDs)
+			if err != nil {
+				slog.Error("list open scheduling runs failed; skipping tenant", "tenant", tenant, "error", err)
+				continue
+			}
+		}
 		for _, rev := range revisions {
-			count, err := s.fireDefinition(ctx, tenant, rev, now, grace)
+			open := openBySource[rev.Identity.SourceUID]
+			var count int
+			var err error
+			if batchLister == nil && lister != nil {
+				open, err = lister.OpenRuns(ctx, tenant, rev.Identity.SourceUID)
+				if err != nil {
+					err = fmt.Errorf("list open runs for %s: %w", rev.Identity.Name, err)
+				}
+			}
+			if err == nil {
+				count, err = s.fireDefinition(ctx, tenant, rev, now, grace, open)
+			}
 			if err != nil {
 				slog.Error("scheduling definition failed; skipping it",
 					"tenant", tenant,
@@ -147,35 +181,35 @@ func (s Scheduler) Tick(ctx context.Context) (int, error) {
 // repairOpenRuns re-publishes the Kubernetes object for every unfinished run of
 // a definition. Publish is idempotent, so a run that already has its object
 // costs one API call and changes nothing.
-func (s Scheduler) repairOpenRuns(ctx context.Context, tenant string, rev revision.Revision) error {
-	lister, ok := s.Runs.(OpenRunLister)
-	if !ok {
-		return nil
+func (s Scheduler) repairOpenRuns(ctx context.Context, tenant string, rev revision.Revision, spec v1alpha1.ScheduledJobSpec, open []jobrun.OpenRun) error {
+	type repairRevision struct {
+		revision revision.Revision
+		spec     v1alpha1.ScheduledJobSpec
 	}
-	open, err := lister.OpenRuns(ctx, tenant, rev.Identity.SourceUID)
-	if err != nil {
-		return fmt.Errorf("list open runs for %s: %w", rev.Identity.Name, err)
-	}
+	pinnedRevisions := map[int64]repairRevision{rev.ID: {revision: rev, spec: spec}}
+	reader, canReadPinned := s.Revisions.(interface {
+		RevisionByID(context.Context, string, int64) (revision.Revision, error)
+	})
 	for _, run := range open {
-		pinned := rev
-		if reader, ok := s.Revisions.(interface {
-			RevisionByID(context.Context, string, int64) (revision.Revision, error)
-		}); ok {
-			pinned, err = reader.RevisionByID(ctx, tenant, run.RevisionID)
+		pinned, ok := pinnedRevisions[run.RevisionID]
+		if !ok {
+			if !canReadPinned {
+				return fmt.Errorf("pinned revision reader is required for repair")
+			}
+			recorded, err := reader.RevisionByID(ctx, tenant, run.RevisionID)
 			if err != nil {
 				return err
 			}
-			if pinned.Identity.SourceUID != rev.Identity.SourceUID {
+			if recorded.Identity.SourceUID != rev.Identity.SourceUID {
 				return fmt.Errorf("repair revision source differs from recorded run")
 			}
-		} else if run.RevisionID != rev.ID {
-			return fmt.Errorf("pinned revision reader is required for repair")
+			pinned.revision = recorded
+			if err := json.Unmarshal([]byte(recorded.NormalizedSpec), &pinned.spec); err != nil {
+				return fmt.Errorf("decode pinned repair revision %d: %w", recorded.ID, err)
+			}
+			pinnedRevisions[run.RevisionID] = pinned
 		}
-		var spec v1alpha1.ScheduledJobSpec
-		if err = json.Unmarshal([]byte(pinned.NormalizedSpec), &spec); err != nil {
-			return fmt.Errorf("decode pinned repair revision %d: %w", pinned.ID, err)
-		}
-		obj := s.jobRunObject(pinned, spec, jobrun.StoredRun{
+		obj := s.jobRunObject(pinned.revision, pinned.spec, jobrun.StoredRun{
 			ID: run.ID, RevisionID: run.RevisionID, Phase: run.Phase,
 		}, run.OccurrenceKey, run.ScheduledFor)
 		if run.Trigger != "" {
@@ -184,7 +218,7 @@ func (s Scheduler) repairOpenRuns(ctx context.Context, tenant string, rev revisi
 		if run.Actor != "" {
 			obj.Spec.Actor = run.Actor
 		}
-		if pinned.Identity.SourceMode != "kubernetes" {
+		if pinned.revision.Identity.SourceMode != "kubernetes" {
 			obj.OwnerReferences = nil
 		}
 		obj.Spec.CancelRequested = run.Phase == jobrun.CancelRequested || run.Phase == jobrun.CancelUnknown
@@ -195,23 +229,21 @@ func (s Scheduler) repairOpenRuns(ctx context.Context, tenant string, rev revisi
 	return nil
 }
 
-func (s Scheduler) fireDefinition(ctx context.Context, tenant string, rev revision.Revision, now time.Time, grace time.Duration) (int, error) {
-	if s.SourceExists != nil {
-		alive, err := s.SourceExists(ctx, rev)
-		if err != nil {
-			return 0, err
-		}
-		if !alive {
-			return 0, nil
-		}
-	}
-
+func (s Scheduler) fireDefinition(ctx context.Context, tenant string, rev revision.Revision, now time.Time, grace time.Duration, open []jobrun.OpenRun) (int, error) {
 	var spec v1alpha1.ScheduledJobSpec
 	if err := json.Unmarshal([]byte(rev.NormalizedSpec), &spec); err != nil {
 		return 0, fmt.Errorf("decode revision %d for %s: %w", rev.ID, rev.Identity.Name, err)
 	}
-	if err := s.repairOpenRuns(ctx, tenant, rev); err != nil {
-		return 0, err
+	// Repair even suspended and invoke-only definitions before evaluating the
+	// cron or concurrency policy. An unpublished Forbid run blocks new work.
+	if len(open) != 0 {
+		alive, err := s.sourceAlive(ctx, rev)
+		if err != nil || !alive {
+			return 0, err
+		}
+		if err := s.repairOpenRuns(ctx, tenant, rev, spec, open); err != nil {
+			return 0, err
+		}
 	}
 	if spec.Suspend || spec.Schedule == "" {
 		return 0, nil
@@ -222,10 +254,6 @@ func (s Scheduler) fireDefinition(ctx context.Context, tenant string, rev revisi
 		return 0, fmt.Errorf("definition %s has an invalid schedule: %w", rev.Identity.Name, err)
 	}
 
-	// Repair before policy. A run whose object was never created sits in a
-	// non-terminal phase forever, and under Forbid that run blocks every future
-	// occurrence of its own definition -- including the reconcile that would
-	// have repaired it. Publishing first breaks that cycle.
 	occurrences := selectOccurrences(schedule, spec.MisfirePolicy, now, grace, s.MaxCatchUp)
 	if len(occurrences) == 0 {
 		return 0, nil
@@ -248,14 +276,9 @@ func (s Scheduler) fireDefinition(ctx context.Context, tenant string, rev revisi
 				continue
 			}
 		}
-		if s.SourceExists != nil {
-			alive, err := s.SourceExists(ctx, rev)
-			if err != nil {
-				return created, err
-			}
-			if !alive {
-				return created, nil
-			}
+		alive, err := s.sourceAlive(ctx, rev)
+		if err != nil || !alive {
+			return created, err
 		}
 		// RevisionID is the opaque stored identity; the run pins exactly the
 		// revision the scheduler read, so editing the definition mid-tick
@@ -300,6 +323,13 @@ func (s Scheduler) fireDefinition(ctx context.Context, tenant string, rev revisi
 		}
 	}
 	return created, nil
+}
+
+func (s Scheduler) sourceAlive(ctx context.Context, rev revision.Revision) (bool, error) {
+	if s.SourceExists == nil {
+		return true, nil
+	}
+	return s.SourceExists(ctx, rev)
 }
 
 // jobRunObject renders the JobRun CR for a stored run. The name is derived from
@@ -428,7 +458,7 @@ func (s Scheduler) parse(expression string) (Schedule, error) {
 	if s.ParseSchedule != nil {
 		return s.ParseSchedule(expression)
 	}
-	parsed, err := cron.ParseStandard(expression)
+	parsed, err := jobschedule.Parse(expression)
 	if err != nil {
 		return nil, err
 	}

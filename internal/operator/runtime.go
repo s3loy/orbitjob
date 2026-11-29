@@ -194,19 +194,15 @@ func (r Runtime) ReconcileJobRun(ctx context.Context, obj unstructured.Unstructu
 	if r.Runs == nil || r.Revisions == nil || r.Tenants == nil {
 		return fmt.Errorf("job run reconciliation is not configured")
 	}
-	spec, err := jobRunSpecFromUnstructured(obj)
+	live, exists, err := r.current(ctx, jobRunGVR, obj)
 	if err != nil {
 		return err
-	}
-	live, exists, liveErr := r.current(ctx, jobRunGVR, obj)
-	if liveErr != nil {
-		return liveErr
 	}
 	if !exists {
 		return nil
 	}
 	obj = live
-	spec, err = jobRunSpecFromUnstructured(obj)
+	spec, err := jobRunSpecFromUnstructured(obj)
 	if err != nil {
 		return err
 	}

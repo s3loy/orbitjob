@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"orbitjob/internal/platform/scan"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,11 +97,16 @@ func (s *stubRuns) CreateOccurrenceForTenant(_ context.Context, _ string, run jo
 	if stored, ok := s.occurrences[k]; ok {
 		return stored, false, nil
 	}
+	revisionID, err := strconv.ParseInt(run.RevisionID, 10, 64)
+	if err != nil {
+		return jobrun.StoredRun{}, false, err
+	}
 	stored := jobrun.StoredRun{
-		ID:          int64(len(s.order) + 1),
-		RevisionID:  100,
-		Phase:       jobrun.Pending,
-		MaxAttempts: maxAttempts,
+		ID:           int64(len(s.order) + 1),
+		RevisionID:   revisionID,
+		Phase:        jobrun.Pending,
+		MaxAttempts:  maxAttempts,
+		ScheduledFor: run.ScheduledFor,
 	}
 	s.occurrences[k] = stored
 	s.order = append(s.order, k)
@@ -108,15 +114,23 @@ func (s *stubRuns) CreateOccurrenceForTenant(_ context.Context, _ string, run jo
 	return stored, true, nil
 }
 
-func (s *stubRuns) OpenRuns(_ context.Context, _ string, sourceUID string) ([]jobrun.OpenRun, error) {
+func (s *stubRuns) OpenCheckRunsAfter(_ context.Context, _ string, after int64, limit int) ([]jobrun.OpenRun, error) {
 	var out []jobrun.OpenRun
-	for k, stored := range s.occurrences {
-		if strings.HasPrefix(k, sourceUID+"|") && !jobrun.Terminal(stored.Phase) {
+	for _, k := range s.order {
+		stored := s.occurrences[k]
+		if stored.ID > after && !jobrun.Terminal(stored.Phase) {
+			_, occurrenceKey, _ := strings.Cut(k, "|")
 			out = append(out, jobrun.OpenRun{
 				ID: stored.ID, RevisionID: stored.RevisionID,
-				OccurrenceKey: strings.TrimPrefix(strings.TrimPrefix(k, sourceUID), "|"),
+				OccurrenceKey: occurrenceKey,
 				Phase:         stored.Phase,
+				ScheduledFor:  stored.ScheduledFor,
+				Trigger:       jobrun.Check,
+				Actor:         ActorCheckScheduler,
 			})
+			if len(out) == limit {
+				break
+			}
 		}
 	}
 	return out, nil

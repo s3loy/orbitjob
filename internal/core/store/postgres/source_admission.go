@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
+	"orbitjob/internal/core/domain/check"
 	"orbitjob/internal/core/domain/jobrun"
 	"orbitjob/internal/core/domain/workflow"
 	"orbitjob/internal/domain/resource"
@@ -154,6 +155,25 @@ func checkSourceAdmission(ctx context.Context, tx *sql.Tx, tenant, mode, uid str
 		}
 	}
 	return blocked
+}
+
+// Lock the current Check row against status, deletion and cursor changes.
+// The scheduler's earlier due scan is advisory. Replays skip this check because
+// they already have a committed occurrence, even if the Check was later paused.
+func lockCheckSchedule(ctx context.Context, tx *sql.Tx, tenant, sourceUID string, revision int64, scheduledFor time.Time) error {
+	id, valid := check.CheckIDFromSourceUID(sourceUID)
+	if !valid || check.CheckSourceUID(id) != sourceUID || scheduledFor.IsZero() {
+		return fmt.Errorf("scheduled Check requires its source identity and planned time")
+	}
+	var found int64
+	err := tx.QueryRowContext(ctx, `SELECT c.id FROM checks c JOIN job_definition_revisions r
+ ON r.tenant_id=c.tenant_id AND r.id=$3 AND r.generation=c.version
+ WHERE c.tenant_id=$1 AND c.id=$2 AND c.status='active' AND c.deleted_at IS NULL AND c.next_run_at=$4
+ FOR SHARE OF c`, tenant, id, revision, scheduledFor.UTC()).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &jobrun.AdmissionBlockedError{Reason: "check_schedule_changed"}
+	}
+	return err
 }
 
 func recordAdmission(ctx context.Context, tenant, source string, created bool, err error) {

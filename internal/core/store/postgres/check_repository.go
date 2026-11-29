@@ -305,7 +305,12 @@ func (r *CheckRepository) ListDue(ctx context.Context, tenantID string, now time
 		       priority, labels, next_run_at, version, created_at, updated_at, execution_policy_version
 		FROM checks
 		WHERE tenant_id = $1 AND status = 'active' AND next_run_at <= $2 AND deleted_at IS NULL
-		ORDER BY next_run_at ASC, priority DESC
+		  AND NOT EXISTS (
+		    SELECT 1 FROM execution_source_controls s
+		    WHERE s.tenant_id=checks.tenant_id AND s.source_mode='check' AND s.source_uid='check-' || checks.id::text
+		      AND (s.schedule_paused OR s.execution_paused OR s.tombstoned)
+		  )
+		ORDER BY next_run_at ASC, priority DESC, id
 		LIMIT $3
 	`, tenantID, now, limit)
 	if err != nil {

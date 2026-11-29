@@ -168,7 +168,8 @@ func (w WorkflowWalker) advanceRun(ctx context.Context, tenant string, run workf
 		return 0, nil
 	}
 	cancel, err := w.ObserveResource(ctx, tenant, run)
-	if err != nil {
+	resourceLost := errors.Is(err, errWorkflowResourceLost)
+	if err != nil && !resourceLost {
 		return 0, err
 	}
 	if cancel && run.Phase != workflow.PhaseCancelRequested && run.Phase != workflow.PhaseCancelUnknown && !workflow.Terminal(run.Phase) {
@@ -193,7 +194,31 @@ func (w WorkflowWalker) advanceRun(ctx context.Context, tenant string, run workf
 	if err != nil {
 		return 0, fmt.Errorf("list steps for workflow run %d: %w", run.ID, err)
 	}
+	stepByTask, states := stepFacts(run, dag, steps)
 	canceling := run.Phase == workflow.PhaseCancelRequested || run.Phase == workflow.PhaseCancelUnknown
+	if resourceLost {
+		// The bound parent no longer exists. Resolve completed work from the
+		// ledger and stop outstanding work without using a replacement parent.
+		w.ProjectStatus = nil
+		_, terminal := workflow.DerivePhase(taskNames(dag), states, run.TaskDecisions)
+		if terminal {
+			return 0, w.recordOutcome(ctx, tenant, run, dag, steps, states, nil, 0, canceling)
+		}
+		if !canceling {
+			changed, err := w.Workflows.UpdatePhase(ctx, tenant, run.ID, workflow.PhaseCancelRequested, nil)
+			if err != nil {
+				return 0, err
+			}
+			if !changed {
+				return 0, nil
+			}
+			workflowScheduleDecisions.WithLabelValues("resource_lost").Inc()
+			slog.WarnContext(ctx, "stopping workflow after its original WorkflowRun was lost",
+				"tenant_id", tenant, "workflow_run_id", run.ID, "resource_uid", run.ResourceUID)
+			run.Phase = workflow.PhaseCancelRequested
+			canceling = true
+		}
+	}
 	deadlinePassed := false
 	isStopping := func() bool {
 		deadlinePassed = deadlinePassed || w.pastDeadline(run, dag)
@@ -213,8 +238,6 @@ func (w WorkflowWalker) advanceRun(ctx context.Context, tenant string, run workf
 	if err := errors.Join(repairErr, stopIfNeeded()); err != nil {
 		return 0, err
 	}
-	stepByTask, states := stepFacts(run, dag, steps)
-
 	// A stopping run creates no new steps. CancelUnknown retains unresolved
 	// stop intent; retained trusted evidence may later confirm cancellation,
 	// but uncertainty never permits more work. FailFast stops on the first

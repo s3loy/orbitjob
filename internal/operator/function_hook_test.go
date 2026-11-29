@@ -155,7 +155,7 @@ func TestRecordFunctionOutcomeRoutesFunctionRunsOnly(t *testing.T) {
 	if record.FunctionID != 9 || record.Status != function.StatusSuccess {
 		t.Fatalf("record = %+v, want function 9 as success", record)
 	}
-	if record.RunID != functionRunID("f0e1d2c3") {
+	if record.RunID != function.HistoryRunID("f0e1d2c3") {
 		t.Fatalf("run id = %s, want the deterministic derivation", record.RunID)
 	}
 	if record.DurationMs != 65000 {

@@ -40,6 +40,7 @@ func (c KubernetesJobClient) PodInventory(ctx context.Context, namespace string)
 type podFact struct {
 	UID        string                   `json:"uid"`
 	Name       string                   `json:"name"`
+	NodeName   string                   `json:"node_name,omitempty"`
 	Version    string                   `json:"resource_version"`
 	Containers []corev1.ContainerStatus `json:"containers"`
 }
@@ -71,7 +72,7 @@ func (a Adapter) ownedPodInventory(ctx context.Context, namespace, name, uid str
 }
 
 func terminationFact(pod corev1.Pod) (podFact, error) {
-	fact := podFact{UID: string(pod.UID), Name: pod.Name, Version: pod.ResourceVersion}
+	fact := podFact{UID: string(pod.UID), Name: pod.Name, NodeName: pod.Spec.NodeName, Version: pod.ResourceVersion}
 	if pod.UID == "" || pod.Status.Reason == "NodeLost" {
 		return fact, ErrPodIdentityAmbiguous
 	}

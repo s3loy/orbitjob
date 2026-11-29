@@ -577,6 +577,11 @@ func (r *ControlPlaneRepository) createOccurrence(
 			if err := checkSourceAdmission(ctx, tx, tenantID, mode, run.SourceUID, run.Trigger); err != nil {
 				return err
 			}
+			if mode == check.SourceModeCheck && run.Trigger == jobrun.Check {
+				if err := lockCheckSchedule(ctx, tx, tenantID, run.SourceUID, revisionID, run.ScheduledFor); err != nil {
+					return err
+				}
+			}
 			if !run.ScheduledFor.IsZero() {
 				var eligible bool
 				if err := tx.QueryRowContext(ctx, `SELECT is_active AND COALESCE(activated_at,created_at) <= $3 FROM job_definition_revisions WHERE id=$1 AND tenant_id=$2`, revisionID, tenantID, run.ScheduledFor.UTC()).Scan(&eligible); err != nil {
@@ -853,6 +858,34 @@ func (r *ControlPlaneRepository) OpenRuns(ctx context.Context, tenantID, sourceU
 		return nil, err
 	}
 	return out, nil
+}
+
+// OpenCheckRunsAfter overviews committed Check runs independently of the
+// current Check status and schedule, including rows never published to Kubernetes.
+func (r *ControlPlaneRepository) OpenCheckRunsAfter(ctx context.Context, tenant string, after int64, limit int) ([]jobrun.OpenRun, error) {
+	var out []jobrun.OpenRun
+	err := r.WithTenantTransaction(ctx, tenant, func(ctx context.Context, tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT r.id,r.revision_id,rtrim(r.occurrence_key),r.phase,r.scheduled_for,r.trigger,r.actor
+ FROM job_run_control_plane r JOIN job_definition_revisions d
+ ON d.tenant_id=r.tenant_id AND d.id=r.revision_id AND d.source_uid=r.source_uid
+ WHERE r.tenant_id=$1 AND r.id>$2 AND r.trigger='Check' AND d.source_mode='check'
+ AND r.phase<>ALL($3) ORDER BY r.id LIMIT $4`, tenant, after, terminalPhases(), limit)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var run jobrun.OpenRun
+			var scheduled sql.NullTime
+			if err := rows.Scan(&run.ID, &run.RevisionID, &run.OccurrenceKey, &run.Phase, &scheduled, &run.Trigger, &run.Actor); err != nil {
+				return err
+			}
+			run.ScheduledFor = scheduled.Time
+			out = append(out, run)
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 // prunableRunsSQL ranks runs per outcome in one pass, so the kept history is

@@ -11,7 +11,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 
 	v1alpha1 "orbitjob/api/kubernetes/workloads/v1alpha1"
 	"orbitjob/internal/core/app/controlplane"
@@ -63,7 +62,7 @@ func (s WorkflowScheduler) Tick(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return created, err
 		}
-		// Repair all open scheduled rows, including paused or inactive revisions.
+		// Repair accepted rows that have not yet bound their publication.
 		if err := s.repair(ctx, tenant); err != nil {
 			failures = append(failures, err)
 		}
@@ -145,7 +144,7 @@ func (s WorkflowScheduler) fire(ctx context.Context, tenant string, rev revision
 		count = 1
 		workflowScheduleDecisions.WithLabelValues("created").Inc()
 	}
-	if !workflow.Terminal(row.Phase) {
+	if !workflow.Terminal(row.Phase) && row.ResourceUID == "" {
 		if err := s.publish(ctx, tenant, rev, row); err != nil {
 			return count, err
 		}
@@ -160,7 +159,7 @@ func (s WorkflowScheduler) repair(ctx context.Context, tenant string) error {
 	}
 	var failures []error
 	for _, row := range rows {
-		if row.Trigger != jobrun.Schedule {
+		if row.Trigger != jobrun.Schedule || row.ResourceUID != "" {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -193,9 +192,9 @@ func (s WorkflowScheduler) publish(ctx context.Context, tenant string, rev revis
 	obj := v1alpha1.WorkflowRun{
 		TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "WorkflowRun"},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: v1alpha1.WorkflowRunObjectName(rev.Identity.Name, row.OccurrenceKey), Namespace: rev.Identity.Namespace, UID: types.UID(row.ResourceUID),
-			Annotations:     annotations,
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "WorkflowJob", Name: rev.Identity.Name, UID: types.UID(rev.Identity.SourceUID), Controller: ptr(true), BlockOwnerDeletion: ptr(false)}},
+			Name:        v1alpha1.WorkflowRunObjectName(rev.Identity.Name, row.OccurrenceKey),
+			Namespace:   rev.Identity.Namespace,
+			Annotations: annotations,
 		},
 		Spec: v1alpha1.WorkflowRunSpec{WorkflowRef: v1alpha1.ObjectReference{Name: rev.Identity.Name, UID: row.SourceUID}, DefinitionRevision: row.RevisionID, Trigger: v1alpha1.Schedule, Actor: row.Actor, OccurrenceKey: row.OccurrenceKey,
 			CancelRequested: row.Phase == workflow.PhaseCancelRequested || row.Phase == workflow.PhaseCancelUnknown},

@@ -9,10 +9,13 @@ import (
 	"testing"
 	"time"
 
+	v1alpha1 "orbitjob/api/kubernetes/workloads/v1alpha1"
 	"orbitjob/internal/core/app/checkschedule"
 	"orbitjob/internal/core/app/projection"
 	"orbitjob/internal/core/domain/check"
 	"orbitjob/internal/core/domain/coordination"
+	"orbitjob/internal/core/domain/jobrun"
+	"orbitjob/internal/domain/sourcecontrol"
 	"orbitjob/internal/platform/scan"
 )
 
@@ -75,6 +78,154 @@ func (f *checkActivationFixture) requireRuns(t *testing.T, want int) {
 	}
 	if runs != want || audits != want {
 		t.Fatalf("runs=%d creation audits=%d want=%d", runs, audits, want)
+	}
+}
+
+func TestCheckSchedulePausedSourcesDoNotFillDueBatch(t *testing.T) {
+	f := newCheckActivationFixture(t)
+	admin := openRoleDB(t, f.owner, "orbitjob_admin")
+	management := NewCheckRepository(admin)
+	controls := NewSourceControlRepository(admin)
+	create := func(name string, planned time.Time) check.Snapshot {
+		t.Helper()
+		interval := 30
+		c, err := management.Create(monitoringActorContext(t.Context()), check.CreateSpec{
+			Name: name, TenantID: f.scope.TenantID, CheckType: check.CheckTypeHTTPHealth,
+			CheckConfig: map[string]any{"url": "https://example.com/health"}, AssertionRules: []check.AssertionRule{},
+			Labels: map[string]any{}, ScheduleType: check.ScheduleTypeInterval, IntervalSec: &interval,
+			Timezone: "UTC", TimeoutSec: 5, NextRunAt: &planned,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	executionPaused := create("execution-paused", f.now)
+	planned := f.now.Add(time.Minute)
+	healthy := create("healthy", planned)
+	for _, item := range []struct {
+		check          check.Snapshot
+		schedulePaused bool
+	}{
+		{f.check, true},
+		{executionPaused, false},
+	} {
+		if _, err := controls.UpdateForTenant(t.Context(), f.scope.TenantID, sourcecontrol.Check, check.CheckSourceUID(item.check.ID), 0, item.schedulePaused, !item.schedulePaused, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := (projection.Service{Revisions: f.control}).ApplyCheck(t.Context(), healthy, f.scope.Namespace, f.scope.TenantID, checkschedule.ActorCheckScheduler); err != nil {
+		t.Fatal(err)
+	}
+	f.now = planned
+	if created, err := f.tick.RunBatch(t.Context(), f.scope, 1); err != nil || created != 1 {
+		t.Fatalf("tick created=%d err=%v", created, err)
+	}
+	f.requireRuns(t, 1)
+	if len(f.publisher.objects) != 1 || f.publisher.objects[0].Spec.ScheduledJobRef.UID != check.CheckSourceUID(healthy.ID) {
+		t.Fatalf("published=%+v, want the healthy Check", f.publisher.objects)
+	}
+}
+
+type checkScheduleAfterDueRead struct {
+	*CheckRepository
+	afterRead func(context.Context) error
+}
+
+func (r checkScheduleAfterDueRead) ListDue(ctx context.Context, tenant string, now time.Time, limit int) ([]check.Snapshot, error) {
+	checks, err := r.CheckRepository.ListDue(ctx, tenant, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	return checks, r.afterRead(ctx)
+}
+
+func TestCheckScheduleRejectsSnapshotChangedAfterDueRead(t *testing.T) {
+	for _, action := range []string{check.ActionPause, "delete", "move-cursor"} {
+		t.Run(action, func(t *testing.T) {
+			f := newCheckActivationFixture(t)
+			if _, err := f.tick.RunBatch(t.Context(), f.scope, 1); err != nil {
+				t.Fatal(err)
+			}
+			c := f.current(t)
+			f.now = *c.NextRunAt
+			manager := NewCheckRepository(openRoleDB(t, f.owner, "orbitjob_admin"))
+			afterRead := func(ctx context.Context) error {
+				ctx = monitoringActorContext(ctx)
+				switch action {
+				case check.ActionPause:
+					_, err := manager.ChangeStatus(ctx, f.scope.TenantID, "", c.ID, c.Version, check.ActionPause)
+					return err
+				case "delete":
+					return manager.Delete(ctx, f.scope.TenantID, "", c.ID, c.Version)
+				default:
+					moved, err := f.checks.UpdateNextRunAt(ctx, f.scope.TenantID, c.ID, c.Version, *c.NextRunAt, c.NextRunAt.Add(time.Minute))
+					if err == nil && !moved {
+						t.Fatal("test cursor was not advanced")
+					}
+					return err
+				}
+			}
+			tick := checkschedule.NewTickUseCase(checkScheduleAfterDueRead{f.checks, afterRead}, f.control, f.control, f.publisher)
+			tick.Now = func() time.Time { return f.now }
+			if created, err := tick.RunBatch(t.Context(), f.scope, 1); err != nil || created != 0 {
+				t.Fatalf("tick created=%d err=%v", created, err)
+			}
+			f.requireRuns(t, 0)
+			if len(f.publisher.objects) != 0 {
+				t.Fatalf("obsolete snapshot published: %+v", f.publisher.objects)
+			}
+		})
+	}
+}
+
+type unavailableCheckPublisher struct{}
+
+func (unavailableCheckPublisher) Publish(context.Context, v1alpha1.JobRun) error {
+	return errors.New("publication unavailable after admission")
+}
+
+func TestCheckScheduleRecoversAcceptedRunAfterPauseOrDeletion(t *testing.T) {
+	for _, action := range []string{check.ActionPause, "delete"} {
+		t.Run(action, func(t *testing.T) {
+			f := newCheckActivationFixture(t)
+			if _, err := f.tick.RunBatch(t.Context(), f.scope, 1); err != nil {
+				t.Fatal(err)
+			}
+			c := f.current(t)
+			f.now = *c.NextRunAt
+			tick := checkschedule.NewTickUseCase(f.checks, f.control, f.control, unavailableCheckPublisher{})
+			tick.Now = func() time.Time { return f.now }
+			if created, err := tick.RunBatch(t.Context(), f.scope, 1); err != nil || created != 0 {
+				t.Fatalf("failed publication returned created=%d err=%v", created, err)
+			}
+			f.requireRuns(t, 1)
+			rows, err := f.control.OpenCheckRunsAfter(t.Context(), f.scope.TenantID, 0, 1)
+			if err != nil || len(rows) != 1 || rows[0].Phase != jobrun.Pending {
+				t.Fatalf("pending ledger: %+v err=%v", rows, err)
+			}
+			manager := NewCheckRepository(openRoleDB(t, f.owner, "orbitjob_admin"))
+			if action == check.ActionPause {
+				_, err = manager.ChangeStatus(monitoringActorContext(t.Context()), f.scope.TenantID, "", c.ID, c.Version, check.ActionPause)
+			} else {
+				err = manager.Delete(monitoringActorContext(t.Context()), f.scope.TenantID, "", c.ID, c.Version)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if created, err := f.tick.RunBatch(t.Context(), f.scope, 1); err != nil || created != 0 {
+				t.Fatalf("recovery created=%d err=%v", created, err)
+			}
+			f.requireRuns(t, 1)
+			if len(f.publisher.objects) != 1 {
+				t.Fatalf("recovery published %d objects, want one", len(f.publisher.objects))
+			}
+			obj := f.publisher.objects[0]
+			if obj.Spec.OccurrenceKey != rows[0].OccurrenceKey || obj.Spec.DefinitionRevision != rows[0].RevisionID ||
+				obj.Spec.Actor != rows[0].Actor || obj.Spec.TimeoutSeconds != int32(c.TimeoutSec) || obj.Namespace != f.scope.Namespace {
+				t.Fatalf("recovered identity differs from the accepted run: %+v", obj)
+			}
+		})
 	}
 }
 

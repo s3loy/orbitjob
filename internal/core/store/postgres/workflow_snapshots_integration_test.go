@@ -71,6 +71,34 @@ func (f workflowSnapshotFixture) run(key int) workflow.Run {
 	return workflow.Run{SourceUID: f.source, RevisionID: f.revision, OccurrenceKey: fmt.Sprintf("%064x", key), Trigger: jobrun.Manual, Actor: "test"}
 }
 
+func TestWorkflowReceiptLookupUsesAdminRoleAndTenant(t *testing.T) {
+	f := newWorkflowSnapshotFixture(t)
+	otherTenant := scan.GenerateID()
+	if _, err := f.owner.ExecContext(t.Context(),
+		`INSERT INTO tenants(id,slug,name) VALUES($1::char(26),$1::text,'Other workspace')`,
+		otherTenant); err != nil {
+		t.Fatal(err)
+	}
+	intent := f.run(1)
+	run, created, err := f.store.CreateRunForTenant(t.Context(), f.tenant, intent)
+	if err != nil || !created {
+		t.Fatalf("project run: created=%t err=%v", created, err)
+	}
+	adminDB := openRoleDB(t, f.owner, "orbitjob_admin")
+	adminDB.SetMaxOpenConns(1)
+	repo := NewWorkflowRunRepository(adminDB)
+	foundRun, found, err := repo.RunByOccurrence(t.Context(), f.tenant, f.source, intent.OccurrenceKey)
+	if err != nil || !found || foundRun.ID != run.ID || foundRun.RevisionID != f.revision {
+		t.Fatalf("owner match: found=%t row=%+v err=%v", found, foundRun, err)
+	}
+	if _, found, err := repo.RunByOccurrence(t.Context(), otherTenant, f.source, intent.OccurrenceKey); err != nil || found {
+		t.Fatalf("foreign workspace found owner run: found=%t err=%v", found, err)
+	}
+	if _, found, err := repo.RunByOccurrence(t.Context(), f.tenant, f.source, f.run(2).OccurrenceKey); err != nil || found {
+		t.Fatalf("unprojected request matched history: found=%t err=%v", found, err)
+	}
+}
+
 func TestWorkflowSnapshotRetainsWholeGraphAcrossEditsAndDeletion(t *testing.T) {
 	f := newWorkflowSnapshotFixture(t)
 	run, created, err := f.store.CreateRunForTenant(t.Context(), f.tenant, f.run(1))
