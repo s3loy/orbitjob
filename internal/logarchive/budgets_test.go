@@ -77,6 +77,17 @@ func TestProductionOutputCapAndFifteenDayProtection(t *testing.T) {
 	if e = s.Reap(); e != nil {
 		t.Fatal(e)
 	}
+	if _, e = s.Snapshot(id); e != nil {
+		t.Fatalf("reaped recovery evidence before the directory projection: %v", e)
+	}
+	changes := s.directoryChanges(1)
+	if len(changes) != 1 || changes[0].identity != id || changes[0].state != "expired" {
+		t.Fatalf("missing expired projection: %+v", changes)
+	}
+	s.acknowledgeDirectory(changes[0])
+	if e = s.Reap(); e != nil {
+		t.Fatal(e)
+	}
 	if _, e = s.Snapshot(id); !errors.Is(e, ErrMissing) {
 		t.Fatalf("expired metadata was never reclaimed: %v", e)
 	}

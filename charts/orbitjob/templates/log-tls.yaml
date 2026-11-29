@@ -2,6 +2,7 @@
 {{- $server := lookup "v1" "Secret" .Release.Namespace "orbitjob-log-server-tls" }}
 {{- $reader := lookup "v1" "Secret" .Release.Namespace "orbitjob-log-reader-tls" }}
 {{- $collector := lookup "v1" "Secret" .Release.Namespace "orbitjob-log-collector-tls" }}
+{{- $generation := include "orbitjob.logTLSGeneration" . }}
 {{- if or .Values.logs.tls.rotate (not $server) }}
 {{- $ca := genCA "orbitjob-execution-logs" 3650 }}
 {{- $dns := list "orbitjob-log-archive" (printf "orbitjob-log-archive.%s.svc" .Release.Namespace) (printf "orbitjob-log-archive.%s.svc.cluster.local" .Release.Namespace) }}
@@ -10,7 +11,11 @@
 {{- $coll := genSignedCert "orbitjob-log-collector" nil nil 365 $ca }}
 apiVersion: v1
 kind: Secret
-metadata: {name: orbitjob-log-server-tls, namespace: {{ .Release.Namespace }}}
+metadata:
+  name: orbitjob-log-server-tls
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    orbitjob.io/log-tls-generation: {{ $generation | quote }}
 type: Opaque
 data:
   ca.crt: {{ $ca.Cert | b64enc }}
@@ -45,6 +50,10 @@ kind: Secret
 metadata:
   name: {{ $secret.metadata.name }}
   namespace: {{ $.Release.Namespace }}
+  {{- if eq $secret.metadata.name "orbitjob-log-server-tls" }}
+  annotations:
+    orbitjob.io/log-tls-generation: {{ $generation | quote }}
+  {{- end }}
 type: Opaque
 data:
 {{ toYaml $secret.data | indent 2 }}

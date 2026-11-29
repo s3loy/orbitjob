@@ -6,8 +6,9 @@
 #   - for each namespace in operator.namespaceTenants: exactly one Role and one
 #     RoleBinding named orbitjob-admin-api, granting the verbs create, get,
 #     patch on jobruns/workflowruns and definitions; get Jobs and pods/log;
-#     get/list Pods in that namespace (ADR0010) -- no more, no
-#     less, and no other namespaced Role grants jobruns anywhere;
+#     get/list Pods in that namespace (ADR0010);
+#   - the log archive is granted JobRun and Pod watches in the configured
+#     workload namespaces, with exact read-only rules and RoleBindings;
 #   - with operator.enabled=false: the operator Deployment and the
 #     per-namespace admin RBAC do not render, while the admin ServiceAccount is
 #     retained (it renders unconditionally by chart contract);
@@ -470,6 +471,58 @@ apiGroups=[""];resources=["pods"];verbs=["get","list","watch","patch"]'
   fi
 done
 
+expected_archive_rule='apiGroups=["workloads.orbitjob.io"];resources=["jobruns"];verbs=["get","list","watch"]
+apiGroups=["batch"];resources=["jobs"];verbs=["get"]
+apiGroups=[""];resources=["pods"];verbs=["get","list","watch"]
+apiGroups=[""];resources=["events"];verbs=["get","list"]'
+for entry in "${tenants[@]}"; do
+  ns=${entry%%=*}
+  for kind in Role RoleBinding; do
+    count=$(count_doc "$kind" "$ns" orbitjob-log-archive "$facts")
+    if [[ $count != 1 ]]; then
+      fail "archive-rbac:$ns expected exactly 1 $kind orbitjob-log-archive, found $count"
+    fi
+  done
+  archive_rule=$(awk -F'\t' -v ns="$ns" '
+    $1 == "DOC" && $3 == "Role" && $4 == ns && $5 == "orbitjob-log-archive" { d = $2 }
+    $1 == "RULE" && $2 == d { print $3 }' "$facts")
+  if [[ $archive_rule == "$expected_archive_rule" ]]; then
+    ok "archive-rbac-rule:$ns grants the exact read-only watch surface"
+  else
+    fail "archive-rbac-rule:$ns Role rules are [$archive_rule], want [$expected_archive_rule]"
+  fi
+  archive_binding=$(awk -F'\t' -v ns="$ns" '
+    $1 == "DOC" && $3 == "RoleBinding" && $4 == ns && $5 == "orbitjob-log-archive" { d = $2 }
+    $1 == "RB" && $2 == d { print $3 }
+    $1 == "SUBJ" && $2 == d { print $3 "/" $4 "@" $5 }' "$facts")
+  if [[ $archive_binding == "Role/orbitjob-log-archive
+ServiceAccount/orbitjob-log-archive@$release_ns" ]]; then
+    ok "archive-rbac-binding:$ns binds the archive ServiceAccount to the namespaced Role"
+  else
+    fail "archive-rbac-binding:$ns binding is [$archive_binding]"
+  fi
+done
+
+unexpected_archive_grants=$(awk -F'\t' -v release_ns="$release_ns" \
+  -v first_ns="${tenants[0]%%=*}" -v second_ns="${tenants[1]%%=*}" '
+  $1 == "DOC" {
+    kind[$2] = $3; ns[$2] = $4; name[$2] = $5
+    if (($3 == "Role" || $3 == "RoleBinding" || $3 == "ClusterRole" || $3 == "ClusterRoleBinding") &&
+        $5 == "orbitjob-log-archive" && !($3 ~ /^Role/ && ($4 == first_ns || $4 == second_ns)))
+      print $3 " " $4 "/" $5
+    next
+  }
+  $1 == "SUBJ" && $3 == "ServiceAccount" && $4 == "orbitjob-log-archive" && $5 == release_ns &&
+    !(kind[$2] == "RoleBinding" && ((name[$2] == "orbitjob-log-archive" && (ns[$2] == first_ns || ns[$2] == second_ns)) ||
+      (name[$2] == "orbitjob-log-volume" && ns[$2] == release_ns))) {
+    print kind[$2] " " ns[$2] "/" name[$2]
+  }' "$facts")
+if [[ -z $unexpected_archive_grants ]]; then
+  ok "archive-rbac-scope: no archive workload grant renders outside configured namespaces"
+else
+  fail "archive-rbac-scope: unexpected grants [$unexpected_archive_grants]"
+fi
+
 cluster_grants=$(awk -F'\t' '$1 == "DOC" && ($3 == "ClusterRole" || $3 == "ClusterRoleBinding") && $5 == "orbitjob-operator" { c++ } END { print c + 0 }' "$facts")
 if [[ $cluster_grants == 0 ]]; then
   ok "operator-rbac-scope: no cluster-wide operator grant renders"
@@ -523,13 +576,13 @@ fi
 rogue=$(awk -F'\t' '
   $1 == "DOC" { rkind[$2] = $3; rns[$2] = $4; rname[$2] = $5; next }
   $1 == "RULE" && index($3, "resources=[\"jobruns\"]") > 0 {
-    if (rkind[$2] == "Role" && (rname[$2] == "orbitjob-admin-api" || rname[$2] == "orbitjob-operator")) next
+    if (rkind[$2] == "Role" && (rname[$2] == "orbitjob-admin-api" || rname[$2] == "orbitjob-operator" || rname[$2] == "orbitjob-log-archive")) next
     if (rkind[$2] == "Role") print "  Role " rname[$2] " ns=" rns[$2] ": " $3
   }' "$facts")
 if [[ -z $rogue ]]; then
-  ok "admin-rbac-rogue: no namespaced Role other than orbitjob-admin-api grants jobruns"
+  ok "workload-rbac-rogue: only the admin, operator and archive Roles grant jobruns"
 else
-  fail "admin-rbac-rogue: unexpected namespaced jobruns grants:
+  fail "workload-rbac-rogue: unexpected namespaced jobruns grants:
 $rogue"
 fi
 

@@ -13,6 +13,10 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: orbitjob-{{ $name }}}
+      {{- if and (eq $name "admin-api") $.Values.logs.enabled $.Values.operator.enabled }}
+      annotations:
+        orbitjob.io/log-tls-generation: {{ include "orbitjob.logTLSGeneration" $ | quote }}
+      {{- end }}
     spec:
       {{- if eq $name "admin-api" }}
       serviceAccountName: orbitjob-admin-api

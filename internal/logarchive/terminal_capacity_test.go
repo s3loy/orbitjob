@@ -94,7 +94,7 @@ func TestObserverSealsAndReclaimsArchiveWithFullReplayManifest(t *testing.T) {
 		mock.ExpectBegin()
 		mock.ExpectExec("SELECT set_config").WithArgs(id.TenantID).WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectQuery("SELECT COALESCE").WithArgs(id.TenantID, id.RevisionID, id.OccurrenceKey, id.SourceUID, id.Namespace, id.SourceName).
-			WillReturnRows(sqlmock.NewRows([]string{"id", "workflow_id", "phase", "finished"}).AddRow(id.RunID, 0, "Succeeded", finished))
+			WillReturnRows(sqlmock.NewRows([]string{"id", "workflow_id", "phase", "finished", "source_mode"}).AddRow(id.RunID, 0, "Succeeded", finished, "kubernetes"))
 		mock.ExpectCommit()
 		mock.ExpectBegin()
 		mock.ExpectExec("SELECT set_config").WithArgs(id.TenantID).WillReturnResult(sqlmock.NewResult(0, 1))
@@ -102,14 +102,16 @@ func TestObserverSealsAndReclaimsArchiveWithFullReplayManifest(t *testing.T) {
 			WithArgs(id.TenantID, id.Key(), id.RunID, id.FunctionID, nil, sqlmock.AnyArg(), "partial", protection, finished).
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectCommit()
-		mock.ExpectBegin()
-		mock.ExpectExec("SELECT set_config").WithArgs(id.TenantID).WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectQuery("SELECT cleanup_requested_at IS NOT NULL").WithArgs(id.TenantID, id.Key()).
-			WillReturnRows(sqlmock.NewRows([]string{"cleanup_requested"}).AddRow(false))
-		mock.ExpectCommit()
 		o := &Observer{Store: s, Repository: Repository{DB: db}, Namespaces: map[string]string{id.Namespace: id.TenantID}}
-		if _, err := o.register(t.Context(), run); err != nil {
+		after, err := o.observeChange(t.Context(), observedRunStore(t, run), observationKey{observedCollection: observedCollection{namespace: id.Namespace}, name: id.RunName, uid: types.UID(id.RunUID)})
+		if err != nil || (protection == nil && after != activeRunRefresh) || (protection != nil && after != 0) {
+			t.Fatalf("wrong poll scheduling for open/sealed archive: %v / %v", after, err)
+		}
+		if err := o.flushDirectory(t.Context()); err != nil {
 			t.Fatal(err)
+		}
+		if err := o.flushDirectory(t.Context()); err != nil {
+			t.Fatalf("idle archive data was projected again: %v", err)
 		}
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Fatal(err)

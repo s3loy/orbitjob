@@ -1,6 +1,7 @@
 package logarchive
 
 import (
+	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,18 +16,20 @@ import (
 )
 
 type Store struct {
-	mu           sync.Mutex
-	root         *os.Root
-	lock         *os.File
-	limits       Limits
-	statfs       func(string, *syscall.Statfs_t) error
-	items        map[string]*Manifest
-	used         int64
-	metadata     int64
-	coordinators map[string]*coordinator
-	quarantined  map[string]string
-	reads        sync.WaitGroup
-	closed       bool
+	mu            sync.Mutex
+	root          *os.Root
+	lock          *os.File
+	limits        Limits
+	statfs        func(string, *syscall.Statfs_t) error
+	items         map[string]*Manifest
+	used          int64
+	metadata      int64
+	coordinators  map[string]*coordinator
+	quarantined   map[string]string
+	directory     list.List
+	directoryKeys map[string]*list.Element
+	reads         sync.WaitGroup
+	closed        bool
 }
 
 var archiveDirectoryName = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -164,6 +167,9 @@ func Open(directory string, limits Limits) (*Store, error) {
 	if err = s.reconcile(); err != nil {
 		_ = s.Close()
 		return nil, err
+	}
+	for key := range s.items {
+		s.queueDirectoryLocked(key)
 	}
 	return s, nil
 }
@@ -344,6 +350,9 @@ func (s *Store) publishManifestLocked(key string, m *Manifest, data []byte, oldS
 		return err
 	}
 	s.metadata += int64(len(data)) - oldSize
+	if old := s.items[key]; old == nil || projectDirectory(old) != projectDirectory(m) {
+		s.queueDirectoryLocked(key)
+	}
 	s.items[key] = m
 	return nil
 }

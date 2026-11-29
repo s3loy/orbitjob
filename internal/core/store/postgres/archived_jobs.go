@@ -3,23 +3,30 @@ package postgres
 import (
 	"context"
 	"database/sql"
+
 	"orbitjob/internal/core/app/controlplane"
 )
 
 func (r *ControlPlaneRepository) ArchivedJobs(ctx context.Context, tenant string) ([]controlplane.ArchivedJob, error) {
 	var out []controlplane.ArchivedJob
 	err := r.WithTenantTransaction(ctx, tenant, func(ctx context.Context, tx *sql.Tx) error {
-		rows, e := tx.QueryContext(ctx, `SELECT r.id,d.source_namespace,a.kubernetes_job_name,a.kubernetes_job_uid,
+		// Filter attempts once before joining retained archives. Otherwise the
+		// planner can probe the attempts index for every already-cleaned run.
+		rows, e := tx.QueryContext(ctx, `WITH cleanup_candidates AS MATERIALIZED (
+ SELECT a.tenant_id,a.run_id,a.attempt_number,a.kubernetes_job_name,a.kubernetes_job_uid,a.owner_run_uid
+ FROM job_run_attempts_control_plane a
+ WHERE a.tenant_id=$1 AND a.log_resources_cleaned_at IS NULL AND a.kubernetes_job_uid IS NOT NULL
+ AND a.phase IN ('Succeeded','Failed','Canceled') AND NOT (`+pendingEvidenceSQL+`)
+ )
+ SELECT r.id,d.source_namespace,a.kubernetes_job_name,a.kubernetes_job_uid,
  e.identity_json->>'run_name',a.owner_run_uid,r.revision_id,a.attempt_number
- FROM execution_log_archives e JOIN job_run_control_plane r ON r.tenant_id=e.tenant_id AND r.id=e.run_id
- JOIN job_run_attempts_control_plane a ON a.tenant_id=r.tenant_id AND a.run_id=r.id
+ FROM cleanup_candidates a
+ JOIN job_run_control_plane r ON r.tenant_id=a.tenant_id AND r.id=a.run_id
+ JOIN execution_log_archives e ON e.tenant_id=r.tenant_id AND e.run_id=r.id
  JOIN job_definition_revisions d ON d.tenant_id=r.tenant_id AND d.id=r.revision_id
  WHERE e.tenant_id=$1 AND e.protected_until IS NOT NULL AND e.updated_at<now()-interval '5 minutes'
  AND e.completed_at IS NOT NULL AND e.state IN ('sealed','partial')
- AND r.phase IN ('Succeeded','Failed','Canceled') AND a.phase IN ('Succeeded','Failed','Canceled')
- AND a.kubernetes_job_uid IS NOT NULL AND a.owner_run_uid=e.identity_json->>'run_uid'
- AND NOT (`+pendingEvidenceSQL+`)
- AND a.log_resources_cleaned_at IS NULL
+ AND r.phase IN ('Succeeded','Failed','Canceled') AND a.owner_run_uid=e.identity_json->>'run_uid'
  ORDER BY e.updated_at,a.run_id,a.attempt_number LIMIT 100`, tenant)
 		if e != nil {
 			return e

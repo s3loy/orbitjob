@@ -93,6 +93,7 @@ spec:
       labels: {app.kubernetes.io/name: orbitjob-log-collector}
       annotations:
         checksum/config: {{ printf "%s:%s" (toJson .Values.logs) (include "orbitjob.operatorNamespaceTenants" .) | sha256sum | quote }}
+        orbitjob.io/log-tls-generation: {{ include "orbitjob.logTLSGeneration" . | quote }}
         orbitjob.io/collector-quota-verification: {{ ternary "administrator-declared" "unverified" $persistence.quotaVerified | quote }}
         orbitjob.io/collector-quota-bytes: {{ int64 $persistence.quotaBytes | quote }}
     spec:
@@ -114,7 +115,7 @@ spec:
             capabilities: {drop: [ALL]}
           args: ["-c", "/config/fluent-bit.conf"]
           ports: [{name: metrics, containerPort: 2020}]
-          readinessProbe: {httpGet: {path: /api/v1/metrics, port: metrics}, periodSeconds: 5}
+          readinessProbe: {httpGet: {path: /api/v1/metrics, port: metrics}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 5}
           resources:
 {{ toYaml .Values.logs.collectorResources | indent 12 }}
           volumeMounts:

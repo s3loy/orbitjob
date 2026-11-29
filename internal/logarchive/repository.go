@@ -7,10 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"orbitjob/internal/core/domain/audit"
-	"strconv"
 	"strings"
 	"time"
+
+	"orbitjob/internal/core/domain/audit"
+	"orbitjob/internal/core/domain/function"
 )
 
 // Repository uses Runtime credentials in the archive service and Admin
@@ -58,21 +59,21 @@ func (r Repository) Discover(ctx context.Context, id Identity) (Identity, string
 		return id, "", nil, e
 	}
 	defer func() { _ = tx.Rollback() }()
-	var phase string
+	var phase, sourceMode string
 	var finished sql.NullTime
 	e = tx.QueryRowContext(ctx, `SELECT COALESCE(r.id,0),COALESCE(r.workflow_run_id,0),COALESCE(r.phase,''),
- CASE WHEN r.phase IN ('Succeeded','Failed','Canceled','Rejected') THEN r.updated_at END
+ CASE WHEN r.phase IN ('Succeeded','Failed','Canceled','Rejected') THEN r.updated_at END,d.source_mode
  FROM job_definition_revisions d LEFT JOIN job_run_control_plane r
  ON r.tenant_id=d.tenant_id AND r.revision_id=d.id AND r.source_uid=d.source_uid AND r.occurrence_key=$3
  WHERE d.tenant_id=$1 AND d.id=$2 AND d.source_uid=$4 AND d.source_namespace=$5 AND d.source_name=$6`,
-		id.TenantID, id.RevisionID, id.OccurrenceKey, id.SourceUID, id.Namespace, id.SourceName).Scan(&id.RunID, &id.WorkflowID, &phase, &finished)
+		id.TenantID, id.RevisionID, id.OccurrenceKey, id.SourceUID, id.Namespace, id.SourceName).Scan(&id.RunID, &id.WorkflowID, &phase, &finished, &sourceMode)
 	if e != nil {
 		return id, "", nil, e
 	}
-	if strings.HasPrefix(id.SourceUID, "function-") {
-		fid, err := strconv.ParseInt(strings.TrimPrefix(id.SourceUID, "function-"), 10, 64)
-		if err != nil {
-			return id, "", nil, err
+	if sourceMode == function.SourceModeFunction {
+		fid, ok := function.IDFromSourceUID(id.SourceUID)
+		if !ok {
+			return id, "", nil, fmt.Errorf("invalid Function archive source identity")
 		}
 		if e = tx.QueryRowContext(ctx, `SELECT id,COALESCE(resource_group_id::text,'') FROM functions WHERE tenant_id=$1 AND id=$2`, id.TenantID, fid).Scan(&id.FunctionID, &id.GroupID); e != nil {
 			return id, "", nil, e
@@ -134,7 +135,8 @@ func (r Repository) Resolve(ctx context.Context, tenant string, runID, functionI
 	if functionID > 0 {
 		e = tx.QueryRowContext(ctx, `SELECT identity_json FROM execution_log_archives WHERE tenant_id=$1 AND function_id=$2 AND function_run_id=$3::uuid`, tenant, functionID, functionRun).Scan(&data)
 	} else {
-		e = tx.QueryRowContext(ctx, `SELECT identity_json FROM execution_log_archives WHERE tenant_id=$1 AND run_id=$2 AND run_id>0`, tenant, runID).Scan(&data)
+		e = tx.QueryRowContext(ctx, `SELECT identity_json FROM execution_log_archives
+ WHERE tenant_id=$1 AND run_id=$2 AND run_id>0 AND function_id=0 AND function_run_id IS NULL`, tenant, runID).Scan(&data)
 	}
 	if e == sql.ErrNoRows {
 		return Identity{}, ErrMissing
@@ -148,6 +150,9 @@ func (r Repository) Resolve(ctx context.Context, tenant string, runID, functionI
 	}
 	if id.TenantID != tenant {
 		return Identity{}, fmt.Errorf("archive tenant identity mismatch")
+	}
+	if functionID <= 0 && (id.FunctionID != 0 || id.FunctionRunID != "") {
+		return Identity{}, ErrMissing
 	}
 	if e = tx.Commit(); e != nil {
 		return id, e

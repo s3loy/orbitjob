@@ -93,7 +93,7 @@ func (s *Store) Reap() error {
 	s.mu.Lock()
 	var keys []string
 	for key, m := range s.items {
-		if (m.State != "expired" && m.State != "deleted") || s.limits.Now().Sub(m.UpdatedAt) < Retention {
+		if (m.State != "expired" && m.State != "deleted") || s.limits.Now().Sub(m.UpdatedAt) < Retention || s.directoryKeys[key] != nil {
 			continue
 		}
 		keys = append(keys, key)
@@ -109,7 +109,7 @@ func (s *Store) Reap() error {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			m := s.items[key]
-			if m == nil || (m.State != "expired" && m.State != "deleted") || s.limits.Now().Sub(m.UpdatedAt) < Retention {
+			if m == nil || (m.State != "expired" && m.State != "deleted") || s.limits.Now().Sub(m.UpdatedAt) < Retention || s.directoryKeys[key] != nil {
 				return nil
 			}
 			var size int64

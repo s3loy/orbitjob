@@ -38,6 +38,15 @@ For locally built images in kind: --set global.imagePullPolicy=Never
 {{- .image.pullPolicy | default .root.Values.global.imagePullPolicy | default "IfNotPresent" -}}
 {{- end -}}
 
+{{- define "orbitjob.logTLSGeneration" -}}
+{{- $server := lookup "v1" "Secret" .Release.Namespace "orbitjob-log-server-tls" -}}
+{{- if or .Values.logs.tls.rotate (not $server) -}}
+{{- printf "revision-%d" .Release.Revision -}}
+{{- else -}}
+{{- index ($server.metadata.annotations | default dict) "orbitjob.io/log-tls-generation" | default "legacy" -}}
+{{- end -}}
+{{- end -}}
+
 {{/*
 Namespace-to-tenant mappings for the operator.
 

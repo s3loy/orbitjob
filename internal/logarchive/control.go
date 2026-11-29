@@ -45,6 +45,9 @@ func (s *Store) markLossLocked(key, reason string) error {
 	if err := s.writeControlLocked(key, data, 0); err != nil {
 		return err
 	}
+	if m.State != "partial" {
+		s.queueDirectoryLocked(key)
+	}
 	m.State = "partial"
 	m.Reason = reason
 	return nil
@@ -145,6 +148,7 @@ func (s *Store) saveTerminalLocked(key string, m *Manifest) error {
 	if err = s.writeControlLocked(key, data, offset); err != nil {
 		return fmt.Errorf("persist terminal archive metadata: %w", err)
 	}
+	s.queueDirectoryLocked(key)
 	s.items[key] = m
 	return nil
 }

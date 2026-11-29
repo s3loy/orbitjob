@@ -44,12 +44,21 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	watchCfg := rest.CopyConfig(cfg)
 	cfg.Timeout = 10 * time.Second
 	kube, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return err
 	}
 	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	watchKube, err := kubernetes.NewForConfig(watchCfg)
+	if err != nil {
+		return err
+	}
+	watchDynamic, err := dynamic.NewForConfig(watchCfg)
 	if err != nil {
 		return err
 	}
@@ -124,7 +133,7 @@ func run() error {
 	prometheus.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "orbitjob_archive_budget_bytes", Help: "Configured archive allocation ceiling."}, func() float64 { _, budget := store.Usage(); return float64(budget) }))
 	var workers sync.WaitGroup
 	workers.Add(1)
-	go func() { defer workers.Done(); observer.Run(ctx) }()
+	go func() { defer workers.Done(); observer.Run(ctx, watchKube, watchDynamic) }()
 	defer func() { stop(); workers.Wait() }()
 	errors := make(chan error, 2)
 	go func() { errors <- server.ListenAndServeTLS("/tls/server.crt", "/tls/server.key") }()

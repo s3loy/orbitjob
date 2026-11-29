@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"orbitjob/internal/core/app/execution"
 )
 
 func (s *Store) Append(id Identity, records []Record) error {
@@ -70,7 +72,7 @@ func (s *Store) AppendBatch(id Identity, batchID string, records []Record) (resu
 	var raw int64
 	for _, r := range records {
 		if r.Kind == "event" {
-			r.Text = redactEvent(r.Text)
+			r.Text = execution.RedactDiagnostic(r.Text)
 		}
 		if r.ID == "" || len(r.ID) > 128 || len(r.Text) > MaxRecordBytes || r.Attempt < 0 {
 			return fmt.Errorf("invalid archive record")
@@ -300,7 +302,25 @@ func (s *Store) Complete(id Identity, outcome string, completed time.Time) error
 func (s *Store) Seal(id Identity) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.sealLocked(id.Key())
+}
+
+func (s *Store) sealWhenQuiet(id Identity) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	key := id.Key()
+	m := s.items[key]
+	if m == nil {
+		return ErrMissing
+	}
+	now := s.limits.Now()
+	if m.CompletedAt == nil || m.SealedAt != nil || now.Sub(*m.CompletedAt) < 30*time.Second || now.Sub(m.UpdatedAt) < 3*time.Second {
+		return nil
+	}
+	return s.sealLocked(key)
+}
+
+func (s *Store) sealLocked(key string) error {
 	old := s.items[key]
 	if old == nil {
 		return ErrMissing

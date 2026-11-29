@@ -22,6 +22,8 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: orbitjob-log-archive}
+      annotations:
+        orbitjob.io/log-tls-generation: {{ include "orbitjob.logTLSGeneration" . | quote }}
     spec:
       serviceAccountName: orbitjob-log-archive
       securityContext:
@@ -53,8 +55,9 @@ spec:
           ports:
             - {name: archive, containerPort: 8443}
             - {name: health, containerPort: 8083}
-          readinessProbe: {httpGet: {path: /readyz, port: health}, periodSeconds: 5}
-          livenessProbe: {httpGet: {path: /healthz, port: health}, periodSeconds: 15}
+          startupProbe: {httpGet: {path: /healthz, port: health}, periodSeconds: 5, timeoutSeconds: 3, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /readyz, port: health}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: health}, periodSeconds: 30, timeoutSeconds: 3, failureThreshold: 3}
           resources:
 {{ toYaml .Values.logs.resources | indent 12 }}
           volumeMounts:
@@ -92,17 +95,35 @@ subjects:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: orbitjob-log-archive, namespace: {{ $namespace }}}
+metadata:
+  name: orbitjob-log-archive
+  namespace: {{ $namespace }}
 rules:
-  - {apiGroups: ["workloads.orbitjob.io"], resources: ["jobruns"], verbs: ["get", "list"]}
-  - {apiGroups: ["batch"], resources: ["jobs"], verbs: ["get"]}
-  - {apiGroups: [""], resources: ["pods", "events"], verbs: ["get", "list"]}
+  - apiGroups: ["workloads.orbitjob.io"]
+    resources: ["jobruns"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: orbitjob-log-archive, namespace: {{ $namespace }}}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: orbitjob-log-archive}
+metadata:
+  name: orbitjob-log-archive
+  namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: orbitjob-log-archive
 subjects:
-  - {kind: ServiceAccount, name: orbitjob-log-archive, namespace: {{ $.Release.Namespace }}}
+  - kind: ServiceAccount
+    name: orbitjob-log-archive
+    namespace: {{ $.Release.Namespace }}
 {{- end }}
 {{- end }}

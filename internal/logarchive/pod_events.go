@@ -4,17 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func (o *Observer) observePod(ctx context.Context, pod corev1.Pod) error {
+func (o *Observer) observePod(ctx context.Context, pod *corev1.Pod) (Identity, error) {
+	if len(pod.Spec.Containers) != 1 || pod.Spec.Containers[0].Name != "task" {
+		return Identity{}, fmt.Errorf("%w: unexpected execution container", ErrInvalidSource)
+	}
 	id, source, ok := o.Store.Source(pod.Namespace, pod.Name, string(pod.UID), "task", 0)
 	var err error
 	if !ok {
 		id, source, err = o.ResolvePod(ctx, pod.Namespace, pod.Name, string(pod.UID), 0)
 		if err != nil {
-			return err
+			return id, err
 		}
 	}
 	command, _ := json.Marshal(pod.Spec.Containers[0].Command)
@@ -42,7 +46,7 @@ func (o *Observer) observePod(ctx context.Context, pod corev1.Pod) error {
 	events, err := o.Kube.CoreV1().Events(pod.Namespace).List(ctx, metav1.ListOptions{FieldSelector: "involvedObject.uid=" + string(pod.UID), Limit: 100})
 	if err != nil {
 		records = append(records, Record{ID: eventID(source.PodUID, "events-unavailable"), Kind: "event", Stage: "preparing", Attempt: source.Attempt, PodUID: source.PodUID, Text: "Kubernetes diagnostic events could not be read; independently observed Pod facts remain available."})
-		return o.Store.Append(id, records)
+		return id, o.Store.Append(id, records)
 	}
 	for _, ev := range events.Items {
 		at := ev.LastTimestamp.Time
@@ -54,5 +58,5 @@ func (o *Observer) observePod(ctx context.Context, pod corev1.Pod) error {
 	if events.Continue != "" {
 		records = append(records, Record{ID: eventID(source.PodUID, "event-limit"), Kind: "event", Stage: "preparing", Text: "Additional Kubernetes events were not observed because the bounded event page was exceeded."})
 	}
-	return o.Store.Append(id, records)
+	return id, o.Store.Append(id, records)
 }

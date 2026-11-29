@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"time"
 
@@ -28,26 +27,6 @@ type Observer struct {
 	Kube       kubernetes.Interface
 	Dynamic    dynamic.Interface
 	Namespaces map[string]string
-	runCursors map[string]string
-	podCursors map[string]string
-}
-
-func (o *Observer) Run(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	for {
-		pass, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if err := o.Tick(pass); err != nil {
-			observationErrors.Inc()
-			slog.WarnContext(ctx, "execution archive observation", "error", err)
-		}
-		cancel()
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }
 
 func (o *Observer) register(ctx context.Context, run *api.JobRun) (Identity, error) {
@@ -78,8 +57,23 @@ func (o *Observer) register(ctx context.Context, run *api.JobRun) (Identity, err
 		}
 		return id, err
 	}
+	records := runEvents(id, run, phase)
+	if phase == "Failed" && finished != nil && o.Kube != nil {
+		key := eventID(id.RunUID, "final-job-failure")
+		if o.Store.wantsFinalJobEvent(id, key) {
+			readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			row, err := o.readFinalJobEvent(readCtx, id, key)
+			cancel()
+			if err != nil {
+				observationFailure(ctx, "archive final Job observation", err)
+			}
+			if row != nil {
+				records = append(records, *row)
+			}
+		}
+	}
 	// ErrCapacity from Append means the omission was recorded in the control block.
-	if err = o.Store.Append(id, runEvents(id, run, phase)); err != nil && !errors.Is(err, ErrSealed) && (finished == nil || !errors.Is(err, ErrCapacity)) {
+	if err = o.Store.Append(id, records); err != nil && !errors.Is(err, ErrSealed) && (finished == nil || !errors.Is(err, ErrCapacity)) {
 		return id, err
 	}
 	if finished != nil {
@@ -87,32 +81,7 @@ func (o *Observer) register(ctx context.Context, run *api.JobRun) (Identity, err
 			return id, err
 		}
 	}
-	m, err := o.Store.Snapshot(id)
-	if err != nil {
-		return id, err
-	}
-	now := o.Store.limits.Now()
-	if m.CompletedAt != nil && m.SealedAt == nil && now.Sub(*m.CompletedAt) >= 30*time.Second && now.Sub(m.UpdatedAt) >= 3*time.Second {
-		if err = o.Store.Seal(id); err != nil {
-			return id, err
-		}
-		m, _ = o.Store.Snapshot(id)
-	}
-	if err = o.Repository.Sync(ctx, m); err != nil {
-		return id, err
-	}
-	requested, err := o.Repository.CleanupRequested(ctx, id)
-	if err != nil {
-		return id, err
-	}
-	if requested && m.SealedAt != nil && m.State != "deleted" {
-		if err = o.Store.Delete(id, true); err != nil {
-			return id, err
-		}
-		m, _ = o.Store.Snapshot(id)
-		err = o.Repository.Sync(ctx, m)
-	}
-	return id, err
+	return id, o.Store.sealWhenQuiet(id)
 }
 
 // ResolvePod verifies the complete live owner chain before persisting a source.
@@ -219,75 +188,6 @@ func (o *Observer) resolvePod(ctx context.Context, namespace, podName, podUID st
 		}
 	}
 	return id, source, o.Store.Bind(id, source)
-}
-
-func (o *Observer) Tick(ctx context.Context) error {
-	if o.runCursors == nil {
-		o.runCursors = map[string]string{}
-	}
-	if o.podCursors == nil {
-		o.podCursors = map[string]string{}
-	}
-	var failures []error
-	for namespace := range o.Namespaces {
-		if err := o.observeRuns(ctx, namespace); err != nil {
-			failures = append(failures, err)
-		}
-		pods, err := o.Kube.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: execution.LabelRunUID, Limit: 250, Continue: o.podCursors[namespace]})
-		if err != nil {
-			o.podCursors[namespace] = ""
-			failures = append(failures, err)
-			continue
-		}
-		o.podCursors[namespace] = pods.Continue
-		for _, pod := range pods.Items {
-			if err = o.observePod(ctx, pod); err != nil && err != ErrSealed {
-				slog.DebugContext(ctx, "archive Pod observation pending", "error", err)
-			}
-		}
-	}
-	_, err := o.Store.Sweep()
-	if err != nil {
-		failures = append(failures, err)
-	}
-	for _, tenant := range o.Namespaces {
-		if err = o.maintainDirectory(ctx, tenant); err != nil {
-			failures = append(failures, err)
-		}
-		if err = o.Repository.Reap(ctx, tenant); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	if err = o.Store.Reap(); err != nil {
-		failures = append(failures, err)
-	}
-	return errors.Join(failures...)
-}
-
-func (o *Observer) observeRuns(ctx context.Context, namespace string) error {
-	continuation := o.runCursors[namespace]
-	for page := 0; page < 20; page++ {
-		runs, err := o.Dynamic.Resource(runResource).Namespace(namespace).List(ctx, metav1.ListOptions{Limit: 25, Continue: continuation})
-		if err != nil {
-			o.runCursors[namespace] = ""
-			return err
-		}
-		for _, raw := range runs.Items {
-			var run api.JobRun
-			if err = runtime.DefaultUnstructuredConverter.FromUnstructured(raw.Object, &run); err != nil {
-				return err
-			}
-			if _, err = o.register(ctx, &run); err != nil {
-				slog.DebugContext(ctx, "archive execution registration pending", "error", err)
-			}
-		}
-		continuation = runs.GetContinue()
-		o.runCursors[namespace] = continuation
-		if continuation == "" {
-			return nil
-		}
-	}
-	return nil
 }
 
 func eventID(parts ...string) string {

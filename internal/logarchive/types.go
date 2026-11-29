@@ -123,8 +123,8 @@ type Manifest struct {
 
 type Query struct {
 	After   int64  `form:"after" binding:"min=0"`
-	Limit   int    `form:"limit" binding:"omitempty,min=1,max=1000"`
-	Attempt int    `form:"attempt" binding:"omitempty,min=1"`
+	Limit   int    `form:"limit" binding:"min=0,max=1000"`
+	Attempt int    `form:"attempt" binding:"min=0"`
 	Search  string `form:"search" binding:"max=256"`
 }
 
