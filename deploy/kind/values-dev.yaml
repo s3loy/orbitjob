@@ -11,6 +11,7 @@ global:
   imagePullPolicy: Never
 adminapi:
   console:
+    publicOrigin: http://localhost:18080
     allowInsecureLocalhost: true
 operator:
   # The bootstrap tenant owns the default namespace. Captured verbatim from the

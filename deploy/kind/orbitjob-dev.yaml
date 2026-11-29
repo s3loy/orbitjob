@@ -7,3 +7,17 @@ nodes:
     labels:
       orbitjob.io/runtime: "true"
       orbitjob.io/tasks: "true"
+    kubeadmConfigPatches:
+      - |
+        kind: KubeletConfiguration
+        apiVersion: kubelet.config.k8s.io/v1beta1
+        systemReserved:
+          cpu: 100m
+          memory: 256Mi
+        kubeReserved:
+          cpu: 100m
+          memory: 256Mi
+        evictionHard:
+          memory.available: "200Mi"
+        containerLogMaxSize: 10Mi
+        containerLogMaxFiles: 2

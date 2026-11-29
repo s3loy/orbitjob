@@ -6,6 +6,12 @@ image=$(sed -n 's/^  collectorImage: //p' "$root/charts/orbitjob/values.yaml")
 [[ $image =~ ^cr\.fluentbit\.io/fluent/fluent-bit:[a-zA-Z0-9.-]+@sha256:[a-f0-9]{64}$ ]] || {
   echo '[FAIL] collector image must be the explicit digest-pinned official image' >&2; exit 1;
 }
+if [[ -n ${ORBITJOB_REGISTRY_MIRRORS:-} ]]; then
+  mirror_image=$(python3 "$root/scripts/registry_mirrors.py" reference "$image")
+  if [[ $mirror_image != "$image" ]]; then
+    exec bash "$root/scripts/registry-mirror-kind.sh" pull "$cluster" "$image"
+  fi
+fi
 docker pull "$image"
 architecture=$(docker info --format '{{.Architecture}}')
 case "$architecture" in aarch64|arm64) architecture=arm64 ;; x86_64|amd64) architecture=amd64 ;; *) echo '[FAIL] unsupported local node architecture' >&2; exit 1 ;; esac

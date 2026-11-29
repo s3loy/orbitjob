@@ -5,6 +5,12 @@ set -euo pipefail
 for command in docker kind kubectl helm go nc; do
   command -v "$command" >/dev/null || { echo "[FAIL] missing $command" >&2; exit 1; }
 done
+postgres_image=postgres:17-alpine
+if [[ -n ${ORBITJOB_REGISTRY_MIRRORS:-} ]]; then
+  root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+  command -v python3 >/dev/null || { echo '[FAIL] python3 is required for registry mirrors' >&2; exit 1; }
+  postgres_image=$(python3 "$root/scripts/registry_mirrors.py" reference docker.io/library/postgres:17-alpine)
+fi
 read -r cpus memory < <(docker info --format '{{.NCPU}} {{.MemTotal}}')
 (( cpus >= 4 )) || { echo '[FAIL] assign at least 4 vCPU to Docker' >&2; exit 1; }
 (( memory >= 8589934592 )) || { echo '[FAIL] assign at least 8 GiB memory to Docker' >&2; exit 1; }
@@ -15,7 +21,7 @@ if [[ -n $node ]]; then
 else
   disk=$(docker run --rm --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges --memory 64m --pids-limit 32 \
-    postgres:17-alpine df -Pk / | awk 'NR==2 {print $4}')
+    "$postgres_image" df -Pk / | awk 'NR==2 {print $4}')
 fi
 [[ $disk =~ ^[0-9]+$ ]] && (( disk >= 41943040 )) || {
   echo '[FAIL] Docker filesystem needs at least 40 GiB free; inspect Docker storage settings' >&2

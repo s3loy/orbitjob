@@ -1,9 +1,12 @@
 # syntax=docker/dockerfile:1
 
+ARG ORBITJOB_GO_IMAGE=golang:1.27.4-alpine
+ARG ORBITJOB_NODE_IMAGE=node:26-alpine
+
 # ============================================================
 # Builder base: shared module cache
 # ============================================================
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS base
+FROM --platform=$BUILDPLATFORM $ORBITJOB_GO_IMAGE AS base
 ARG GOPROXY=https://goproxy.cn,direct
 ENV GOPROXY=$GOPROXY
 RUN apk add --no-cache git ca-certificates tzdata
@@ -14,7 +17,7 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 # ============================================================
 # Build stages
 # ============================================================
-FROM --platform=$BUILDPLATFORM node:26-alpine AS build-console
+FROM --platform=$BUILDPLATFORM $ORBITJOB_NODE_IMAGE AS build-console
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts
