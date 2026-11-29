@@ -5,6 +5,7 @@ const base = (process.env.SITE_BASE || '/orbitjob').replace(/\/$/, '');
 
 export default defineConfig({
   testDir: './tests',
+  forbidOnly: !!process.env.CI,
   fullyParallel: true,
   workers: 2,
   timeout: 40_000,

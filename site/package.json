@@ -26,5 +26,9 @@
   },
   "devDependencies": {
     "@playwright/test": "1.64.0"
+  },
+  "allowScripts": {
+    "fsevents": false,
+    "vue-demi": false
   }
 }

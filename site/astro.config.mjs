@@ -11,7 +11,27 @@ export default defineConfig({
   base,
   trailingSlash: 'always',
   // The API explorer's CSP requires bundled scripts to remain external.
-  vite: { build: { assetsInlineLimit: 0 } },
+  vite: {
+    build: { assetsInlineLimit: 0 },
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            output: {
+              // Split the API explorer's largest dependencies in the client build.
+              codeSplitting: {
+                groups: [
+                  { name: 'scalar-editor', test: /[/\\]node_modules[/\\]@(?:codemirror|lezer)[/\\]/, maxSize: 500_000 },
+                  { name: 'scalar-highlight', test: /[/\\]node_modules[/\\]@scalar[/\\]code-highlight[/\\]/, maxSize: 500_000 },
+                  { name: 'scalar-interface', test: /[/\\]node_modules[/\\](?:tailwind-merge|vue-sonner|@headlessui|@floating-ui|@scalar[/\\]highlight)[/\\]/, maxSize: 500_000 },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  },
   markdown: { processor: satteri({ hastPlugins: [translatedHeadingIDs] }) },
   integrations: [starlight({
     // Static hosts use one root 404.html for missing routes in both languages.

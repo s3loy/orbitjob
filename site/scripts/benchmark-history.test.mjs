@@ -95,7 +95,7 @@ fi
   await assertRejected('symlink-archive');
 });
 
-test('site assembly rejects extra files and non-regular benchmark entries', async t => {
+async function assemblyFixture(t) {
   const root = await fixture(t);
   const source = path.join(root, 'source');
   const dist = path.join(root, 'dist');
@@ -111,6 +111,11 @@ test('site assembly rejects extra files and non-regular benchmark entries', asyn
     env: { ...process.env, BENCHMARK_ARCHIVE: source },
     encoding: 'utf8',
   });
+  return { source, target, build };
+}
+
+test('site assembly rejects extra files and non-regular benchmark entries', async t => {
+  const { source, target, build } = await assemblyFixture(t);
 
   await writeFile(path.join(source, 'local-draft.txt'), 'private draft fixture\n');
   const extra = build();
@@ -133,4 +138,33 @@ test('site assembly rejects extra files and non-regular benchmark entries', asyn
   assert.deepEqual((await readdir(target)).sort(), ['data.js', 'index.html']);
   assert.equal(await readFile(path.join(target, 'data.js'), 'utf8'), 'benchmark data\n');
   assert.equal(await readFile(path.join(target, 'index.html'), 'utf8'), 'benchmark fixture\n');
+});
+
+test('site assembly repairs the known legacy download without changing archive source files', async t => {
+  const { source, target, build } = await assemblyFixture(t);
+  const before = '<script src="data.js"></script>\n<script id="main-script">\n';
+  const after = '\n          // Prepare data points for charts\n</script>\n';
+  const legacy = `          document.getElementById('dl-button').onclick = () => {
+            const dataUrl = 'data:,' + JSON.stringify(data, null, 2);
+            const a = document.createElement('a');
+            a.href = dataUrl;
+            a.download = 'benchmark_data.json';
+            a.click();
+          };`;
+  const index = path.join(source, 'index.html');
+  const data = Buffer.from('window.BENCHMARK_DATA = {"commit":"Fix #42 at 25% with 中文"}\n');
+  await writeFile(index, before + legacy + after);
+  await writeFile(path.join(source, 'data.js'), data);
+
+  const built = build();
+  assert.equal(built.status, 0, built.stderr);
+  const delivered = await readFile(path.join(target, 'index.html'), 'utf8');
+  assert(delivered.startsWith(before));
+  assert(delivered.endsWith(after));
+  const handler = delivered.slice(before.length, -after.length);
+  assert.match(handler, /URL\.createObjectURL\(new Blob\(\[JSON\.stringify\(data, null, 2\)\]/);
+  assert.match(handler, /a\.download = 'benchmark_data\.json'/);
+  assert.doesNotMatch(handler, /'data:,'/);
+  assert.equal(await readFile(index, 'utf8'), before + legacy + after);
+  assert.deepEqual(await readFile(path.join(target, 'data.js')), data);
 });
