@@ -7,11 +7,14 @@ import { guides } from './guide-sources.mjs';
 import { translationFile, validateTranslationBaseline, markdownParts } from './translation.mjs';
 import { loadChineseAPI, translateOpenAPI } from './localize.mjs';
 import { checkArtifactLinks } from './check-links.mjs';
+import { siteOrigin } from './site-config.mjs';
 
 const site = fileURLToPath(new URL('../', import.meta.url));
 const repo = path.resolve(site, '..');
 const dist = path.join(site, 'dist');
 const base = (process.env.SITE_BASE || '/orbitjob').replace(/\/$/, '');
+const englishExplorer = new URL(`${base}/api/`, siteOrigin);
+const chineseExplorer = new URL(`${base}/zh-cn/api/`, siteOrigin);
 async function files(directory) {
   return (await Promise.all((await readdir(directory, { withFileTypes: true })).map(entry => entry.isDirectory() ? files(path.join(directory, entry.name)) : path.join(directory, entry.name)))).flat();
 }
@@ -77,6 +80,12 @@ for (const locale of ['', 'zh-cn']) {
   for (const resource of ['scheduledjobs', 'jobruns', 'workflowjobs', 'workflowruns']) assert(output.includes(path.join(dist, locale, 'docs/reference/kubernetes', resource, 'index.html')), `CRD reference missing: ${locale} ${resource}`);
   assert(output.includes(path.join(dist, locale, 'docs/reference/helm-values/index.html')), `Helm reference missing: ${locale}`);
   const explorer = await readFile(path.join(dist, locale, 'api/index.html'), 'utf8');
+  const head = explorer.match(/<head\b[^>]*>([\s\S]*?)<\/head>/)?.[1] ?? '';
+  const canonical = locale ? chineseExplorer : englishExplorer;
+  assert(head.includes(`<link rel="canonical" href="${canonical}"`), `API explorer canonical URL must be ${canonical}`);
+  for (const [language, url] of [['en', englishExplorer], ['zh-CN', chineseExplorer], ['x-default', englishExplorer]]) {
+    assert(head.includes(`<link rel="alternate" hreflang="${language}" href="${url}"`), `API explorer ${canonical} is missing its ${language} alternate`);
+  }
   assert(/connect-src 'self'/.test(explorer.replaceAll('&#39;', "'")), 'API explorer must prohibit external connections');
   for (const script of explorer.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
     if (!script[1].includes('application/json') && script[2].trim()) assert(/\bsrc=/.test(script[1]), 'API explorer has an executable inline script blocked by its CSP');

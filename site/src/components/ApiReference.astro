@@ -8,6 +8,8 @@ import '@fontsource/geist/latin-400.css';
 import '@fontsource/geist/latin-500.css';
 const { base, zh, lang, prefix, link, t } = uiLocale(Astro.url.pathname);
 const catalog = zh ? catalogZh : catalogEn;
+const englishURL = new URL(`${base}/api/`, Astro.site);
+const chineseURL = new URL(`${base}/zh-cn/api/`, Astro.site);
 const tagSlug = (tag: string) => tag.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const tags = [...new Set(catalog.operations.map((operation) => operation.tag))];
 ---
@@ -18,6 +20,10 @@ const tags = [...new Set(catalog.operations.map((operation) => operation.tag))];
     <meta name="viewport" content="width=device-width" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
     <link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
+    <link rel="canonical" href={zh ? chineseURL : englishURL} />
+    <link rel="alternate" hreflang="en" href={englishURL} />
+    <link rel="alternate" hreflang="zh-CN" href={chineseURL} />
+    <link rel="alternate" hreflang="x-default" href={englishURL} />
     <meta name="description" content={t('Browse the HTTP API, schemas and request examples for the OrbitJob development version.', '查阅 OrbitJob 开发版本的 HTTP API、数据结构和请求示例。')} />
     <title>{t('Rich HTTP API reference — OrbitJob', 'HTTP API 浏览器 — OrbitJob')}</title>
   </head>
