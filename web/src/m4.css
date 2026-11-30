@@ -158,7 +158,9 @@
 .m4-task-detail code {
   overflow-wrap: anywhere;
 }
-main > form.function-editor {
+main > form.function-editor,
+main:has(> form.function-editor) > .page-heading {
+  width: 100%;
   max-width: 850px;
 }
 .function-editor-group {

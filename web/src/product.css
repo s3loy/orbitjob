@@ -761,8 +761,8 @@ main {
   margin: 0;
   min-width: 0;
 }
-main > form:has(> .workload-fieldset),
-main:has(> form > .workload-fieldset) > .page-heading {
+main > form:not(.function-editor):has(> .workload-fieldset),
+main:has(> form:not(.function-editor) > .workload-fieldset) > .page-heading {
   width: 100%;
   max-width: 1120px;
 }
