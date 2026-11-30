@@ -160,6 +160,7 @@ installation_docs=(
     docs/known-issues.md
     docs/loadtest-guide.md
     docs/local-deployment.md
+    docs/local-maintenance.md
     docs/operations/backup-and-recovery.md
     docs/operations/monitoring.md
     docs/operations/registry-mirrors.md
@@ -177,11 +178,21 @@ installation_docs=(
     docs/tasks/read-logs.md
     docs/tasks/trigger-and-observe.md
     docs/tutorials/first-job.md
+    docs/verification.md
 )
 for doc in "${installation_docs[@]}"; do
     mkdir -p -- "$bundle/$(dirname -- "$doc")"
     cp -- "$root/$doc" "$bundle/$doc"
 done
+
+# Keep links to repository-only material at the revision recorded in RELEASE.
+source_revision_url="https://github.com/s3loy/orbitjob/blob/$revision"
+sed \
+    -e "s|](status\.md)|]($source_revision_url/docs/status.md)|g" \
+    -e "s|](\.\./CONTRIBUTING\.md#|]($source_revision_url/CONTRIBUTING.md#|g" \
+    -e "s|](tasks/checks-and-slos\.md#|]($source_revision_url/docs/tasks/checks-and-slos.md#|g" \
+    "$root/docs/verification.md" > "$bundle/docs/verification.md"
+
 (
     cd -- "$root"
     for platform in "${platforms[@]}"; do
