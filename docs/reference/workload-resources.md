@@ -1,18 +1,17 @@
 # Workload resource reference
 
-OrbitJob uses `workloads.orbitjob.io/v1alpha1` resources. Application users
-normally author ScheduledJob and WorkflowJob definitions through the Console or
-typed definition API. Direct Kubernetes writers need explicit namespace RBAC and
-admission authorization. A schema-valid resource still needs successful
-reconciliation before it has an executable revision.
+OrbitJob's Kubernetes resources use `workloads.orbitjob.io/v1alpha1`. Use the
+Console or typed definition API to create ScheduledJob and WorkflowJob
+definitions. To apply them directly through Kubernetes, a writer needs
+namespace RBAC and admission authorization. After admission, the Operator
+must reconcile the definition before its revision can run.
 
 ## Definition creation and legacy resources
 
-The default typed definition API requires `executionPolicyVersion: 1` when
-creating a new ScheduledJob or WorkflowJob. Omitted version or `0` below
-explains the underlying CRD and existing legacy configuration; it is not a
-valid new-definition request through the default typed API. An explicitly
-enabled legacy adapter is a separate installation choice.
+When creating a ScheduledJob or WorkflowJob through the default typed API, set
+`executionPolicyVersion: 1`. The descriptions of version 0 and omitted versions
+below apply to existing definitions and the underlying CRD. Installations can
+enable the legacy adapter explicitly.
 
 ## ScheduledJob
 
@@ -23,7 +22,7 @@ enabled legacy adapter is a separate installation choice.
 | `retrySafe` | Required for version 1 when `jobTemplate.backoffLimit > 0` or `retryPolicy.maxAttempts > 1`. Declaring it does not make external effects idempotent. |
 | `suspend` | Stops automatic scheduling and rejects manual triggers; it does not cancel an execution already running. |
 | `concurrencyPolicy` | `Allow`, `Forbid` or `Replace`. Unknown executions can continue to hold a Forbid slot. |
-| `misfirePolicy` | `Skip`, `FireOnce` or `CatchUpBounded`; these control missed scheduling occurrences. |
+| `misfirePolicy` | `Skip`, `FireOnce` (default) or `CatchUpBounded`. Selects missed automatic occurrences when the current minute has no matching start. |
 | `timeoutSeconds` | Copied to the run and applied as `activeDeadlineSeconds` to each attempt's Kubernetes Job. It is not a total multi-attempt Run budget. |
 | `jobTemplate.image` | Required container image; registry access is an installation prerequisite. |
 | `jobTemplate.command`, `jobTemplate.args` | Literal argument arrays. A shell is used only when explicitly selected as the command. |
@@ -31,6 +30,17 @@ enabled legacy adapter is a separate installation choice.
 | `jobTemplate.resources` | CPU, memory and ephemeral-storage requests/limits supported by the execution policy. |
 | `retryPolicy.maxAttempts` | Total platform attempts, including the first. Effective omission is one attempt. |
 | `history.successfulRuns`, `history.failedRuns` | Retained terminal runs by outcome. Zero selects the platform default; it does not request unlimited history. |
+
+The Operator considers ScheduledJob cron matches within a one-hour lookback
+window by default. A match in the current UTC minute takes precedence and is
+the only candidate for that tick. Otherwise `Skip` selects none, `FireOnce`
+selects the latest match, and `CatchUpBounded` selects the most recent matches
+up to the limit, in chronological order. The installed Operator defaults to
+one catch-up occurrence per ScheduledJob per tick. The scheduler implementation
+caps the lookback and catch-up limits at 24 hours and 100 occurrences.
+Candidates must belong to the active revision's lifetime and still pass
+concurrency and other admission checks. For an example, see
+[generate a schedule](../tasks/manage-jobs.md#generate-a-schedule).
 
 Version 1 normalizes all three resource dimensions. The current standard profile
 uses these values:

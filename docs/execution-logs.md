@@ -1,15 +1,24 @@
 # Execution logs
 
-The execution archive retains bounded lifecycle events and container
-stdout/stderr across Attempts independently of Pod retention. The Console's
-**Execution logs** panel provides attempt/stage filters, search, follow, copy
-and download. [Read logs](tasks/read-logs.md) covers the workload-user procedure.
-This page covers installation capacity, collection and recovery.
+The archive keeps lifecycle events and container stdout/stderr after workload
+Pods disappear, up to the configured retention and size limits. To find an
+Attempt's output, filter by stage, or follow and download logs in the Console,
+see [Read logs](tasks/read-logs.md). The sections below cover sizing,
+collection, and recovery for installation administrators.
 
-Command evidence records the reviewed image/argv, emitted output and observed
-exit code or signal. Shell commands executed inside the container appear only
-when the workload prints or traces them. Treat retained output as sensitive.
-Log availability is separate from the Run's confirmed business outcome.
+For a command, the archive records the reviewed image and argument vector,
+the output it receives, and the observed exit code or signal. Commands run
+inside a shell appear only if the workload prints or traces them. Treat
+retained output as sensitive. Use the Run's recorded outcome to determine
+whether execution succeeded.
+
+Before sealing a failed Run's archive, the observer can record the last
+Attempt's final Kubernetes Job failure. It resolves that Attempt in the
+ledger and verifies the Job UID, JobRun controller and pinned revision. The
+archive keeps the final condition's reason as an exit-stage event alongside
+the container's exit. This requires observing the original Job before its
+removal. The archive uses its usual capacity and retention limits for the
+additional event.
 
 ## Installation and capacity
 
@@ -18,6 +27,10 @@ The chart enables a Fluent Bit node collector and one
 UIDs and the pinned ledger Attempt before binding a source. It writes gzip
 segments, bounded manifests and lifecycle events to a dedicated PVC.
 PostgreSQL stores the tenant-scoped identity directory and cleanup requests.
+The archive watches JobRuns and execution Pods in the configured workload
+namespaces. The chart grants these watches through a Role in each namespace.
+On restart, the archive restores pending directory updates from the manifests
+on the PVC.
 
 The archive uses the trusted Runtime DB login. Admin uses its separate Admin
 login for directory reads and audited cleanup requests, plus internal reader
@@ -29,8 +42,10 @@ installation and its tool and resource prerequisites. Database PVC migration
 requires a separate installation-specific plan; archive capacity settings do
 not provide that procedure. Follow [backup and recovery](operations/backup-and-recovery.md)
 before changing retained database, archive or collector storage.
-The default archive PVC is 10 GiB. Review `logs` values before installing;
-filesystem capacity does not increase automatically with a larger host disk.
+The default archive PVC is 10 GiB. Review `logs` values before installing.
+For an existing archive, use the [storage preflight](operations/upgrading.md#check-archive-storage-before-upgrade)
+before changing a claim template or planning a PVC expansion. Check the actual
+mounted filesystem separately from the host disk.
 
 | Budget | Default and behavior |
 |---|---|
@@ -146,9 +161,11 @@ The Run's confirmed success, failure or cancellation remains authoritative when
 output is missing. The archive can return only output it collected.
 
 **Delete retained logs** requires independent `instance:DeleteLogs` or
-`function:DeleteLogs`. It commits an audited cleanup request and can remove a
-terminal archive during protection. The receipt confirms a request, not immediate
-deletion. Cleanup leaves the execution summary.
+`function:DeleteLogs`. It requests cleanup of all retained output for a
+completed execution across every Attempt, including during the protection
+period. HTTP 202 with `{"state":"requested"}` confirms that the request and
+audit event were recorded. Cleanup runs asynchronously and preserves the
+execution summary.
 
 ## API and permissions
 
@@ -168,18 +185,33 @@ export. It authorizes the persisted Function parent/group with
 `function:ReadLogs` or `function:DeleteLogs`. Tenant isolation and explicit
 Deny apply throughout. Browser callers provide no Pod or namespace locator.
 
-Queries support `after`, `limit` (maximum 1,000), a positive `attempt` and
-`search` (maximum 256 characters). The default page limit is 500. Follow resumes
-from the last cursor and searches only retained evidence. Responses include
+Reads and downloads accept `after`, `limit`, `attempt` and `search`. These
+parameters apply to retrieval. Set `limit` to a value from 1 to 1,000, or
+omit it or pass `0` for the default of 500. Set `attempt` to a positive
+number for one Attempt, or omit it or pass `0` for all Attempts. To fetch the
+next page, pass the returned `next` cursor as `after`. Search accepts up to
+256 Unicode code points and covers retained records only. Responses include
 collection state, gaps, output/retained/limit bytes and protection expiry.
 Downloads include omissions, collection-state changes and an explicit end marker.
 A partial transfer is not a complete export even when initial headers succeeded.
+
+In the Console, **Follow output** polls from the last successful cursor. A read error
+clears the loaded records and resets the cursor. When Follow reconnects, it
+reads from the beginning of the selected query. **Copy loaded output** copies
+the records currently loaded. **Copy filtered output** uses the current
+stage, Attempt and search and copies the loaded records in that selection.
+**Download logs** fetches the retained archive again without the panel's filters.
+**Download filtered logs** associates each exported record with its sequence
+and timestamp for comparison with the Console.
 
 The separate `/attempts/{attempt}/logs` route reads a bounded snapshot from
 retained Kubernetes resources, with a five-second deadline, at most 500 tail
 lines and 65,536 bytes. `attempt` means the ledger Attempt number. It verifies
 immutable ownership and has no durable retention promise; Kubernetes garbage
 collection can make it unavailable.
+For a retained Job with a verified final failure condition, `reason` includes
+its Kubernetes failure reason even when `state` is `ready` and the snapshot
+contains container output.
 
 Archive reads carry caller cancellation and a five-second work budget including
 queueing. Each archive process allows four concurrent reads and two per tenant.
@@ -206,11 +238,19 @@ unreferenced-file cleanup and continue to consume capacity.
 Inspect `orbitjob_archive_corruption_total` and preserve the affected directory.
 Do not delete its evidence or manufacture an empty manifest to clear the error.
 Validate a coordinated backup in an isolated environment before replacement.
-With Go 1.27.4 or later from the matching source checkout, inspect a stopped
-archive or a consistent isolated volume copy:
+With Go 1.27.4 or later, run the inspection in a terminal from the matching source checkout.
+Enter the directory of a stopped archive or a consistent isolated volume copy.
 
-```sh
-go run ./internal/logarchive/inspectcmd --directory /path/to/archive-copy --timeout 1m
+```bash
+bash -e <<'BASH'
+IFS= read -r -p 'Stopped archive or isolated copy directory: ' archive_dir </dev/tty
+if [[ ! -d "$archive_dir" || ! -r "$archive_dir" || ! -x "$archive_dir" ]]; then
+  printf '%s\n' 'Enter the path to an accessible archive directory.' >&2
+  exit 1
+fi
+
+go run ./internal/logarchive/inspectcmd --directory "$archive_dir" --timeout 1m
+BASH
 ```
 
 The command prints JSON containing archive hashes and integrity findings,

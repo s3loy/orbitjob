@@ -63,3 +63,29 @@ for (const [query, route] of [
     await expect(page).toHaveURL(new RegExp(`/docs/${route}/`));
   });
 }
+
+for (const [locale, query, route] of [
+  ['', 'workflow pending', 'operations/troubleshooting/#a-workflow-stays-pending'],
+  ['', 'run accepted but missing', 'tasks/trigger-and-observe/#follow-the-accepted-request'],
+  ['zh-cn/', '镜像拉取失败', 'operations/troubleshooting/#pods-cannot-pull-or-start-their-image'],
+  ['zh-cn/', '触发后找不到运行', 'tasks/trigger-and-observe/#follow-the-accepted-request'],
+]) {
+  test(`search for ${query} leads to its procedure`, async ({ page }) => {
+    const label = locale ? '搜索' : 'Search';
+    await page.goto(`${base}/${locale}`);
+    await page.getByRole('button', { name: label, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: label });
+    const input = dialog.getByRole('textbox');
+    await input.fill(query);
+    const guides = dialog.getByRole('region', { name: locale ? '任务指南' : 'Task guides' });
+    const link = guides.getByRole('link');
+    await expect(link).toHaveAttribute('href', `${base}/${locale}docs/${route}`);
+    await input.fill('unrelated-query');
+    await expect(guides).toBeHidden();
+    await input.fill(query);
+    await link.click();
+    const target = `${base}/${locale}docs/${route}`;
+    await expect(page).toHaveURL(url => url.pathname + url.hash === target);
+    await expect(page.locator(`[id="${route.split('#')[1]}"]`).first()).toBeVisible();
+  });
+}

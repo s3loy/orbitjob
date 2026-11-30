@@ -1,14 +1,10 @@
-# Contribution guide
+# Contribute to OrbitJob
 
-Discuss major features or interface changes with the maintainer first, describing
-the problem scope, edge cases and verification plan. An Issue or PR can carry
-that discussion when an external contribution needs review.
-
-Issues and pull requests use a small multi-axis taxonomy: `kind/*` describes
-the work, `area/*` identifies the affected subsystem, and `priority/*` records
-maintainer scheduling. Pull requests receive objective `area/*` labels from
-their changed paths. Priority, security impact, release-note eligibility, and
-breaking changes are always classified by a maintainer.
+Set up the tools you need and run the checks that apply to your change.
+Submit external contributions as pull requests against `dev`. Discuss changes
+to public interfaces, execution behavior or installation requirements with a
+maintainer before implementing them. Describe the affected users, compatibility
+constraints and how you intend to verify the change.
 
 ## Development environment
 
@@ -18,54 +14,48 @@ breaking changes are always classified by a maintainer.
 - Helm, kind and kubectl for chart or Kubernetes changes. The [Load Test workflow](.github/workflows/loadtest.yml) records its Helm/kind pins; [the local guide](docs/local-deployment.md) explains prerequisites and side effects.
 
 ```bash
-git clone https://github.com/s3loy/orbitjob.git
+git clone --branch dev https://github.com/s3loy/orbitjob.git
 cd orbitjob
 go mod download
 ```
 
 ## Branch strategy
 
-Use `dev` as the shared development branch. Routine maintainer work does not
-require a separate topic branch or self-authored PR.
-`main` remains the release branch. Publication and promotion to `main` are
-separate maintainer actions after the applicable quality gates pass.
+Use `dev` as the shared development branch and the target for contributions.
+External contributors can use a topic branch with a short kebab-case name.
+Maintainers promote changes from `dev` to `main` after review and the
+applicable checks. Release image publication has its own verification.
 
-External contributions may still use a topic branch and PR targeting `dev`.
-Use a short kebab-case branch name when isolation is explicitly needed.
-Pushes, merges and releases require separate maintainer authorization. Preserve
-existing uncommitted changes when switching branches or integrating work.
+Pull requests receive `area/*` labels based on changed paths. Maintainers
+classify `kind/*` and `priority/*` and review security, breaking changes and
+release-note eligibility. See the [workflow guide](docs/ci.md) for the checks
+associated with a pull request.
 
 ## Code conventions
 
-Dependency direction:
+Keep the core packages independent of Admin and Operator adapters. Admin HTTP
+handlers call Admin use cases, which can use core domain types. Both Admin
+and core use platform packages.
 
-```text
-platform <- core
-platform <- admin
-core does not import admin
-admin/http -> admin/app -> core/domain
-```
-
-Check production imports with:
+To check imports from core, run:
 
 ```bash
 go list -f '{{.ImportPath}} -> {{join .Imports " "}}' ./internal/core/... \
   | grep -E 'orbitjob/internal/(admin|operator)'
 ```
 
-No matches are expected; grep exits 1 when the output is empty.
+Expect no matches. In that case `grep` exits 1.
 
+Keep HTTP request and response types in the adapter. Pass `context.Context`
+as the first argument for operations that use it. Prefer the standard library
+and existing implementations before adding dependencies.
 
-Submitted code must:
-
-- Use context-first APIs, with external dependencies injected through function variables
-- Keep the domain layer free of HTTP types and admin DTOs
-- Prefer the standard library for new dependencies, then reuse existing ones
-- Use the unified error structure `{error:{code,message,field}}` in the Admin API
-- Put writes in transactions; batch claims use `FOR UPDATE SKIP LOCKED`
-- Use the `version` optimistic lock for concurrent updates
-- Add metrics, structured logging or trace hooks to new code paths
-- Implement authentication, input validation and permission checks with the feature
+For a new Admin operation, validate input and enforce authentication and
+permissions in the same change. Use the API error envelope
+`{error:{code,message,field}}`. Protect related writes in one transaction,
+check the resource's `version` when updating concurrently and use
+`FOR UPDATE SKIP LOCKED` for competing batch claims. Add diagnostics where
+an operator needs to tell whether the operation ran and why it failed.
 
 ## Database migrations
 
@@ -102,97 +92,108 @@ rolling upgrade alone does not implement that boundary. See
 
 ## Testing
 
-Test tiers, inside out:
-
-1. Domain unit tests: pure logic
-2. Use-case tests: mock external dependencies
-3. Handler tests: `httptest`
-4. Repository tests: `go-sqlmock`
-5. Integration tests: real PostgreSQL, `//go:build integration`
-6. Deployment verification: Helm or kind
-
-Business logic and repository packages under
-`internal/{core,admin}/{domain,app,store}` must meet a 60%
-statement-coverage merge bar. Infrastructure, adapters, commands and operator
-packages have no numeric gate. Declaration-only packages with no executable
-statements are documented and validated in `scripts/coverage-baseline.txt`;
-they are reported but have no meaningful percentage. Before submitting, run:
+Run the backend checks before submitting a Go change:
 
 ```bash
 make check
 make test-cover-check
 ```
 
-Changes touching the database, repositories, migrations, bootstrap or RLS also require:
+Coverage is measured per package under
+`internal/{core,admin}/{domain,app,store}`. Each gated package must reach
+60% statement coverage. Declaration-only packages listed in
+`scripts/coverage-baseline.txt` have no executable statements. Use domain
+tests for business rules, `httptest` for HTTP behavior and PostgreSQL
+integration tests for queries, migrations and role boundaries.
 
-```bash
-TEST_DATABASE_DSN='postgres://...' make integration
-```
+For database, repository, migration, bootstrap or RLS changes, set
+`TEST_DATABASE_DSN` to a [disposable PostgreSQL server](docs/local-deployment.md#isolated-postgresql-checks)
+and run `make integration`. The target requires the DSN and runs packages
+serially without cached results.
 
-The integration target refuses an empty DSN and runs the shared-database packages
-serially without cached results. Calling tagged Go tests directly without a DSN
-can still skip individual tests; that is not integration evidence.
+For Helm or Kubernetes changes, run `make kind-verify`. It includes
+`make helm-check` to render and validate the chart. The lifecycle check changes
+the database and Helm release in the selected kind cluster. Use a
+[disposable cluster and kubeconfig](docs/local-deployment.md#isolated-installation-and-console-checks).
+Report the checkout and the install or upgrade you exercised.
 
-Changes touching Helm or Kubernetes require:
-
-```bash
-make helm-check
-make kind-verify
-```
-
-`kind-verify` creates or reuses `orbitjob-verify` (overridable with
-`KIND_CLUSTER_NAME`), switches kubeconfig context, and modifies its database
-and Helm release. It exercises upgrade, failing migration, uninstall and
-reinstall paths, so use a disposable cluster. A cluster created by the script
-is removed on success and retained on failure; an existing cluster is retained.
-State in the PR whether it actually ran and against which checkout. Helm
-rendering and local tests do not prove a real installation or upgrade passed.
+Local Kubernetes checks reuse the long-lived `orbitjob-dev` cluster. Do not
+create a kind cluster per task or worktree. If a check needs an isolated
+installation, use a fixed-name verification cluster and delete it afterwards;
+`make kind-clean-stale` lists stale `orbitjob-*` clusters without deleting them.
 
 ### Frontend checks
 
-For `web/` changes, run `npm ci`, `npm run check`, `npm run format:check` and
-`npm run test:browser` in that directory. Package scripts and the lockfile own
-the frontend toolchain. See [frontend development](docs/local-deployment.md#change-check-and-redeploy)
-for the browser install and API proxy. Generated declarations follow
-`api/openapi.yaml`; `npm run generate` updates them and `types:check` detects
-drift. Demo/mocked HTTP browser evidence does not replace installed-cluster
-execution checks. Keep Go gates as well for API, routing or repository changes.
-The nested `web/go.mod` excludes npm dependencies from root Go package discovery.
-The real-cluster suite is prepared and run by `scripts/console-installed.py`, as documented in
-[installed Console verification](docs/local-deployment.md#isolated-installation-and-console-checks).
-It uses an explicit disposable kind kubeconfig and private credential file;
-traces/video are disabled to keep Authorization out of test recordings.
+Run the Console checks from the repository root:
+
+```bash
+npm --prefix web ci
+npm --prefix web run check
+npm --prefix web run format:check
+npm --prefix web exec -- playwright install chromium
+npm --prefix web run test:browser
+```
+
+Use a Node.js version supported by [web/package.json](web/package.json).
+The browser suite uses fixtures and mocked HTTP. Use the
+[installed Console suite](docs/local-deployment.md#isolated-installation-and-console-checks)
+for a change that needs real API and Kubernetes execution. Run the Go
+checks too when a change crosses the HTTP boundary. If the API contract
+changed, regenerate the frontend declarations with
+`npm --prefix web run generate`.
 
 ### Benchmarks
 
-`make bench` measures the ledger's pure hot paths: occurrence-key derivation, run phase transitions, check/probe-config normalization, Kubernetes Job rendering, terminal-outcome-to-SLI derivation, and leader election/locking. These are in-process functions with no database or cluster dependency. The target covers only packages listed in `BENCH_PACKAGES` in the Makefile and skips test suites; `make test` owns verification. Runtime depends on the host and benchmark inputs.
+Run `make bench` to measure Go code paths such as occurrence-key derivation,
+Job rendering and SLI calculations. Make runs the packages in
+`BENCH_PACKAGES`, skips ordinary tests and writes `bench.txt` after a
+successful run with numeric measurements. Use
+[cluster load testing](docs/loadtest-guide.md) for end-to-end measurements.
 
-The run publishes `bench.txt` only after the benchmark process succeeds and
-emits a numeric measurement. Producer failures, empty runs and stale artifacts
-cannot count as a baseline. The Benchmark workflow stores a baseline on pushes
-to `main` and compares PRs targeting `main` when a baseline exists; a PR to
-`dev` does not receive that comparison automatically.
+To reproduce a result from the Benchmark history, open the data point and
+copy its full commit SHA. Read the Benchmark workflow and Go version at that
+commit. For example, this archived result used Go 1.27.1:
 
-`make bench-etcd-memory` reruns the election benchmarks at higher count for benchstat-style comparisons. `make bench-etcd` does the same against a live etcd and needs `ETCD_ENDPOINTS` (default `localhost:2379`).
+```bash
+git clone https://github.com/s3loy/orbitjob.git orbitjob-benchmark && (
+  cd orbitjob-benchmark &&
+  git switch --detach 4a11d9112640b0712f4b2fddd837fda78b83ba78 &&
+  GOTOOLCHAIN=go1.27.1 go version &&
+  GOTOOLCHAIN=go1.27.1 make bench
+)
+```
 
-A change to a performance-sensitive path must include a benchmark alongside it:
-table-driven over representative inputs, with `b.ReportAllocs`. State which
-dependency costs it excludes. The current `make bench` target does not measure
-database queries, a deployed cluster or end-to-end throughput.
+Start in a directory without an `orbitjob-benchmark` checkout. Inspect
+`orbitjob-benchmark/bench.txt` after Go completes. On older commits, check
+the process output too: the older Make target can leave output from a failed
+benchmark. Match benchmark names, inputs and units when comparing results.
+For a code-level comparison, run both revisions with the same Go version,
+CPU, operating system and benchmark settings. GitHub runner hardware can
+vary between historical measurements.
+
+Use `make bench-etcd-memory` to repeat the in-memory election benchmarks.
+Use `make bench-etcd` with a reachable, dedicated etcd endpoint selected by
+`ETCD_ENDPOINTS` (default `localhost:2379`). When adding a performance
+benchmark, use representative inputs, call `b.ReportAllocs` and state
+which external dependency costs the benchmark excludes.
 
 ## Local hooks
 
-Commits are gated locally by [pre-commit](https://pre-commit.com) hooks that run CI's fast checks scoped to what you stage. One-time setup:
+Once installed, [pre-commit](https://pre-commit.com) hooks run local commit
+checks selected by what you stage. On macOS with Homebrew, install the tools
+and hooks once.
 
 ```bash
-pip3 install pre-commit
-brew install ggshield
+brew install pre-commit ggshield
 ggshield auth login
 make hooks
 ```
 
-On macOS, Homebrew is the supported `ggshield` installation path; other
-platforms can use an installation method from the GitGuardian documentation.
+On other systems, install `pre-commit` through the system package manager,
+`pipx` or a Python virtual environment. For externally managed Python
+installations, use one of those methods to keep system Python packages intact.
+Follow the GitGuardian installation instructions for `ggshield` and make both
+commands available on `PATH` before authenticating and installing the hooks.
 `ggshield auth login` stores a personal access token in the developer's local
 GitGuardian configuration. Never put that token in this repository or an env
 file under version control.
@@ -219,27 +220,16 @@ commit again.
 | chart-gate | `charts/` staged | `make helm-check` fails |
 | commit-msg | every commit | subject is empty, longer than 72 characters, or a `WIP` marker |
 
-The heavyweight suites stay in CI — lint, unit/race/coverage, the integration suites, benchmark comparison, image builds; the pipeline map is `docs/ci.md`. Run `make check` before pushing rather than expecting the hooks to run every check.
-
-A maintainer may authorize a hook bypass for a documented emergency, such as a
-release cherry-pick out of a broken tree or a failure in the hook itself. Agents
-must report the failure and must not infer that exception from permission to
-commit. Preserve Git signing and hooks unless the maintainer explicitly directs
-the specific exception; document any authorized bypass in the commit or PR.
+Run `make check` separately. Hooks select staged changes and some checks also
+read package dependencies, OpenAPI inputs or chart files. Discuss a failing hook
+with a maintainer before attempting an exception.
 
 ## CI
 
-The pipeline map — which workflow runs when, what each one proves, and where
-artifacts land — is `docs/ci.md`. On PRs into `dev`: unit/race/coverage, the
-integration suites, lint, govulncheck, dependency review, and a build of the
-configured component images for both release platforms (no push), plus the
-Console type, lint, format, unit, browser and build checks. Release and
-pre-release publication additionally require the shared verification workflow
-on the exact source revision, including disposable installation and complete
-real Console execution. The Makefile
-and release workflows define the component list. Benchmark comparison runs on
-PRs into `main`. Load tests are manually dispatched advisory operator evidence,
-never a required merge check.
+Use the [workflow guide](docs/ci.md) to find the failing job, a local equivalent
+or the artifacts for an Actions run. The pull request gate includes the Console
+checks and image builds for both release architectures. Releases also verify a
+disposable installation and run the installed Console suite.
 
 ## OpenAPI
 
@@ -254,40 +244,19 @@ Runtime documentation is at `GET /openapi.json`. If handler behavior temporarily
 
 ## Documentation
 
-Maintain the complete English topic affected by a behavior change. Check prose,
-commands, prerequisites, permissions and failure handling against the owning
-implementation. README introduces the project; [USAGE](USAGE.md) indexes tasks.
-Topic sources live under `docs/`, with security policy in `SECURITY.md`.
+Update the guide someone needs to use the changed behavior. Check its commands,
+prerequisites, permissions and expected results against the implementation.
+Keep README focused on getting to the project and [USAGE](USAGE.md) focused on
+finding tasks. The [documentation guide](docs/project-site.md) explains how
+to register a topic, update generated references, check links and test the site.
 
-The site maps explicit topic sources to structured routes. Follow the
-[documentation workflow](docs/project-site.md) for topic registration, source
-links, generated HTTP reference and browser checks. Run:
-
-```bash
-make openapi-check
-npm --prefix site run build
-npm --prefix site run test:browser
-```
-
-Use the production artifact for reading and navigation checks. Execute affected
-installation, API or recovery procedures separately in the appropriate isolated
-environment; a successful site build does not establish operational correctness.
-Update the distributed workload-assistant package when its references change.
-
-Public procedures must work from the distributed source tree without internal
-plans, decision records or raw logs. Write documentation and comments in English.
-Maintain reviewed Chinese counterparts under `site/i18n/zh-CN/topics/` and the
-current API dictionary alongside English changes. Check semantic equivalence
-before updating the translation review baseline; hashes do not perform review.
-
-The README does not record the version roadmap. Requirements and current
-implementation/verification records retain their separate purposes.
+Before publication, review the Chinese counterpart and API descriptions
+against the English source. Record review hashes after checking the actual
+meaning. Run the documentation checks and execute changed operational
+examples in the environment they describe. Regenerate the distributed
+workload-assistant package when its inputs change.
 
 ## Commit format
-
-Agents create local commits only when the maintainer explicitly requests them;
-ordinary edits remain uncommitted. A commit request includes the necessary
-staging within that scope, but does not authorize pushing or publication.
 
 Conventional Commits:
 

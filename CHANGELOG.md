@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-11-18
+These changes are planned for `v0.3.0`.
 
 See [project status](docs/status.md) for
 implementation scope and [verification](docs/verification.md) for test results.
@@ -30,9 +30,9 @@ implementation scope and [verification](docs/verification.md) for test results.
   routes, localized navigation and search, and same-page language switching.
   Keep commands and contract data consistent and reject unreviewed input changes.
 - Release and pre-release publication require backend, PostgreSQL, vulnerability,
-  Console and installed-cluster verification against the selected source revision.
-  Formal releases and manual GitHub Pages deployments also require the shared,
-  read-only documentation checks.
+  Console, documentation and installed-cluster verification against the selected
+  source revision. Formal releases also verify the historical benchmark archive
+  and an upgrade from the published v0.2.1 release.
 - Support Cloudflare Pages Git builds for production from `main` and previews
   from `dev`. Keep GitHub Pages deployment available on demand. Both sites
   include the available benchmark history at build time.
@@ -80,8 +80,8 @@ implementation scope and [verification](docs/verification.md) for test results.
   independently selected authorized workspace.
 - Publish the admission image in pre-releases and restrict webhook matching to
   the installation's mapped execution namespaces.
-- Generate pre-release installation instructions with required configuration,
-  matching source guides and explicit tags for all seven component images.
+- Publish pre-release images under attempt-specific tags and record all seven
+  image digests with installation instructions for the matching source revision.
 - Authorize the dedicated kind fixture writer before installed Console checks,
   with cluster, context and administrator identity guards.
 - Document the v0.2.1 drain and restore path using its available interfaces,

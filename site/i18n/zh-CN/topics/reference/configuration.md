@@ -1,6 +1,6 @@
 # 配置参考
 
-使用 Chart values 和安装 Secret 配置安装环境。进程环境变量适用于源码开发以及在 Chart 外运行的组件。更改环境文件或 Secret 不会更新已运行的进程，也不会轮换 PostgreSQL 角色密码。
+使用 Helm 安装时，通过 Chart 配置值和安装用的 Secret 配置各组件。在 Helm 之外直接运行组件，或核对 Chart 传给组件的配置时，请查阅下列环境变量。各进程在启动时读取配置。轮换数据库密码时，须同时更新 PostgreSQL 角色密码和客户端使用的凭据。
 
 ## Chart 配置
 
@@ -10,17 +10,27 @@
 | --- | --- |
 | 镜像 | 使用一个 `global.imageTag` 指定从同一修订版本构建的镜像。为仓库镜像或本地加载的镜像设置拉取策略。 |
 | 数据库 | 提供由 `cmd/configure` 准备的安装 Secret；PostgreSQL 独立于此 Chart 运行。参见[数据库配置](../database-setup.md)。 |
-| 工作区 | `operator.namespaceTenants` 将 Kubernetes 命名空间映射到租户 ID。应准备对应的命名空间 RBAC；仅有数据库租户行不会授予命名空间访问权限。 |
+| 工作区 | `operator.namespaceTenants` 将 Kubernetes 命名空间映射到工作区 ID。遵循[命名空间分配流程](../setup/installation.md#add-an-execution-namespace-for-another-workspace)，保留当前映射并核对渲染后的 RoleBinding。 |
 | Console 访问 | `adminapi.service` 选择暴露方式。`adminapi.ingress` 使用已有控制器，并可选用已有 TLS Secret。配置精确的外部 Console origin。 |
 | 运行时日志 | 归档存储、采集器暂存限制、内部 TLS 和网络策略需要按安装环境准备。参见[执行日志](../execution-logs.md)。 |
 | 资源 | 组件资源请求和限制独立于工作负载容器所接受的资源配置。 |
 
-安装前先渲染：
+在终端中从仓库根目录运行以下命令，并按提示输入已准备的 values 文件路径。渲染结果可能包含 TLS 私钥，命令会将其保存到仅当前用户可读写的文件。
 
 ```bash
-helm lint ./charts/orbitjob -f /path/to/installation-values.yaml
+bash -e <<'BASH'
+IFS= read -r -p 'Installation values file: ' values_file </dev/tty
+if [[ ! -f "$values_file" || ! -r "$values_file" ]]; then
+  printf '%s\n' 'Enter the path to a readable values file.' >&2
+  exit 1
+fi
+
+helm lint ./charts/orbitjob -f "$values_file"
+rendered_manifest=$(mktemp "${TMPDIR:-/tmp}/orbitjob-rendered.XXXXXXXX")
 helm template orbitjob ./charts/orbitjob \
-  --namespace orbitjob-system -f /path/to/installation-values.yaml
+  --namespace orbitjob-system -f "$values_file" > "$rendered_manifest"
+printf 'Rendered manifests: %s\n' "$rendered_manifest"
+BASH
 ```
 
 渲染不能证明 Secret 可用、存储已分配、网络策略已执行或数据库已连通。相应检查参见[安装流程](../setup/installation.md)。
@@ -37,7 +47,7 @@ helm template orbitjob ./charts/orbitjob \
 | 日志归档 | 必须提供 `RUNTIME_DSN` |
 | 迁移器 | `MIGRATION_MODE=owner-init` 使用所有者初始化输入；`migrate` 需要 `MIGRATOR_DSN`。角色和校验和输入通道约束参见数据库指南。 |
 
-相应实现在各[命令入口](../../cmd/)和[数据库配置解析器](../../internal/platform/config/)中。环境变量示例位于 [deploy/env](../../deploy/env/)。
+在 Helm 之外运行组件时，可以从[环境变量示例](../../deploy/env/)开始配置。[数据库配置解析器](../../internal/platform/config/)按上表选择角色和 DSN。
 
 ## API 与浏览器设置
 
@@ -46,13 +56,21 @@ helm template orbitjob ./charts/orbitjob \
 | `PORT` | Admin HTTP 端口；为空时默认为 `8080`。 |
 | `CONSOLE_PUBLIC_ORIGIN` | 精确的浏览器 origin，包含非默认端口；生产会话应使用 HTTPS。代理头不会重新定义该值。 |
 | `CONSOLE_ALLOW_INSECURE_LOCALHOST` | 显式允许本地开发使用 HTTP 回环会话；不允许公开 HTTP origin。 |
+| `CONSOLE_RECOVERY_CONTACT` | 未登录状态下的密码恢复页面可选的公开 HTTPS 支持页面或单个 `mailto:` 地址。Helm 从 `adminapi.console.recoveryContact` 设置该值。 |
 | `OPERATOR_NAMESPACE_TENANTS` | Operator 和额外 Admin 路由使用的显式命名空间与租户映射。 |
 | `LOG_ARCHIVE_URL` | 内部归档端点。Admin 读取方使用挂载的读取方证书、密钥和 CA。 |
-| `RATELIMIT_READ_RPS` | 每租户读取令牌桶。代码默认值 `100`；Chart 默认值 `100`。 |
-| `RATELIMIT_WRITE_RPS` | 每租户通用写入令牌桶，包含 Function 调用和 Workflow 变更。代码默认值 `10`；Chart 默认值 `100`。 |
-| `RATELIMIT_TRIGGER_RPS` | Job 触发和实例取消令牌桶。Function/Workflow 写入使用写入令牌桶。代码默认值 `5`；Chart 默认值 `10`。 |
 
-速率值同时设置补充速率和突发容量。收到 `429` 响应后，应依据响应进行有界重试；重复执行请求必须保留原始幂等身份。参见[调用 API](../tasks/call-api.md)。
+### HTTP 限流
+
+Chart 根据 `adminapi.rateLimits` 设置环境变量。变量为空或值无效（包括小于 1）时，进程使用回退值。每个值同时决定令牌补充速率（请求数/秒）和突发容量。
+
+| 请求类别 | Helm 配置项 | 环境变量 | Helm 默认值 | 进程回退值 |
+| --- | --- | --- | --- | --- |
+| 读取 | `readRPS` | `RATELIMIT_READ_RPS` | 100 | 100 |
+| 通用写入，包括 Function 调用和 Workflow 变更 | `writeRPS` | `RATELIMIT_WRITE_RPS` | 100 | 10 |
+| 作业触发和实例取消 | `triggerRPS` | `RATELIMIT_TRIGGER_RPS` | 10 | 5 |
+
+每个 Admin API 进程按认证凭据所属的租户维护各类令牌桶。平台 key 不绑定租户，在每类请求中共用未绑定租户的令牌桶。以上值用于限制 HTTP 请求。客户端如何处理 `429`，见[调用 API](../tasks/call-api.md#handle-failures)。
 
 ## Operator 与归档设置
 

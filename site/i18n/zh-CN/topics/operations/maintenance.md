@@ -1,12 +1,12 @@
 # 本地安装维护
 
-为需要保留的 `orbitjob-dev` 安装准备源码升级、经过验证的执行网络和具有物理容量边界的采集器存储。保留集群、CNI、命名空间映射、资源身份、凭据和迁移输入通道。本流程需要维护窗口，以及 Docker 主机、kind 节点、Kubernetes 安装和数据库的管理员权限。
+升级需要保留的 `orbitjob-dev` kind 集群时，需要在主机上验证现有 CNI 的流量规则，并为采集器设置实际的存储上限。请安排维护窗口，取得 Docker 主机、kind 节点、Kubernetes 集群和数据库的管理权限。
 
-通用的提交暂停、排空、写入方切换和恢复流程参见[升级](operations/upgrading.md)，协调数据保护参见[备份与恢复](operations/backup-and-recovery.md)。本页补充本地节点与存储操作，不构成生产多节点存储或可用性设计。
+按[升级流程](operations/upgrading.md)暂停提交、排空工作负载、停止写入组件，最后恢复服务。停写期间按[备份流程](operations/backup-and-recovery.md)备份数据库、归档和采集器。整个过程须保留现有集群、CNI、租户映射、凭据和迁移输入。
 
 ## 历史检查与当前前提条件
 
-日期为 **2026-11-15** 的维护记录描述了一个 Kubernetes v1.37.0 kind 节点、`kindest/kindnetd:v20260820-69b56db7`、PostgreSQL 17、5-GiB 数据库卷申请和 10-GiB 归档卷申请。记录中的采集器状态位于 `/var/lib/orbitjob-collectors/orbitjob-system/orbitjob`，且主机可用空间未满足 40-GiB 前提条件。这些是带日期的观测，不是当前清单，也不代表维护验收已完成。任何停机前都应重新检查。
+**2026-11-15** 的维护记录中，安装环境使用一个 Kubernetes v1.37.0 kind 节点、`kindest/kindnetd:v20260820-69b56db7`、PostgreSQL 17、5-GiB 数据库卷申请和 10-GiB 归档卷申请。记录中的采集器状态位于 `/var/lib/orbitjob-collectors/orbitjob-system/orbitjob`，且主机可用空间未满足 40-GiB 前提条件。这些数据只反映当时的环境，无法确认本次维护是否具备条件。安排停机前应重新检查。
 
 当前本地预检要求至少 4 vCPU、8 GiB Docker 内存和 Docker 文件系统中 40 GiB 可用空间；对于 Docker Desktop，主机底层文件系统也需要 40 GiB 可用空间。它还要求 kubectl 与集群主版本和次版本匹配，且活动数据库卷申请至少为 5 GiB：
 
@@ -19,7 +19,21 @@ bash scripts/preflight-local.sh --cluster
 
 维护窗口前，完成源码、覆盖率、PostgreSQL 和 Helm 检查，构建并导入全部七个候选镜像并记录摘要。将当前 Helm values 和清单、组件规格和副本数、CRD、工作负载 CR、来源控制、Secret、PVC/PV 身份和原始迁移 ConfigMap 保存到私有存储。包含手动更改的镜像身份和采集器节点选择器。构建和下载应在停机窗口外完成。
 
-此前本地计划预留 90 分钟：15 分钟用于暂停和排空，20 分钟用于备份，25 分钟用于网络与文件系统操作，20 分钟用于迁移和验证，10 分钟用于恢复提交或作出恢复决策。这是运维规划预算，不是测得的停机时间。应根据当前安装和经过测试的恢复时间设置实际窗口与恢复决策点。备份或文件系统不可读可能需要更长恢复时间。
+根据集群实际情况安排维护窗口，为排空、备份、存储变更及测试、迁移，以及重新开放提交前的执行验证预留时间。先测量恢复耗时，据此确定最迟何时停止升级并开始恢复。
+
+## 宿主机资源争用后恢复本地 kind
+
+如果多个本地集群的 Console 和 Kubernetes API 均超时，请先检查共享 Docker 宿主机，再重试安装或延长组件期限。列出 kind 容器并将其 CPU 使用量与 Docker 虚拟机容量对照。检查同一时段的 etcd 同步延迟及 Kubernetes 领导者选举日志。
+
+```bash
+docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} memory bytes'
+docker ps --filter label=io.x-k8s.kind.cluster --format '{{.Names}} {{.Status}}'
+docker stats --no-stream
+```
+
+确认保留的测试集群已完成测试，没有必须继续的活动工作负载或计划执行，且当前没有用户。仅对该集群的节点容器执行 `docker pause`，并记录节点名称。其数据和配置继续保留在磁盘中。再次需要该集群时，对相同名称执行 `docker unpause`。
+
+使用活动集群的私有 kubeconfig 检查 `/readyz`、`kube-system` 中的 `kube-scheduler` 和 `kube-controller-manager` Lease 以及已安装的 Console。确认两个 Lease 的续约时间戳在连续采样中均有推进。`/readyz` 返回成功可能早于 scheduler 从 kubelet 重启退避中恢复的时间。参阅[本地事件记录](verification.md#local-kind-control-plane-timeouts-under-shared-host-load-2026-11-27)。
 
 ## 暂停、排空并停止写入方
 
@@ -35,17 +49,53 @@ bash scripts/preflight-local.sh --cluster
 
 ## 验证已有网络提供方
 
-考虑更换提供方前，先测试已安装 CNI。版本字符串或 `NetworkPolicy` 对象不能证明流量限制已执行。已有探针创建唯一命名的命名空间、三个非 root Pod 和 Chart 渲染的策略，然后检查基线可达性、DNS、拒绝的入站和出站流量、允许的 CIDR 与端口，以及拒绝的第二端口：
+考虑更换提供方前，先测试已安装 CNI。版本字符串或 `NetworkPolicy` 对象不能证明流量限制已执行。已有探针创建唯一命名的命名空间、三个非 root Pod 和 Chart 渲染的策略，然后检查基线可达性、DNS、拒绝的入站和出站流量、允许的 CIDR 与端口，以及拒绝的第二端口。
+
+确保 Python 3 和 Helm 可用，并在终端中从仓库根目录运行以下命令。按提示输入维护 kubeconfig、匹配的 kubectl 可执行文件和已有私有目录的绝对路径。确认目标前，核对显示的 API 服务器。每次确认后，命令会将 `network-verification.json` 写入一个新子目录。
 
 ```bash
+bash -e <<'BASH'
+IFS= read -r -p 'Maintenance kubeconfig (absolute path): ' kubeconfig </dev/tty
+IFS= read -r -p 'Matching kubectl executable (absolute path): ' kubectl_bin </dev/tty
+IFS= read -r -p 'Private report directory (absolute path): ' report_dir </dev/tty
+if [[ "$kubeconfig" != /* || ! -f "$kubeconfig" || ! -r "$kubeconfig" ]]; then
+  printf '%s\n' 'Enter an absolute path to a readable kubeconfig file.' >&2
+  exit 1
+fi
+if [[ "$kubectl_bin" != /* || ! -f "$kubectl_bin" || ! -x "$kubectl_bin" ]]; then
+  printf '%s\n' 'Enter an absolute path to the matching kubectl executable.' >&2
+  exit 1
+fi
+if [[ "$report_dir" != /* || ! -d "$report_dir" || ! -w "$report_dir" || ! -x "$report_dir" ]]; then
+  printf '%s\n' 'Enter an absolute path to an existing writable private directory.' >&2
+  exit 1
+fi
+
+context=kind-orbitjob-dev
+server=$("$kubectl_bin" --kubeconfig "$kubeconfig" --context "$context" \
+  config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+if [[ -z "$server" ]]; then
+  printf '%s\n' 'Cannot determine the maintenance cluster API server.' >&2
+  exit 1
+fi
+printf 'Target: %s (%s)\n' "$context" "$server"
+IFS= read -r -p 'Type the context name to run the network probe: ' confirmation </dev/tty
+if [[ "$confirmation" != "$context" ]]; then
+  printf '%s\n' 'Network probe canceled.' >&2
+  exit 1
+fi
+
+umask 077
+run_dir=$(mktemp -d "$report_dir/orbitjob-network.XXXXXXXX")
+report="$run_dir/network-verification.json"
+printf 'Network verification report: %s\n' "$report"
 python3 scripts/verify-execution-network.py \
-  --kubeconfig /absolute/path/to/maintenance.kubeconfig \
-  --context kind-orbitjob-dev \
-  --kubectl /absolute/path/to/matching-kubectl \
-  > /absolute/private/maintenance/network-verification.json
+  --kubeconfig "$kubeconfig" --context "$context" --kubectl "$kubectl_bin" \
+  > "$report"
+BASH
 ```
 
-从仓库根目录运行，并确保 Python 3 和 Helm 可用。节点必须能够获取探针镜像；使用 `--probe-image` 选择已审查且可用、包含所需 BusyBox 命令的镜像。必须得到 `status: PASS`、全部检查通过和 `cleanup: complete`。保留实际探针镜像 ID 和策略哈希。API 或 exec 错误、目标不可用，均不能证明连接被拒绝。
+节点必须能够获取探针镜像。使用 `--probe-image` 选择已审查且可用、包含所需 BusyBox 命令的镜像。必须得到 `status: PASS`、全部检查通过和 `cleanup: complete`。保留实际探针镜像 ID 和策略哈希。API 或 exec 错误、目标不可用，均不能证明连接被拒绝。
 
 还应在真实受管命名空间中测试预期应用目标。在安装 values 中为每个命名空间配置所需目标 CIDR 和端口。DNS 权限不授予业务访问。已有 policy-v0 兼容工作负载可能不带 restricted-v1 选择器。仅在检查后设置 `executionNetwork.enforcementVerified: true`。CNI、节点、策略或目标变化后重新验证。失败时保留已有 CNI 和集群；安装第二个策略引擎属于独立变更。
 
@@ -79,7 +129,7 @@ ExecStop=/usr/bin/umount /var/lib/orbitjob-collectors/orbitjob-system/orbitjob
 RequiredBy=kubelet.service
 ```
 
-替换为实际节点路径，安装已审查单元，运行 `systemctl daemon-reload`，启用单元，并确认 kubelet 的必需依赖。挂载失败时，该依赖关系必须阻止 kubelet 启动；采集器不能在重启后回退到无界目录。绝不能在重启单元中执行文件系统格式化。
+替换为实际节点路径，安装已审查单元，运行 `systemctl daemon-reload`，启用单元，并确认 kubelet 的必需依赖。验证挂载失败时 kubelet 会保持停止，否则重启后的采集器可能写入挂载点下方没有容量限制的目录。仅在首次创建镜像时格式化。如果单元在重启时执行格式化，已有的采集器状态就会丢失。
 
 保持采集器停止，仅在此文件系统内使用一个新临时文件执行有界 ENOSPC 测试。仅删除该测试文件，并重新检查保留状态。在维护窗口内重启节点，验证挂载先于 kubelet 和采集器使用，再次比较保留文件。一次挂载命令成功不能证明重启持久性。
 

@@ -2,10 +2,10 @@
 
 # Execution model
 
-OrbitJob executes a pinned container definition through Kubernetes Jobs. A
-logical Run records one requested occurrence. Its Attempts record separate
-platform execution tries, each bound to one Kubernetes Job. A Kubernetes Job
-can create replacement Pods according to its own backoff policy.
+A Run represents one requested execution of a particular revision. Each time
+OrbitJob tries to execute it, the Operator records an Attempt and requests a
+Kubernetes Job. Kubernetes can replace a failed Pod within that Job, so two
+Pods can belong to the same Attempt. An OrbitJob retry starts another Attempt.
 
 ## Definitions, revisions and requests
 
@@ -17,18 +17,18 @@ revisions. Editing a definition changes future execution selection; it does not
 rewrite the pinned configuration of an admitted run.
 
 The API publishes a JobRun for a manual job request or Function invocation,
-and a WorkflowRun for a workflow request. The Operator admits the resource,
-records the ledger and creates workload Jobs. The initial HTTP receipt contains
-a resource namespace/name and occurrence key. It is not a ledger run ID or proof
-that a Pod has started. Scheduled occurrences and workflow steps persist their
-occurrence/step identity before publication so interrupted publication can be
-repaired against the original identity.
+and a WorkflowRun for a workflow request. The initial HTTP receipt identifies
+the resource by namespace/name and `occurrence_key`. The Operator records
+the ledger after admission. During dispatch the Operator creates a Kubernetes
+Job for each Attempt, then Kubernetes creates that Job's Pods. Scheduled
+occurrences and workflow steps persist their `occurrence_key` or step identity
+before publication so interrupted publication can recover the original identity.
 
-A stable idempotency key lets a client reconcile a repeated trigger against the
-same occurrence identity. Keep the original target revision, key and receipt.
-Changing the target revision or generating a new key can request different work.
-Idempotency depends on retained identity and does not make external workload
-effects exactly once.
+If a trigger response is lost, retry with the original idempotency key, target
+revision, tenant and credential. While the occurrence identity is retained,
+OrbitJob can match the request to the original execution. Keep the receipt for
+subsequent lookups. A new key or revision can request new work. Workloads that
+write to external systems still need to handle repeated effects.
 
 ## Run and Attempt lifecycle
 
@@ -87,10 +87,14 @@ enforcement as an Attempt's Kubernetes deadline.
 ## Concurrency, pause and cancellation
 
 A ScheduledJob supports Allow, Forbid and Replace for scheduled admission.
-Manual requests under Forbid wait for earlier active or uncertain execution.
-Scheduled skip/misfire handling is a separate contract. Replace requests a stop
-before admitting replacement scheduled work; it cannot treat uncertainty as a
-confirmed stop. Workflows support Allow and Forbid.
+An accepted manual request under Forbid can wait before a ledger row exists
+while an earlier execution is active or uncertain. For automatic runs, see
+[ScheduledJob misfire handling](../reference/workload-resources.md#scheduledjob).
+Replace requests a stop and requires confirmed termination before admitting
+replacement scheduled work. Workflows support Allow and Forbid. A manual version 1
+WorkflowRun can also wait before ledger creation until all referenced Jobs
+have eligible active revisions. See
+[observe a pending Workflow](../tasks/functions-and-workflows.md#observe-a-pending-workflow).
 
 A suspended ScheduledJob prevents scheduled and manual starts. WorkflowJob
 suspension pauses automatic starts while manual requests remain available.
@@ -100,7 +104,8 @@ dispatch; possibly started work remains observable and cancellable. Pausing does
 not cancel running work. Identity deletion is an irreversible tombstone; it is
 independent of log cleanup.
 
-Cancellation requests stop intent and then waits for owned workloads to stop.
+A cancellation request records the intent to stop. The Operator then waits
+for the workloads owned by the Attempt to stop.
 New workload Pods retain termination evidence with an Operator-owned finalizer.
 The Operator requires controller stop acknowledgement and complete owned-Pod
 termination evidence before releasing its evidence hold and deleting the

@@ -1,9 +1,10 @@
 # Configuration reference
 
-Configure an installation with the chart's values and installation Secrets.
-Process environment variables are useful for source development and components
-run outside the chart. Changing an environment file or Secret does not update an
-already running process or rotate a PostgreSQL role password.
+For a Helm installation, set chart values and supply the installation Secrets.
+Use the environment variables below when running a component directly, or to
+check what the chart passes to it. Processes read these settings at startup.
+To rotate a database password, update the PostgreSQL role as well as the
+credential used by its clients.
 
 ## Chart configuration
 
@@ -15,17 +16,29 @@ shape and conditional requirements; templates add deployment constraints.
 | --- | --- |
 | Images | Set one `global.imageTag` for images built from the same revision. Set the pull policy for registry or locally loaded images. |
 | Database | Supply the installation Secret prepared by `cmd/configure`; PostgreSQL runs separately from this chart. See [database configuration](../database-setup.md). |
-| Workspaces | `operator.namespaceTenants` maps Kubernetes namespaces to tenant IDs. Provision matching namespace RBAC; a database tenant row alone grants no namespace access. |
+| Workspaces | `operator.namespaceTenants` maps Kubernetes namespaces to workspace IDs. Follow [the namespace assignment procedure](../setup/installation.md#add-an-execution-namespace-for-another-workspace) to preserve current mappings and check rendered RoleBindings. |
 | Console access | `adminapi.service` selects exposure. `adminapi.ingress` uses an existing controller and optionally an existing TLS Secret. Configure the exact external Console origin. |
 | Runtime logs | Archive storage, collector spool limits, internal TLS and network policy require installation-specific preparation. See [execution logs](../execution-logs.md). |
 | Resources | Component resource requests and limits are separate from the accepted resource profile of workload containers. |
 
-Render before installation:
+From the repository root, run the following block in a terminal and enter the
+path to your prepared values file. The command saves the rendered manifests to
+a private file because they can contain TLS private keys.
 
 ```bash
-helm lint ./charts/orbitjob -f /path/to/installation-values.yaml
+bash -e <<'BASH'
+IFS= read -r -p 'Installation values file: ' values_file </dev/tty
+if [[ ! -f "$values_file" || ! -r "$values_file" ]]; then
+  printf '%s\n' 'Enter the path to a readable values file.' >&2
+  exit 1
+fi
+
+helm lint ./charts/orbitjob -f "$values_file"
+rendered_manifest=$(mktemp "${TMPDIR:-/tmp}/orbitjob-rendered.XXXXXXXX")
 helm template orbitjob ./charts/orbitjob \
-  --namespace orbitjob-system -f /path/to/installation-values.yaml
+  --namespace orbitjob-system -f "$values_file" > "$rendered_manifest"
+printf 'Rendered manifests: %s\n' "$rendered_manifest"
+BASH
 ```
 
 Rendering does not prove Secret availability, storage allocation, network-policy
@@ -46,9 +59,9 @@ for application use.
 | Log archive | `RUNTIME_DSN` is required |
 | Migrator | `MIGRATION_MODE=owner-init` uses owner initialization inputs; `migrate` requires `MIGRATOR_DSN`. See the database guide for role and checksum-channel constraints. |
 
-The owning implementations are the respective [command entrypoints](../../cmd/)
-and [database configuration resolver](../../internal/platform/config/).
-Environment examples are in [deploy/env](../../deploy/env/).
+For a process running outside Helm, start with an [environment example](../../deploy/env/).
+The [database configuration resolver](../../internal/platform/config/) applies
+the role and DSN selection rules above.
 
 ## API and browser settings
 
@@ -57,15 +70,26 @@ Environment examples are in [deploy/env](../../deploy/env/).
 | `PORT` | Admin HTTP port; defaults to `8080` when empty. |
 | `CONSOLE_PUBLIC_ORIGIN` | Exact browser origin, including a non-default port; use HTTPS for production sessions. Proxy headers do not redefine it. |
 | `CONSOLE_ALLOW_INSECURE_LOCALHOST` | Explicit local-development exception for HTTP loopback sessions; it does not permit public HTTP origins. |
+| `CONSOLE_RECOVERY_CONTACT` | Optional public HTTPS support page or single `mailto:` address on the signed-out password recovery screen. Helm sets it from `adminapi.console.recoveryContact`. |
 | `OPERATOR_NAMESPACE_TENANTS` | Explicit namespace/tenant mapping used by the Operator and additional Admin routes. |
 | `LOG_ARCHIVE_URL` | Internal archive endpoint. The Admin reader uses the mounted reader certificate, key and CA. |
-| `RATELIMIT_READ_RPS` | Per-tenant read token bucket. Code default `100`; chart default `100`. |
-| `RATELIMIT_WRITE_RPS` | Per-tenant generic write bucket, including Function invocation and Workflow mutations. Code default `10`; chart default `100`. |
-| `RATELIMIT_TRIGGER_RPS` | Job trigger and instance cancel bucket. Function/Workflow writes use the write bucket. Code default `5`; chart default `10`. |
 
-Rate values set both refill rate and burst size. A `429` response requires a
-bounded retry according to the response; repeated execution requests must retain
-their original idempotency identity. See [calling the API](../tasks/call-api.md).
+### HTTP rate limits
+
+The chart sets the environment variables from `adminapi.rateLimits`. The process
+uses its fallback when the variable is empty or invalid, including values below
+one. Each value sets both refill rate in requests per second and burst capacity.
+
+| Request bucket | Helm value | Environment variable | Helm default | Process fallback |
+| --- | --- | --- | --- | --- |
+| Reads | `readRPS` | `RATELIMIT_READ_RPS` | 100 | 100 |
+| General writes, including Function invocations and Workflow mutations | `writeRPS` | `RATELIMIT_WRITE_RPS` | 100 | 10 |
+| Job triggers and instance cancellation | `triggerRPS` | `RATELIMIT_TRIGGER_RPS` | 10 | 5 |
+
+Each Admin API process keeps its own buckets, keyed by the authenticated
+credential's tenant. Platform keys lack a tenant binding and share the bucket
+for unbound callers in each request class. These values govern HTTP requests.
+For client handling of `429`, see [calling the API](../tasks/call-api.md#handle-failures).
 
 ## Operator and archive settings
 

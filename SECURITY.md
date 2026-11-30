@@ -1,10 +1,10 @@
 # Security policy
 
-OrbitJob uses personal-account sessions for the Console and named API keys for
-automation. Workspace membership, action/resource policies, PostgreSQL roles/RLS
-and Kubernetes namespace controls provide separate authorization boundaries.
-This policy describes the current source; use the policy at the corresponding
-tag when operating a published version.
+The Console authenticates people with account sessions. Automation uses named
+API keys. Access to a workload depends on the caller's workspace and policy
+grants. PostgreSQL roles, row-level security (RLS) and Kubernetes namespace
+permissions also limit what each component can do. For a released installation,
+read this policy at the tag for the version you run.
 
 ## Reporting vulnerabilities
 

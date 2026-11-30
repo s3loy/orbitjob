@@ -1,16 +1,15 @@
 # Local installation maintenance
 
-Prepare a retained `orbitjob-dev` installation for a source upgrade, verified
-execution networking and physically bounded collector storage. Preserve the
-cluster, CNI, namespace mapping, resource identities, credentials and migration
-input channel. This procedure requires a maintenance window and administrator
-access to the Docker host, kind node, Kubernetes installation and database.
+Use this procedure when upgrading a retained `orbitjob-dev` kind cluster. It
+covers two host-specific tasks: testing the existing CNI's traffic rules and
+giving the collector a physical storage limit. You need a maintenance window
+and administrator access to the Docker host, kind node, cluster and database.
 
-Use [upgrading](operations/upgrading.md) for the common submission, drain,
-writer-cutover and resume procedure, and
-[backup and recovery](operations/backup-and-recovery.md) for coordinated data
-protection. This page adds the local node/storage work; it is not a production
-multi-node storage or availability design.
+Follow [the upgrade procedure](operations/upgrading.md) to pause submissions,
+drain work, stop writers and resume service. Use the
+[backup procedure](operations/backup-and-recovery.md) to capture the database,
+archive and collectors while writes are stopped. Keep the existing cluster,
+CNI, tenant mappings, credentials and migration inputs throughout the work.
 
 ## Historical inspection and current prerequisites
 
@@ -43,12 +42,36 @@ CRs, source controls, Secrets, PVC/PV identities and the original migration
 ConfigMap in private storage. Include manually changed image identities and
 collector node selectors. Keep build/download work outside the outage.
 
-The previous local plan reserved 90 minutes: 15 for pause/drain, 20 for backup,
-25 for network/filesystem work, 20 for migration/verification and 10 for resume
-or a recovery decision. This was an operator planning budget, not measured
-downtime. Set the actual window and recovery decision points from the current
-installation and tested restoration time. Unreadable backups or filesystems can
-require longer recovery.
+Size the window for your cluster. Allow time to drain, back up, change and test
+storage, migrate, and verify an execution before resuming. Use a timed restore
+to decide when to abandon the upgrade and begin recovery.
+
+## Recover local kind after host contention
+
+If the Console and the Kubernetes API time out in multiple local clusters,
+check the shared Docker host before retrying installations or increasing
+component deadlines. List the kind containers and compare their CPU use
+with the Docker VM capacity. Inspect etcd sync latency and Kubernetes leader
+election logs for the same period.
+
+```bash
+docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} memory bytes'
+docker ps --filter label=io.x-k8s.kind.cluster --format '{{.Names}} {{.Status}}'
+docker stats --no-stream
+```
+
+Confirm that a retained test cluster has finished its exercise, has no
+active workload or scheduled execution that must continue, and has no
+current user. Pause only that cluster's node containers with `docker pause`
+and record their names. Their data and configuration remain on disk. Use
+`docker unpause` with the same names when the cluster is needed again.
+
+Use the active cluster's private kubeconfig to check `/readyz`, the
+`kube-scheduler` and `kube-controller-manager` Leases in `kube-system`, and
+the installed Console. Check that both Lease renewal timestamps advance
+across successive samples. A successful `/readyz` response can precede
+the scheduler's recovery from kubelet restart backoff. See the
+[recorded local incident](verification.md#local-kind-control-plane-timeouts-under-shared-host-load-2026-11-27).
 
 ## Pause, drain and stop writers
 
@@ -87,19 +110,58 @@ Test the installed CNI before considering a provider change. A version string
 or a `NetworkPolicy` object does not establish traffic enforcement. The existing
 probe creates a uniquely named namespace, three non-root Pods and the chart's
 rendered policy, then checks baseline reachability, DNS, denied ingress/egress,
-a permitted CIDR/port and a denied second port:
+a permitted CIDR/port and a denied second port.
+
+From the repository root, run the following block in a terminal with Python 3
+and Helm available. Enter the absolute paths to the maintenance kubeconfig,
+the matching kubectl executable and an existing private directory. Verify the
+displayed API server before confirming the target. The block writes
+`network-verification.json` in a new subdirectory for each confirmed probe.
 
 ```bash
+bash -e <<'BASH'
+IFS= read -r -p 'Maintenance kubeconfig (absolute path): ' kubeconfig </dev/tty
+IFS= read -r -p 'Matching kubectl executable (absolute path): ' kubectl_bin </dev/tty
+IFS= read -r -p 'Private report directory (absolute path): ' report_dir </dev/tty
+if [[ "$kubeconfig" != /* || ! -f "$kubeconfig" || ! -r "$kubeconfig" ]]; then
+  printf '%s\n' 'Enter an absolute path to a readable kubeconfig file.' >&2
+  exit 1
+fi
+if [[ "$kubectl_bin" != /* || ! -f "$kubectl_bin" || ! -x "$kubectl_bin" ]]; then
+  printf '%s\n' 'Enter an absolute path to the matching kubectl executable.' >&2
+  exit 1
+fi
+if [[ "$report_dir" != /* || ! -d "$report_dir" || ! -w "$report_dir" || ! -x "$report_dir" ]]; then
+  printf '%s\n' 'Enter an absolute path to an existing writable private directory.' >&2
+  exit 1
+fi
+
+context=kind-orbitjob-dev
+server=$("$kubectl_bin" --kubeconfig "$kubeconfig" --context "$context" \
+  config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+if [[ -z "$server" ]]; then
+  printf '%s\n' 'Cannot determine the maintenance cluster API server.' >&2
+  exit 1
+fi
+printf 'Target: %s (%s)\n' "$context" "$server"
+IFS= read -r -p 'Type the context name to run the network probe: ' confirmation </dev/tty
+if [[ "$confirmation" != "$context" ]]; then
+  printf '%s\n' 'Network probe canceled.' >&2
+  exit 1
+fi
+
+umask 077
+run_dir=$(mktemp -d "$report_dir/orbitjob-network.XXXXXXXX")
+report="$run_dir/network-verification.json"
+printf 'Network verification report: %s\n' "$report"
 python3 scripts/verify-execution-network.py \
-  --kubeconfig /absolute/path/to/maintenance.kubeconfig \
-  --context kind-orbitjob-dev \
-  --kubectl /absolute/path/to/matching-kubectl \
-  > /absolute/private/maintenance/network-verification.json
+  --kubeconfig "$kubeconfig" --context "$context" --kubectl "$kubectl_bin" \
+  > "$report"
+BASH
 ```
 
-Run from the repository root with Python 3 and Helm available. The node must
-be able to obtain its probe image; use `--probe-image` to select a reviewed
-available image with the required BusyBox commands. Require `status: PASS`,
+The node must be able to obtain its probe image. Use `--probe-image` to select a
+reviewed available image with the required BusyBox commands. Require `status: PASS`,
 all checks and `cleanup: complete`. Preserve actual probe image IDs and policy
 hashes. An API/exec error or unavailable target cannot prove a denied connection.
 
@@ -156,9 +218,10 @@ RequiredBy=kubelet.service
 
 Substitute the actual node paths, install the reviewed unit, run
 `systemctl daemon-reload`, enable it and confirm kubelet's required dependency.
-The dependency must prevent kubelet from starting if mounting fails; the
-collector must not fall back to an unbounded directory after restart. Never run filesystem formatting
-as part of a restart unit.
+Check that a mount failure keeps kubelet stopped. Otherwise, a restarted
+collector can write into the underlying unbounded directory. Format the image
+only at creation time. Running the formatter in the unit would erase the
+collector state on restart.
 
 With the collector still stopped, perform a bounded ENOSPC test using only a
 new temporary file inside this filesystem. Remove only that test file and

@@ -1,14 +1,14 @@
 # 数据库配置
 
-OrbitJob 使用一个安装数据库，并为模式维护、Admin API 和运行时组件分别配置凭据。PostgreSQL 保存定义、执行元数据、授权、账户和审计历史。执行输出和生命周期正文单独存储在日志归档 PVC 上。
+请先准备数据库，再[安装 Helm Chart](setup/installation.md)。同一个 PostgreSQL 数据库存储定义、执行元数据、账户、授权和审计历史。维护数据库结构、运行 Admin API 和运行其他运行时组件分别使用不同的凭据。日志归档将执行输出和生命周期事件的正文保存在专用 PVC 上。
 
-在[安装 Chart](setup/installation.md) 前完成此流程。对于贡献者使用的 kind 环境，`make kind-db` 会准备本地服务器和 Secret；不要将其固定开发凭据用于外部服务器。
+在贡献者使用的本地 kind 环境中，`make kind-db` 会准备数据库和 Kubernetes Secret。命令使用的固定凭据仅适用于该本地环境。使用外部数据库时，按下文配置角色和凭据。
 
 ## 数据库角色与管理员访问
 
 准备一个已有数据库，以及具备 `LOGIN`、`CREATEROLE`、数据库所有权和在 `public` 中安装 `pgcrypto` 权限的引导账户。本地 PostgreSQL 17 镜像允许数据库所有者在没有超级用户权限的情况下安装该受信任扩展。外部服务可能对扩展或模式施加其他限制；设置前应验证这些限制。
 
-如果 OrbitJob 角色已由其他创建者建立，引导账户还需要这些角色的 `ADMIN OPTION`。仅有 `CREATEROLE` 并不能管理所有已有角色。数据库管理员必须修复非预期的 `SUPERUSER`、`BYPASSRLS`、`CREATEROLE`、`INHERIT` 或 `LOGIN` 属性。设置检查会拒绝角色偏差，不会静默接受扩大的权限。
+对于已有的 OrbitJob 角色，请参阅[外部数据库交接](#prepare-an-external-database-handoff)。数据库管理员必须纠正非预期的 `SUPERUSER`、`BYPASSRLS`、`CREATEROLE`、`INHERIT` 或 `LOGIN` 属性，才能继续初始化角色。
 
 所有者初始化会创建以下身份：
 
@@ -39,8 +39,9 @@ PostgreSQL 角色属于整个服务器，这些角色名称固定不变。同一
 
 两种模式默认都会写入 `.runtime/database.json` 和 `.runtime/database.env`。这些文件包含凭据，以 `0600` 模式创建，并由 Git 忽略。其所在目录也以私有权限创建。应将这两个文件的受保护备份与安装记录一并保留。
 
-已有状态文件的优先级高于新连接选项。重复运行设置会加载该文件并刷新环境文件，不会重新连接 PostgreSQL 或轮换凭据。消息 `Existing database
-configuration is valid` 描述的是已保存配置，不代表实时服务器健康检查。
+使用发行包安装时，请保持选择[安装指南](setup/installation.md#use-a-packaged-release)中已经验证的 `ORBITJOB_CONFIGURE` 二进制文件。使用源码安装时，请取消设置 `ORBITJOB_CONFIGURE`，并在所选源码的根目录执行配置命令。
+
+已有状态文件优先于新的连接选项。重复执行配置时，工具加载该文件并更新环境变量文件，不轮换凭据。提供预期数据库和登录角色选项时，外部数据库配置会在更新环境变量文件前检查已保存的连接。其他配置调用仅使用已保存的配置更新该文件。
 
 `--reconfigure` 会替换 bundled 状态并生成新的角色密码；它本身不会改变在线数据库密码。external 模式拒绝该选项。删除状态或针对新端点重新运行设置，不等于数据库迁移或协调完成的凭据轮换。
 
@@ -48,15 +49,24 @@ configuration is valid` 描述的是已保存配置，不代表实时服务器�
 
 使用这些生成值前，应先准备服务器和数据库。默认端点为 `postgres://pg:5432/orbitjob?sslmode=disable`，默认引导用户名为 `orbitjob`。应提供符合实际网络的端点，并在需要时使用经过验证的 TLS 设置。
 
-在 Bash 中以不回显方式读取已有服务器所有者密码：
+在交互式 Bash 终端中完整粘贴命令块。按提示输入实际的集群内端点和已有服务器所有者密码。终端不会回显密码。
 
 ```bash
-read -r -s -p 'PostgreSQL owner password: ' PG_PASSWORD
-printf '\n'
-export PG_PASSWORD
-go run ./cmd/configure setup --mode bundled \
-  --bundled-endpoint 'postgres://pg:5432/orbitjob?sslmode=disable'
-unset PG_PASSWORD
+(
+  set -e
+  printf '%s' 'In-cluster PostgreSQL endpoint without credentials: ' >&2
+  IFS= read -r BUNDLED_ENDPOINT || exit 1
+  printf '%s' 'Existing PostgreSQL owner password: ' >&2
+  IFS= read -r -s PG_PASSWORD || exit 1
+  printf '\n' >&2
+  [[ -n $BUNDLED_ENDPOINT && -n $PG_PASSWORD ]] || exit 1
+  export PG_PASSWORD
+  configure=(go run ./cmd/configure)
+  if [[ -n ${ORBITJOB_CONFIGURE:-} ]]; then
+    configure=("$ORBITJOB_CONFIGURE")
+  fi
+  "${configure[@]}" setup --mode bundled --bundled-endpoint "$BUNDLED_ENDPOINT"
+) </dev/tty
 ```
 
 此命令不会测试连通性、创建角色或应用迁移。安装 Secret 创建后，Chart 钩子才会执行这些操作。如果服务器、引导账户或集群内端点不可用，不要继续。
@@ -65,45 +75,119 @@ unset PG_PASSWORD
 
 使用包含数据库名称、用户名和非空密码的 PostgreSQL URI。手工编写 URI 时，应对保留字符进行百分号编码。`configure` 在派生角色 DSN 时保留连接和 TLS 查询参数，并移除登录覆盖参数 `user`、`password`、`passfile`、`service` 和 `servicefile`。生成的用户名和密码按 URL 规则编码。
 
-使用凭据编辑工具或受保护的凭据通道创建私有 DSN 文件：
+在 Bash 中新建私有 DSN 文件。从配置到清理均使用此终端，本次安装只创建一次文件。
 
 ```bash
 umask 077
-install -m 0600 /dev/null /tmp/orbitjob-bootstrap-dsn
+BOOTSTRAP_DSN_FILE="$(mktemp "${TMPDIR:-/tmp}/orbitjob-bootstrap-dsn.XXXXXXXX")"
 ```
 
-向该文件写入类似以下 URI，并替换示例值：
+按以下格式准备实际连接 URI：
 
 ```text
 postgres://dbadmin:PERCENT_ENCODED_PASSWORD@db.example.com:5432/orbitjob?sslmode=verify-full
 ```
 
-从选定源码的根目录运行：
+完整粘贴下方命令，然后在提示中输入 URI。终端不会回显输入内容。Shell 会将其写入刚创建的私有文件。
 
 ```bash
-go run ./cmd/configure setup --mode external \
-  --database-dsn-file /tmp/orbitjob-bootstrap-dsn \
+(
+  set -e
+  umask 077
+  [[ -f "${BOOTSTRAP_DSN_FILE:?Create the private DSN file first}" && ! -L "$BOOTSTRAP_DSN_FILE" ]] || exit 1
+  printf '%s' 'Bootstrap PostgreSQL URI: ' >&2
+  IFS= read -r -s BOOTSTRAP_URI || exit 1
+  printf '\n' >&2
+  [[ -n $BOOTSTRAP_URI ]] || exit 1
+  printf '%s\n' "$BOOTSTRAP_URI" > "$BOOTSTRAP_DSN_FILE"
+) </dev/tty
+```
+
+### 准备外部数据库交接
+
+数据库管理员应独立提供服务地址、数据库名称和引导登录角色，不要仅依赖私有连接 URI。为引导登录角色授予 `LOGIN`、`CREATEROLE`、必要的数据库所有权和扩展权限。安装人员即可使用该角色执行配置，无需超级用户凭据。引导登录角色与配置工具创建的受管登录角色应相互独立。
+
+复用已有 OrbitJob 角色的服务器前，应确认这些角色属于当前安装环境。具有 `CREATEROLE` 的引导登录角色还需要有效的 `ADMIN OPTION`，才能设置已有 `orbitjob_migrator`、`orbitjob_admin` 和 `orbitjob_runtime` 角色的密码。如果 `orbitjob_table_owner` 已存在，引导登录角色还必须能够将该角色的成员资格授予 `orbitjob_migrator`。此权限要求直接或通过继承的成员资格持有 `ADMIN OPTION`。
+
+在 PostgreSQL 17 中，数据库管理员可以为指定受管角色授予所需权限。将 `orbitjob_installer` 替换为当前安装的引导登录角色。仅对预检指出且已确认属于当前安装环境的角色执行相应授权。
+
+```sql
+GRANT orbitjob_runtime TO orbitjob_installer
+  WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+GRANT orbitjob_table_owner TO orbitjob_installer
+  WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+```
+
+这些授权使引导登录角色能够管理相关角色，同时对其成员资格禁用 `INHERIT` 和 `SET`。请检查其他已有成员资格。全新安装可以在专用 PostgreSQL 服务器中由引导登录角色创建受管角色。
+
+### 配置前确认外部数据库
+
+从数据库管理员提供的交接记录中获取预期的 PostgreSQL 服务地址、数据库名称和引导登录角色。将 URI 中的地址与该记录核对，并将记录中的预期数据库和登录角色作为独立输入执行只读检查。保留当前终端以继续配置。
+
+```bash
+configure=(go run ./cmd/configure)
+if [[ -n ${ORBITJOB_CONFIGURE:-} ]]; then
+  configure=("$ORBITJOB_CONFIGURE")
+fi
+unset EXPECTED_DATABASE EXPECTED_DATABASE_USER
+IFS= read -r -p 'Database name from the handoff: ' EXPECTED_DATABASE &&
+  IFS= read -r -p 'Bootstrap login from the handoff: ' EXPECTED_DATABASE_USER &&
+  "${configure[@]}" setup --mode external --check-only \
+    --database-dsn-file "${BOOTSTRAP_DSN_FILE:?Create the private DSN file first}" \
+    --expect-database "${EXPECTED_DATABASE:?Enter the expected database}" \
+    --expect-user "${EXPECTED_DATABASE_USER:?Enter the expected login}"
+```
+
+该检查根据交接记录核对实际连接的数据库和当前登录角色，并验证 `CREATEROLE` 及数据库所有者权限。消息 `PostgreSQL checked administration of existing OrbitJob login roles and table owner.` 表明检查已覆盖设置已有受管登录角色密码以及授予已有表所有者角色成员资格的权限。如果未显示此消息，请在首次配置前由数据库管理员确认两项权限。检查还分别报告服务器会话的 TLS 状态和客户端证书验证策略。TCP 连接应使用 `sslmode=verify-full`，以要求验证证书链和主机名。执行配置前，请与数据库管理员解决不一致之处。该检查不会修改角色或本地输出文件。角色属性、其他角色授权、扩展策略和迁移执行仍需分别验证。
+
+如果工作站使用 `PGSSLMODE` 或 `PGSSLROOTCERT`，请在私有 URI 中提供所需的非空 `sslmode` 和 `sslrootcert` 值。角色 DSN 会保留 URI 选项，但工作站的环境变量不会随配置分发。首次配置或只读检查时，工具会拒绝不会保留在生成配置中的继承值。如果获准使用的 URI 已有相应默认值，请清除继承的覆盖项。即使工作站连接已验证 TLS，也仍须为其[运行时使用方](#tls-files)提供相同的信任配置。
+
+只读检查成功后，使用相同的预期值执行配置。使用同时支持两类检查的工具时，首次配置在修改 PostgreSQL 前会再次检查连接和角色管理权限。
+
+```bash
+"${configure[@]}" setup --mode external \
+  --database-dsn-file "${BOOTSTRAP_DSN_FILE:?Create the private DSN file first}" \
+  --expect-database "${EXPECTED_DATABASE:?Enter the expected database}" \
+  --expect-user "${EXPECTED_DATABASE_USER:?Enter the expected login}" \
   --state .runtime/database.json \
   --runtime-env .runtime/database.env
 ```
 
-输入必须是普通私有文件，不得授予组或其他用户任何权限。首次 external 设置连接时使用五秒 ping 超时，初始化角色和密码，然后分别检查 migrator、admin 和 runtime 的登录连通性。它不会应用编号迁移，也不会创建 Default 工作区。出现认证、TLS、角色或连通性错误时应停止。保留已完成的部分角色设置，调查后再重试；即使本地状态尚未写入，数据库也可能已发生变化。
+输入必须是普通私有文件，不得向所属组或其他用户授予权限。首次配置外部数据库时，工具使用五秒超时检查连接，初始化角色和密码，然后分别以迁移角色、管理角色和运行时角色检查登录连接。它不会执行编号迁移或创建 Default 工作区。若配置失败，请保留文件并检查错误后再重试。如果状态文件已经写入，请使用相同路径重新执行配置命令以更新环境变量文件。如果未写入状态文件，请让数据库管理员检查哪些角色或密码已发生变更。重新尝试首次配置会生成新的角色密码。确认这些角色属于当前安装环境并纠正错误后，再使用原输入文件重新配置。
 
 设置机器上的端口转发地址不能供集群 Pod 使用。应配置所有使用方均可访问的 DNS 端点，或参照 kind 辅助工具，通过经过审查的端点替换生成单独的集群内 Secret。替换地址时必须保留预期数据库、TLS 身份和凭据映射。
 
 ### TLS 文件
 
-DSN 可以包含 `sslrootcert`、`sslcert` 或 `sslkey`，但每个使用方都必须能够访问其中引用的路径。主机文件不会自动出现在 Pod 中。当前 Chart 没有通用的数据库 TLS 卷挂载设置；需要私有 CA 或客户端证书文件时，应为 owner-init、migrate、bootstrap 和所有应用使用方提供持续维护的定制配置。安装前应验证渲染后的 Pod 能够获得这些文件。不要降低 `sslmode` 要求来绕过缺失的信任配置。
+DSN 可以包含 `sslrootcert`、`sslcert` 或 `sslkey`。每个引用路径在所有使用方的环境中都必须可读。宿主机文件不会自动出现在 Pod 中。当前 Chart 未提供通用的数据库 TLS 卷挂载配置。当需要私有 CA 或客户端证书文件时，请为 owner-init、migrate、bootstrap 以及所有应用使用方提供持续维护的定制配置。安装前确认渲染出的 Pod 均获得相应文件。不得通过降低 `sslmode` 的校验要求来规避缺失的信任配置。
 
 ### 创建安装 Secret
 
-首次安装时，加载生成的 shell 环境，并在发行版命名空间内创建一个 Secret。以下示例使用 Chart 默认的 Secret 名称和键。将命名空间设置为目标安装，然后检查上下文：
+首次安装时，按[安装流程](setup/installation.md#prepare-namespaces-and-database-credentials)
+创建发行版命名空间。选择该上下文和命名空间，并输入 Chart values 中配置的 Secret 名称。
+默认 Secret 名称为 `orbitjob-database`。
 
 ```bash
-export RELEASE_NAMESPACE=orbitjob-system
-export DATABASE_SECRET_NAME=orbitjob-database
-kubectl config current-context
-kubectl create namespace "$RELEASE_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+unset DATABASE_CONTEXT DATABASE_NAMESPACE DATABASE_SECRET_NAME
+if {
+  kubectl config get-contexts -o name &&
+  printf '%s' 'Intended Kubernetes context: ' >&2 &&
+  IFS= read -r DATABASE_CONTEXT &&
+    [[ -n $DATABASE_CONTEXT ]] &&
+  printf '%s' 'Release namespace: ' >&2 &&
+  IFS= read -r DATABASE_NAMESPACE &&
+    [[ $DATABASE_NAMESPACE =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] &&
+  printf '%s' 'Database Secret name from the reviewed chart values: ' >&2 &&
+  IFS= read -r DATABASE_SECRET_NAME &&
+    [[ $DATABASE_SECRET_NAME =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] &&
+  kubectl --context "$DATABASE_CONTEXT" get namespace "$DATABASE_NAMESPACE"
+} </dev/tty; then
+  export DATABASE_CONTEXT DATABASE_NAMESPACE DATABASE_SECRET_NAME
+else
+  unset DATABASE_CONTEXT DATABASE_NAMESPACE DATABASE_SECRET_NAME
+  printf 'Select a reachable context and an existing release namespace first.\n' >&2
+  false
+fi
 ```
 
 以下命令创建私有临时清单，不会将凭据放入命令参数。它需要 Bash、Python 3、OpenSSL 和 kubectl。命令会有意拒绝覆盖已有 Secret：
@@ -115,7 +199,9 @@ kubectl create namespace "$RELEASE_NAMESPACE" --dry-run=client -o yaml | kubectl
   set -a
   . .runtime/database.env
   set +a
-  export RELEASE_NAMESPACE DATABASE_SECRET_NAME
+  : "${DATABASE_CONTEXT:?Select the release context first}"
+  : "${DATABASE_NAMESPACE:?Select the release namespace first}"
+  : "${DATABASE_SECRET_NAME:?Set the Secret name first}"
   INSTALL_BOOTSTRAP_KEY="otj_$(openssl rand -hex 24)"
   export INSTALL_BOOTSTRAP_KEY
   manifest="$(mktemp "${TMPDIR:-/tmp}/orbitjob-database-secret.XXXXXX")"
@@ -143,13 +229,13 @@ json.dump({
     "kind": "Secret",
     "metadata": {
         "name": os.environ["DATABASE_SECRET_NAME"],
-        "namespace": os.environ["RELEASE_NAMESPACE"],
+        "namespace": os.environ["DATABASE_NAMESPACE"],
     },
     "type": "Opaque",
     "stringData": values,
 }, sys.stdout)
 PY
-  kubectl create -f "$manifest"
+  kubectl --context "$DATABASE_CONTEXT" create -f "$manifest"
 )
 ```
 
@@ -157,7 +243,14 @@ PY
 
 此流程仅适用于首次安装。不要为已初始化的数据库生成新的引导 API key。Bootstrap 会将 API key 身份提交到 PostgreSQL，并将其交付到另一个固定名称为 `bootstrap-api-key`、键为 `api-key` 的 Secret。已有交付 Secret 发生冲突属于错误，不能据此替换数据库 API key。`bootstrap.secretName` 已弃用且会被忽略。
 
-检查安装状态并保护好备份后，删除临时输入 DSN 文件。保持生成状态、在线 Secret 和 PostgreSQL 角色密码一致。
+核对安装状态并妥善保存备份后，在创建临时 DSN 文件的终端中删除该文件。
+
+```bash
+rm -f -- "${BOOTSTRAP_DSN_FILE:?}"
+unset BOOTSTRAP_DSN_FILE
+```
+
+确保生成的状态文件、集群中的 Secret 和 PostgreSQL 角色密码保持一致。
 
 ## 迁移执行与兼容性
 
@@ -172,7 +265,9 @@ SELECT version, name, checksum, applied_at
 FROM schema_migrations ORDER BY version;
 ```
 
-当前迁移链从 `0001_baseline` 到 `0028_audit_resource_identity`。除最大版本外，还应验证文件身份和顺序。已发布迁移的字节（包括注释）和已记录校验和必须保持不变。
+当前源码的迁移链从 `0001_baseline` 到 `0033_workspace_administrator_handoff`。除了最大版本号，还应验证文件身份及顺序。已发布迁移的字节内容（包括注释）及记录的校验和必须保持不变。
+
+升级前，使用[候选迁移检查](operations/upgrading.md#validate-candidate-database-migrations)将此台账与候选 Chart 挂载的 SQL 字节内容进行比较。
 
 ### 保留迁移输入通道
 
@@ -225,9 +320,11 @@ WHERE s.tenant_id <> i.tenant_id;
 
 迁移 0008 和 0009 增加 Function 创建回执和 Workflow 调度元数据。应先应用迁移，再部署相应读写方。命名内置预设增加操作时，已有自定义策略文档不会随之扩展。历史 Workflow 计划时间仍为 NULL；被拒绝的行必须包含原因，已记录来源 UID 继续保持唯一性。
 
-迁移 0027 增加个人 Console 账户，不会将 API key 转换为用户或成员资格。已有 API key 继续使用 bcrypt 认证并供脚本调用；它们不能登录 Console。部署匹配的 Admin 镜像，配置 HTTPS 或显式启用回环开发模式，然后遵循[首位管理员设置](accounts.md#create-the-first-administrator)。必须存在活动的 Default 工作区。设置过程以原子方式消耗一次性能力凭据，并记录管理员、显式工作区所有权和永久认领标记。失去管理权限时应使用[运维恢复流程](accounts.md#recover-installation-administration)，不能删除账户或清除该标记。
+迁移 0027 添加个人 Console 账户，不会将 API 密钥转换为用户或成员资格。已有 API 密钥继续使用 bcrypt 认证并服务于脚本，但不能用于登录 Console。请部署对应的 Admin 镜像，配置 HTTPS 或显式的回环开发模式。如果升级后的数据库没有个人账户，请按[手动初始化](accounts.md#manual-initialization)操作。初始化需要处于活动状态的 Default 工作区。配置过程会原子地消费一次性凭据，并记录管理员、明确的工作区所有权和永久认领标记。丢失管理权限时，应使用[运维人员恢复](accounts.md#recover-installation-administration)，而非删除账户或清除该标记。
 
 迁移 0028 将分区父表及其已有分区中的 `audit_events.resource_id` 扩展为 `TEXT`。Checked-definition 审计事件保留完整的 `namespace/name`；合法 Kubernetes 身份可能超过原先 64 字符列的限制。已有行、资源索引、租户策略和应用权限均予以保留。应由拥有表所有权的迁移器应用此迁移，再部署匹配的应用。已有审计分区必须保留该所有权。遵循上述写入方切换和输入通道规则；旧安装在迁移前仍可能拒绝较长身份。一旦记录了较长标识符，恢复为 64 字符列就需要另行审查数据处理方案。
+
+迁移 0029 新增三项内置工作区策略，分别用于审查执行、操作工作负载和编写工作负载。工作区邀请及成员权限变更可以选择这些策略。已有策略文档和成员授权的标识及内容保持不变。
 
 ## 进程配置
 
@@ -254,6 +351,34 @@ set +a
 ## 轮换、端点变更与恢复
 
 更新 Secret 不会重启使用方，重启 Pod 也不会轮换 PostgreSQL 密码。轮换必须协调在线角色变更、DSN、密码字段、本地安装状态、钩子和工作负载重启。Chart 不实现这一协议。`make kind-db` 可以在其 Secret 变化后重启本地 Deployment；它是开发辅助工具，不是通用轮换流程。
+
+### 重启使用方前检查候选角色凭据
+
+请在协调安排的维护窗口中操作。PostgreSQL 修改角色密码前建立的连接，可能在旧密码已经无法通过新连接认证后继续工作。因此，在重启将使用拟定 Secret 的组件之前，必须建立新连接进行检查。
+
+根据该安装环境已经审核的配置值，确认目标服务器、数据库、登录角色和 Secret 键映射。例如，默认映射下 Admin API 读取 `admin-dsn`，而 owner-init Hook 读取 `admin-password`。两项值必须来自同一候选配置。对应的其他组合是 `migrator-dsn` 与 `migrator-password`，以及 `runtime-dsn` 与 `runtime-password`。owner-init 能够根据其 Secret 中的密码重设 PostgreSQL 角色密码，即使配对 DSN 已包含更新的密码。
+
+将候选 DSN 的准确值及其配对密码分别放在权限模式为 `0600` 的私有普通文件中。密码文件必须包含 Secret 的原始值，不得附加换行。不要将这两个文件的内容写入终端输出或维护记录。使用提供 `check-role-credential --help` 的发行包二进制文件。此命令仅在包含凭据检查的构建中可用。较早的发行包须先取得包含此命令、版本匹配且经过审核的配置工具，才能执行本流程。
+
+数据库管理员完成协调的密码变更后，在修改线上 Secret、重启使用方或执行 Helm Hook 前运行检查。运行环境必须能够按照候选 DSN 的 TLS 配置连接目标数据库。
+
+```bash
+configure=(go run ./cmd/configure)
+if [[ -n ${ORBITJOB_CONFIGURE:-} ]]; then
+  configure=("$ORBITJOB_CONFIGURE")
+fi
+"${configure[@]}" check-role-credential \
+  --database-dsn-file "${CANDIDATE_ROLE_DSN_FILE:?Set the private candidate DSN file}" \
+  --password-file "${CANDIDATE_ROLE_PASSWORD_FILE:?Set the private paired password file}" \
+  --expect-database "${EXPECTED_DATABASE:?Enter the expected database}" \
+  --expect-user "${EXPECTED_DATABASE_USER:?Enter the expected login role}"
+```
+
+该检查比较配对值，并通过新连接确认数据库、登录角色和当前活动角色。发现不匹配或连接失败时，请停止操作。在数据库管理员与安装环境维护人员核对并纠正候选值之前，不得应用候选配置或执行 owner-init。该检查不会修改角色、本地状态或 Secret；它仅观察自身建立的新连接。
+
+重启任何组件前，应确认其已部署的 Secret 名称与键引用和审核过的候选配置一致。协调变更完成后，确认目标工作负载已经重启、达到就绪状态并能通过正常应用入口处理获得授权的请求。记录已经验证的角色、数据库、发行版本和组件。
+
+### 端点变更与恢复
 
 更改端点会改变安装的数据来源。应停止写入方、备份、恢复或迁移数据，并在切换凭据前验证新服务器。在验证新安装的历史、账户、策略、执行证据和归档读取前，保留旧数据库和卷。参见[备份与恢复](operations/backup-and-recovery.md)。
 

@@ -1,13 +1,14 @@
 # Database configuration
 
-OrbitJob uses one installation database with separate credentials for schema
-maintenance, the Admin API and runtime components. PostgreSQL holds definitions,
-execution metadata, authorization, accounts and audit history. Execution output
-and lifecycle bodies are stored separately on the log archive PVC.
+Prepare the database before [installing the chart](setup/installation.md).
+One PostgreSQL database holds definitions, execution metadata, accounts,
+authorization and audit history. Schema maintenance, the Admin API and runtime
+components use separate credentials. The log archive keeps execution output
+and lifecycle event bodies on its own PVC.
 
-Complete this procedure before [installing the chart](setup/installation.md).
-For the contributor kind environment, `make kind-db` prepares the local server
-and Secret; do not apply its fixed development credentials to an external server.
+For the contributor kind environment, `make kind-db` prepares the database and
+its Kubernetes Secret. Its fixed credentials are for that local environment.
+For an external server, provision the roles and credentials below.
 
 ## Database roles and administrator access
 
@@ -17,11 +18,10 @@ Provision an existing database and a bootstrap account with `LOGIN`,
 that trusted extension without superuser access. External services may impose
 additional extension or schema restrictions; verify those before setup.
 
-When OrbitJob roles already exist under another creator, the bootstrap account
-also needs `ADMIN OPTION` on them. `CREATEROLE` alone does not confer management
-of every existing role. A database administrator must repair unexpected
-`SUPERUSER`, `BYPASSRLS`, `CREATEROLE`, `INHERIT` or `LOGIN` attributes. The setup
-check rejects role drift rather than silently accepting a broader privilege.
+For pre-existing OrbitJob roles, review the
+[external database handoff](#prepare-an-external-database-handoff). A database
+administrator must repair unexpected `SUPERUSER`, `BYPASSRLS`, `CREATEROLE`,
+`INHERIT` or `LOGIN` attributes before role initialization can continue.
 
 Owner initialization creates these identities:
 
@@ -68,11 +68,16 @@ default. The files contain credentials, are created with mode `0600` and are
 ignored by Git. Their directory is created privately. Keep a protected backup
 of both files with the installation records.
 
+For a packaged installation, keep the verified `ORBITJOB_CONFIGURE` binary
+selected in the [installation guide](setup/installation.md#use-a-packaged-release).
+For a source installation, run the setup commands from the selected source
+root with `ORBITJOB_CONFIGURE` unset.
+
 An existing state file takes precedence over new connection options. Repeated
-setup loads that file and refreshes the environment file without reconnecting
-to PostgreSQL or rotating credentials. The message `Existing database
-configuration is valid` describes the stored configuration, not a live server
-health check.
+setup loads that file and refreshes the environment file without rotating
+credentials. With the expected database and login options, external setup
+checks the stored connection before refreshing the environment. Other setup
+calls refresh the file using the stored configuration alone.
 
 `--reconfigure` replaces bundled state and generates new role passwords; it
 does not change live database passwords by itself. External mode rejects it.
@@ -86,15 +91,26 @@ default endpoint is `postgres://pg:5432/orbitjob?sslmode=disable` and the defaul
 bootstrap username is `orbitjob`. Supply an endpoint appropriate to the actual
 network and use verified TLS settings where required.
 
-In Bash, read the existing server owner password without echo:
+Paste the complete block into an interactive Bash terminal. Enter the actual
+in-cluster endpoint and the existing server owner password when prompted.
+The terminal does not echo the password.
 
 ```bash
-read -r -s -p 'PostgreSQL owner password: ' PG_PASSWORD
-printf '\n'
-export PG_PASSWORD
-go run ./cmd/configure setup --mode bundled \
-  --bundled-endpoint 'postgres://pg:5432/orbitjob?sslmode=disable'
-unset PG_PASSWORD
+(
+  set -e
+  printf '%s' 'In-cluster PostgreSQL endpoint without credentials: ' >&2
+  IFS= read -r BUNDLED_ENDPOINT || exit 1
+  printf '%s' 'Existing PostgreSQL owner password: ' >&2
+  IFS= read -r -s PG_PASSWORD || exit 1
+  printf '\n' >&2
+  [[ -n $BUNDLED_ENDPOINT && -n $PG_PASSWORD ]] || exit 1
+  export PG_PASSWORD
+  configure=(go run ./cmd/configure)
+  if [[ -n ${ORBITJOB_CONFIGURE:-} ]]; then
+    configure=("$ORBITJOB_CONFIGURE")
+  fi
+  "${configure[@]}" setup --mode bundled --bundled-endpoint "$BUNDLED_ENDPOINT"
+) </dev/tty
 ```
 
 This command does not test connectivity, create roles or apply migrations. The
@@ -110,35 +126,137 @@ preserves connection/TLS query parameters when deriving role DSNs, and removes
 query login overrides `user`, `password`, `passfile`, `service` and `servicefile`.
 Generated usernames and passwords are encoded with URL rules.
 
-Create a private DSN file using a secret editor or protected credential channel:
+In Bash, create a new private DSN file. Keep this shell open through setup
+and cleanup. Create the file only once for this installation attempt.
 
 ```bash
 umask 077
-install -m 0600 /dev/null /tmp/orbitjob-bootstrap-dsn
+BOOTSTRAP_DSN_FILE="$(mktemp "${TMPDIR:-/tmp}/orbitjob-bootstrap-dsn.XXXXXXXX")"
 ```
 
-Write a URI such as this into that file, replacing the example values:
+Prepare the real URI using the following format:
 
 ```text
 postgres://dbadmin:PERCENT_ENCODED_PASSWORD@db.example.com:5432/orbitjob?sslmode=verify-full
 ```
 
-Run from the selected source root:
+Paste the whole block. Enter the URI at the hidden prompt. The shell writes
+it to the private file.
 
 ```bash
-go run ./cmd/configure setup --mode external \
-  --database-dsn-file /tmp/orbitjob-bootstrap-dsn \
+(
+  set -e
+  umask 077
+  [[ -f "${BOOTSTRAP_DSN_FILE:?Create the private DSN file first}" && ! -L "$BOOTSTRAP_DSN_FILE" ]] || exit 1
+  printf '%s' 'Bootstrap PostgreSQL URI: ' >&2
+  IFS= read -r -s BOOTSTRAP_URI || exit 1
+  printf '\n' >&2
+  [[ -n $BOOTSTRAP_URI ]] || exit 1
+  printf '%s\n' "$BOOTSTRAP_URI" > "$BOOTSTRAP_DSN_FILE"
+) </dev/tty
+```
+
+### Prepare an external database handoff
+
+The database administrator supplies the service address, database name and
+bootstrap login separately from the private connection URI. Give the bootstrap
+login `LOGIN`, `CREATEROLE` and the required database ownership and extension
+privileges. The installer can then run configuration as that login without a
+superuser credential. Keep the bootstrap login distinct from the managed logins
+issued by setup.
+
+Before reusing a server with existing OrbitJob roles, confirm that they belong
+to this installation. A bootstrap login with `CREATEROLE` also needs effective
+`ADMIN OPTION` to set the passwords of the existing `orbitjob_migrator`,
+`orbitjob_admin` and `orbitjob_runtime` roles. When `orbitjob_table_owner`
+exists, the bootstrap login must also be able to grant its membership to
+`orbitjob_migrator`. That authority requires `ADMIN OPTION` held directly or
+through inherited membership.
+
+On PostgreSQL 17, the DBA can grant the needed authority for a specific managed
+role. Replace `orbitjob_installer` with the installation's bootstrap login.
+Apply only the grant for a role identified by the preflight and confirmed to
+belong to this installation.
+
+```sql
+GRANT orbitjob_runtime TO orbitjob_installer
+  WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+GRANT orbitjob_table_owner TO orbitjob_installer
+  WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+```
+
+These grants enable administration with `INHERIT` and `SET` disabled for the
+bootstrap login's memberships. Review any other existing memberships. Fresh
+installations can let the bootstrap login create the managed roles in a
+dedicated PostgreSQL server.
+
+### Confirm the external database before setup
+
+Obtain the expected PostgreSQL service address, database name and bootstrap
+login from the database administrator's handoff. Compare the address in the
+URI with that record. Enter the expected database and login from the handoff
+as separate inputs to the read-only check. Keep this shell for setup.
+
+```bash
+configure=(go run ./cmd/configure)
+if [[ -n ${ORBITJOB_CONFIGURE:-} ]]; then
+  configure=("$ORBITJOB_CONFIGURE")
+fi
+unset EXPECTED_DATABASE EXPECTED_DATABASE_USER
+IFS= read -r -p 'Database name from the handoff: ' EXPECTED_DATABASE &&
+  IFS= read -r -p 'Bootstrap login from the handoff: ' EXPECTED_DATABASE_USER &&
+  "${configure[@]}" setup --mode external --check-only \
+    --database-dsn-file "${BOOTSTRAP_DSN_FILE:?Create the private DSN file first}" \
+    --expect-database "${EXPECTED_DATABASE:?Enter the expected database}" \
+    --expect-user "${EXPECTED_DATABASE_USER:?Enter the expected login}"
+```
+
+The check compares the connected database and active login against the
+handoff and verifies `CREATEROLE` and database-owner rights. The message
+`PostgreSQL checked administration of existing OrbitJob login roles and table owner.`
+confirms the check covered authority to set passwords for existing managed
+login roles and to grant membership in an existing table-owner role. If that
+line is absent, have the database administrator confirm both permissions
+before running first setup. The check also reports the server session's TLS
+and the client's certificate policy separately.
+Use `sslmode=verify-full` to require certificate chain and host name
+verification on TCP connections. Resolve discrepancies with the database
+administrator before running setup. The check leaves roles and local output
+files untouched. Role attributes, other role grants, extension policy and
+migration execution still require separate verification.
+
+If the workstation uses `PGSSLMODE` or `PGSSLROOTCERT`, put the required
+nonempty `sslmode` and `sslrootcert` values in the private URI. Role DSNs
+preserve URI options. The workstation's environment stays local. The tool
+rejects inherited values that would be lost from the generated settings
+before first setup or during the read-only check. Clear inherited overrides
+when the approved URI uses its own defaults. A connection with verified TLS
+on the workstation still requires the same trust configuration for its
+[runtime consumers](#tls-files).
+
+After the read-only check succeeds, run setup with the same expected values.
+First setup repeats the connection and role administration checks
+before modifying PostgreSQL when using a tool that supports both checks.
+
+```bash
+"${configure[@]}" setup --mode external \
+  --database-dsn-file "${BOOTSTRAP_DSN_FILE:?Create the private DSN file first}" \
+  --expect-database "${EXPECTED_DATABASE:?Enter the expected database}" \
+  --expect-user "${EXPECTED_DATABASE_USER:?Enter the expected login}" \
   --state .runtime/database.json \
   --runtime-env .runtime/database.env
 ```
 
 The input must be a regular private file with no group or other permission.
-Initial external setup connects with a five-second ping timeout, initializes
+Initial external setup checks the connection with a five-second timeout, initializes
 roles and passwords, then checks login connectivity as migrator, admin and
 runtime. It does not apply numbered migrations or create the Default workspace.
-Stop on an authentication, TLS, role or connectivity error. Preserve any partial
-role setup and investigate before retrying; the database can have changed even
-when local state was not written.
+If setup fails, keep the file and check the error before retrying. If the
+state file was written, rerun the setup command with the same paths to refresh
+the environment file. If no state was written, ask the database administrator
+to check which roles or passwords changed. A fresh attempt generates new role
+passwords. Confirm that those roles belong to this installation and correct
+the error before repeating setup with the original input file.
 
 A setup machine's port-forward is not an address cluster Pods can use. Configure
 a DNS endpoint reachable by all consumers or derive a separate in-cluster Secret
@@ -147,26 +265,42 @@ must preserve the intended database, TLS identity and credential mapping.
 
 ### TLS files
 
-A DSN can contain `sslrootcert`, `sslcert` or `sslkey`, but each referenced path
-must exist for every consumer. Host files do not appear in Pods. The current
-chart has no general database TLS volume-mount settings; provide a maintained
-customization for owner-init, migrate, bootstrap and all application consumers
-when private CA or client-certificate files are needed. Verify that rendered
-Pods receive those files before installation. Do not weaken `sslmode` to bypass
-a missing trust configuration.
+A DSN can contain `sslrootcert`, `sslcert` or `sslkey`. Each referenced path
+must be readable in every consumer's environment. Host files do not appear
+in Pods. The current chart has no general database TLS volume-mount settings.
+Provide a maintained customization for owner-init, migrate, bootstrap and all
+application consumers when private CA or client-certificate files are needed.
+Verify that rendered Pods receive those files before installation. Do not
+weaken `sslmode` to bypass a missing trust configuration.
 
 ### Create the installation Secret
 
-For a first installation, load the generated shell environment and create one
-Secret in the release namespace. This example uses the chart's default Secret
-name and keys. Set the namespace to the intended installation, then check the
-context:
+For a first installation, create the release namespace using
+[the installation procedure](setup/installation.md#prepare-namespaces-and-database-credentials).
+Then select that context and namespace and enter the Secret name configured in
+the chart values. The default Secret name is `orbitjob-database`.
 
 ```bash
-export RELEASE_NAMESPACE=orbitjob-system
-export DATABASE_SECRET_NAME=orbitjob-database
-kubectl config current-context
-kubectl create namespace "$RELEASE_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+unset DATABASE_CONTEXT DATABASE_NAMESPACE DATABASE_SECRET_NAME
+if {
+  kubectl config get-contexts -o name &&
+  printf '%s' 'Intended Kubernetes context: ' >&2 &&
+  IFS= read -r DATABASE_CONTEXT &&
+    [[ -n $DATABASE_CONTEXT ]] &&
+  printf '%s' 'Release namespace: ' >&2 &&
+  IFS= read -r DATABASE_NAMESPACE &&
+    [[ $DATABASE_NAMESPACE =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] &&
+  printf '%s' 'Database Secret name from the reviewed chart values: ' >&2 &&
+  IFS= read -r DATABASE_SECRET_NAME &&
+    [[ $DATABASE_SECRET_NAME =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] &&
+  kubectl --context "$DATABASE_CONTEXT" get namespace "$DATABASE_NAMESPACE"
+} </dev/tty; then
+  export DATABASE_CONTEXT DATABASE_NAMESPACE DATABASE_SECRET_NAME
+else
+  unset DATABASE_CONTEXT DATABASE_NAMESPACE DATABASE_SECRET_NAME
+  printf 'Select a reachable context and an existing release namespace first.\n' >&2
+  false
+fi
 ```
 
 The following command creates a private temporary manifest and does not place
@@ -180,7 +314,9 @@ kubectl. It deliberately refuses an existing Secret:
   set -a
   . .runtime/database.env
   set +a
-  export RELEASE_NAMESPACE DATABASE_SECRET_NAME
+  : "${DATABASE_CONTEXT:?Select the release context first}"
+  : "${DATABASE_NAMESPACE:?Select the release namespace first}"
+  : "${DATABASE_SECRET_NAME:?Set the Secret name first}"
   INSTALL_BOOTSTRAP_KEY="otj_$(openssl rand -hex 24)"
   export INSTALL_BOOTSTRAP_KEY
   manifest="$(mktemp "${TMPDIR:-/tmp}/orbitjob-database-secret.XXXXXX")"
@@ -208,13 +344,13 @@ json.dump({
     "kind": "Secret",
     "metadata": {
         "name": os.environ["DATABASE_SECRET_NAME"],
-        "namespace": os.environ["RELEASE_NAMESPACE"],
+        "namespace": os.environ["DATABASE_NAMESPACE"],
     },
     "type": "Opaque",
     "stringData": values,
 }, sys.stdout)
 PY
-  kubectl create -f "$manifest"
+  kubectl --context "$DATABASE_CONTEXT" create -f "$manifest"
 )
 ```
 
@@ -229,9 +365,15 @@ and delivers it to a separate fixed Secret named `bootstrap-api-key`, key
 `api-key`. A conflicting existing delivery Secret is an error, not a reason to
 replace the database key. `bootstrap.secretName` is deprecated and ignored.
 
-After checking installation state and protecting its backup, remove the
-temporary input DSN file. Keep generated state, the live Secret and PostgreSQL
-role passwords consistent.
+After checking the installation state and protecting its backup, remove the
+temporary DSN file in the shell where you created it.
+
+```bash
+rm -f -- "${BOOTSTRAP_DSN_FILE:?}"
+unset BOOTSTRAP_DSN_FILE
+```
+
+Keep generated state, the live Secret and PostgreSQL role passwords consistent.
 
 ## Migration execution and compatibility
 
@@ -253,9 +395,13 @@ SELECT version, name, checksum, applied_at
 FROM schema_migrations ORDER BY version;
 ```
 
-The current chain is `0001_baseline` through `0028_audit_resource_identity`. Verify
-file identity and ordering as well as the maximum version. Published migration
-bytes, including comments, and recorded checksums must remain unchanged.
+The current source migration chain is `0001_baseline` through
+`0033_workspace_administrator_handoff`. Verify file identity and ordering as
+well as the maximum version. Published migration bytes, including comments,
+and recorded checksums must remain unchanged.
+
+Before an upgrade, use the [candidate migration check](operations/upgrading.md#validate-candidate-database-migrations)
+to compare this ledger with the SQL bytes that the candidate Chart mounts.
 
 ### Preserve the migration input channel
 
@@ -358,7 +504,8 @@ Migration 0027 adds personal Console accounts without converting API keys into
 users or memberships. Existing API keys keep their bcrypt authentication and
 serve scripts; they cannot sign in to the Console. Deploy the matching Admin
 image, configure HTTPS or explicit loopback development mode and follow
-[first administrator setup](accounts.md#create-the-first-administrator).
+[manual initialization](accounts.md#manual-initialization) if the upgraded
+database has no personal accounts.
 The active Default workspace is required. Setup atomically consumes a one-time
 capability and records the administrator, explicit workspace ownership and
 permanent claim marker. Lost administration uses
@@ -375,6 +522,11 @@ must retain that ownership. Follow the writer cutover and input-channel rules
 above; older installations can still reject a long identity until migrated.
 Reverting to a 64-character column requires separately reviewed data handling
 once longer identifiers have been recorded.
+
+Migration 0029 adds three built-in workspace policies for reviewing runs,
+operating workloads and authoring workloads. Workspace invitations and
+member access changes can select these policies. Existing policy documents
+and membership grants retain their identifiers and contents.
 
 ## Process configuration
 
@@ -410,6 +562,62 @@ password fields, local installation state, hooks and workload restarts. The
 chart does not implement that protocol. `make kind-db` can restart local
 Deployments after its Secret changes; it is a development helper rather than
 a general rotation workflow.
+
+### Check a candidate role credential before restarting consumers
+
+Use a coordinated maintenance window. A connection established before
+PostgreSQL changes a role password can keep working after the old password
+stops authenticating new connections. Check with a new connection before
+restarting a consumer that will use the proposed Secret.
+
+Confirm the intended server, database, login role and Secret key mapping from
+the installation's reviewed values. For example, with the default mapping
+the Admin API reads `admin-dsn`, while the owner-init hook reads
+`admin-password`. Use both values from the same candidate. The equivalent
+pairs are `migrator-dsn` with `migrator-password`, and `runtime-dsn` with
+`runtime-password`. Owner-init can reset a PostgreSQL role to the password
+in its Secret, including when the paired DSN already contains a newer
+password.
+
+Put the exact candidate DSN and the paired password in separate private
+regular files with mode `0600`. The password file must contain the raw Secret
+value without an added newline. Keep both files out of terminal output and
+maintenance records. Use a package binary that exposes
+`check-role-credential --help`. This command is available in builds that
+include the credential check. Earlier packages require a matching reviewed
+configuration tool with the command before following this procedure.
+
+After the database administrator makes the coordinated password change,
+run the check before changing the live Secret, restarting consumers or
+running Helm hooks. Run it from an environment that can reach the intended
+database using the candidate DSN's TLS settings.
+
+```bash
+configure=(go run ./cmd/configure)
+if [[ -n ${ORBITJOB_CONFIGURE:-} ]]; then
+  configure=("$ORBITJOB_CONFIGURE")
+fi
+"${configure[@]}" check-role-credential \
+  --database-dsn-file "${CANDIDATE_ROLE_DSN_FILE:?Set the private candidate DSN file}" \
+  --password-file "${CANDIDATE_ROLE_PASSWORD_FILE:?Set the private paired password file}" \
+  --expect-database "${EXPECTED_DATABASE:?Enter the expected database}" \
+  --expect-user "${EXPECTED_DATABASE_USER:?Enter the expected login role}"
+```
+
+The check compares the pair and confirms the database, login and active role
+using a fresh connection. Stop at a mismatch or connection failure. Do not
+apply the candidate or run owner-init until the database administrator and
+installation maintainer reconcile the staged values. The check does not
+change roles, local state or the Secret. It observes only the new connection
+it opened.
+
+Before restarting any component, confirm its deployed Secret name and key
+references match the reviewed candidate. After the coordinated change,
+verify that the intended workloads have restarted, reached readiness and can
+serve an authorized request through the normal application entry point.
+Record which role, database, release and components were verified.
+
+### Endpoint changes and recovery
 
 Changing endpoints changes the installation's data source. Stop writers, back
 up, restore or migrate data and validate the new server before switching

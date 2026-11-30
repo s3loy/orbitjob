@@ -1,8 +1,6 @@
 # 架构
 
-OrbitJob 使用 Kubernetes Job 执行容器工作负载，使用 PostgreSQL 记录持久化
-执行事实，并通过 Admin API 管理定义和访问权限。Operator 控制执行。
-Scheduler 根据已记录的观测结果评估 SLO。这些职责在故障和恢复期间仍保持独立。
+手动触发作业时，Admin API 先检查调用权限，再发布 JobRun。Operator 准入该 Run，将执行记录写入 PostgreSQL，并创建 Kubernetes Job。随后，Kubernetes 启动工作负载 Pod。Scheduler 单独负责根据已有观测数据评估 SLO。
 
 ## 组件
 
@@ -17,11 +15,7 @@ Scheduler 根据已记录的观测结果评估 SLO。这些职责在故障和恢
 | Console | 在 Admin API 的 `/console/` 同源地址下提供浏览器界面，用于编写定义、执行、监控和访问管理。 |
 | CLI | 调用 HTTP API，并使用 kubectl 进行安装诊断；它不访问数据库。 |
 
-安装命令生成数据库凭据（`configure`）、应用有序且带校验和的迁移（`migrate`）、
-交付引导密钥（`bootstrap`），并签发个人账户设置和恢复能力令牌
-（`orbitjob-identity`）。这些命令需要安装管理权限，与普通工作负载客户端相互独立。
-请参阅[数据库设置](database-setup.md)、[账户](accounts.md)和
-[本地部署](local-deployment.md)。
+安装命令依次负责生成数据库凭据（`configure`）、应用按顺序排列并校验校验和的迁移（`migrate`）、交付引导密钥并在全新 Helm 安装时初始化首个 Console 账户（`bootstrap`），以及签发手动设置和恢复所需的凭据（`orbitjob-identity`）。这些命令要求安装管理权限，独立于普通工作负载客户端。参阅[数据库设置](database-setup.md)、[账户](accounts.md)和[本地部署](local-deployment.md)。
 
 ## 定义与执行
 
@@ -31,7 +25,7 @@ JobRun 表示一次逻辑执行请求；WorkflowRun 协调其步骤 Run。每个
 绑定一个 Kubernetes Job。Kubernetes 退避机制可以在同一 Attempt 中创建多个 Pod。
 
 手动作业触发和 Function 调用发布 JobRun 资源；Workflow 触发发布 WorkflowRun
-资源。响应引用资源及触发标识，台账记录随后异步生成。计划触发项和工作流步骤在发布前
+资源。响应包含资源引用和触发标识。Operator 稍后才创建台账记录，因此收到回执后立即查询历史，可能查不到这次运行。计划触发项和工作流步骤在发布前
 记录持久化身份。发生中断后，协调过程使用已存储的身份。
 
 平台只有 Kubernetes Job 这一种执行后端，不提供进程内 worker 回退。

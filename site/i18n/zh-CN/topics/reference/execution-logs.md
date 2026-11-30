@@ -1,16 +1,18 @@
 # 执行日志
 
-执行归档跨 Attempt 保留有界的生命周期事件和容器 stdout/stderr，不依赖 Pod 保留。Console 的 **Execution logs** 面板提供 Attempt 和阶段筛选、搜索、跟随、复制和下载功能。[读取日志](tasks/read-logs.md) 介绍工作负载用户的操作流程。本页介绍安装容量、采集和恢复。
+工作负载 Pod 消失后，归档仍会保留生命周期事件和容器的标准输出、标准错误，具体范围受保留期限和容量限制。要在 Console 中查找某个 Attempt 的输出、按阶段筛选、跟踪更新或下载日志，请参阅[读取日志](tasks/read-logs.md)。以下内容供安装实例管理员规划容量、配置采集和恢复归档时使用。
 
-命令证据记录经过审查的镜像和 argv、已输出内容，以及观测到的退出码或信号。仅当工作负载打印或跟踪容器内执行的 shell 命令时，这些命令才会出现在日志中。应将保留输出视为敏感信息。日志可用性与 Run 已确认的业务结果是不同事项。
+对于执行的命令，归档记录经过审核的镜像和参数列表、实际收到的输出，以及观测到的退出码或信号。只有工作负载主动打印命令或开启命令跟踪，日志才会列出 shell 内执行的命令。请按敏感信息处理保留的输出，并根据 Run 记录的结果判断执行是否成功。
+
+在封存失败 Run 的归档之前，观察器可记录最后一次 Attempt 对应的 Kubernetes Job 的最终失败情况。观察器从执行账本定位该 Attempt，并核验 Job UID、JobRun 控制器及固定修订版本。归档将最终条件的原因作为退出阶段事件，与容器退出记录一并保留。此过程要求在原始 Job 被移除之前完成观察。新增事件同样受归档的容量和保留期限限制。
 
 ## 安装与容量
 
-Chart 启用一个 Fluent Bit 节点采集器和一个 `orbitjob-log-archive` StatefulSet。归档在绑定来源前会验证 JobRun、Job 和 Pod UID，以及台账中固定的 Attempt。它将 gzip 分段、有界清单和生命周期事件写入专用 PVC。PostgreSQL 保存租户范围内的身份目录和清理请求。
+Chart 启用 Fluent Bit 节点采集器和一个 `orbitjob-log-archive` StatefulSet。归档在绑定来源前，核验 JobRun、Job 和 Pod 的 UID 以及执行账本中固定的 Attempt。归档将 gzip 分段文件、容量受限的清单及生命周期事件写入专用 PVC。PostgreSQL 保存租户范围的标识目录和清理请求。归档在已配置的工作负载命名空间内监听 JobRun 和执行 Pod；Chart 通过各命名空间中的 Role 授予这些监听权限。重新启动时，归档从 PVC 中的清单恢复待处理的目录更新。
 
-归档使用受信任的 Runtime 数据库登录账户。Admin 使用独立的 Admin 登录账户读取目录和提交带审计的清理请求，并使用内部读取方 mTLS。采集器身份与读取方身份具有不同的内部能力。采集器镜像在 Chart values 中固定为 Fluent Bit 4.2.3 和一个摘要。
+归档使用受信任的 Runtime 数据库登录账户。Admin 使用独立的 Admin 登录账户读取目录和提交带审计的清理请求，并使用内部读取方 mTLS。采集器和读取方使用不同的身份，各自只有相应的内部权限。Chart 配置指定 Fluent Bit 4.2.3，并按摘要固定采集器镜像。
 
-源码开发 kind 安装及所需工具和资源参见[本地部署](local-deployment.md)。数据库 PVC 迁移需要针对该安装单独制定方案；归档容量设置不能替代该流程。修改需要保留的数据库、归档或采集器存储前，遵循[备份与恢复](operations/backup-and-recovery.md)要求。默认归档 PVC 为 10 GiB。安装前应审查 `logs` 值；主机磁盘变大不会自动增加文件系统容量。
+源代码开发用 kind 安装及其工具和资源要求参阅[本地部署](local-deployment.md)。数据库 PVC 迁移需要针对该安装实例制定独立方案；归档容量配置不提供此操作流程。变更保留的数据库、归档或采集器存储前，请遵循[备份与恢复](operations/backup-and-recovery.md)。默认归档 PVC 为 10 GiB。安装前请核对 `logs` 配置值。对于现有归档，在变更声明模板或计划 PVC 扩容之前，请执行[存储预检](operations/upgrading.md#check-archive-storage-before-upgrade)。请分别核对实际挂载的文件系统和宿主机磁盘。
 
 | 预算 | 默认值与行为 |
 |---|---|
@@ -65,7 +67,7 @@ logs:
 
 封存后的归档仍可能存在采集缺口。能够确定边界时，归档会记录缺口的范围，否则会标明范围未知。主清单写满后，预留控制块会记录丢失标记，以及用于保留和清理的已确认完成与封存信息。即使输出缺失，仍以 Run 已确认的成功、失败或取消结果为准。归档只能返回已经采集的输出。
 
-**Delete retained logs** 需要独立的 `instance:DeleteLogs` 或 `function:DeleteLogs` 权限。该操作提交带审计的清理请求，可以在保护期内删除终态归档。回执确认的是请求，不代表立即删除。清理会保留执行摘要。
+**Delete retained logs** 需要独立的 `instance:DeleteLogs` 或 `function:DeleteLogs` 权限。该操作请求清理一次已完成执行的全部保留输出，范围涵盖所有 Attempt，在保护期内也可提交。HTTP 202 和 `{"state":"requested"}` 表示清理请求和审计事件已登记。清理异步执行，并保留执行摘要。
 
 ## API 与权限
 
@@ -79,9 +81,11 @@ DELETE /api/v1/instances/{run_id}/logs/archive
 
 读取和下载需要 `instance:ReadLogs`；删除需要 `instance:DeleteLogs`。这些授权独立于普通运行读取权限。Function 历史使用 `/api/v1/functions/{id}/runs/{history_uuid}/logs/archive`，导出时加上 `/download`。该路由依据持久化的 Function 父定义和分组，使用 `function:ReadLogs` 或 `function:DeleteLogs` 授权。租户隔离和显式 Deny 贯穿所有操作。浏览器调用方不提供 Pod 或命名空间定位信息。
 
-查询支持 `after`、`limit`（最大 1,000）、正数 `attempt` 和 `search`（最多 256 字符）。默认分页上限为 500。跟随操作从最后一个游标继续，搜索仅针对保留证据。响应包含采集状态、缺口、输出字节数、保留字节数、限制字节数和保护到期时间。下载包含省略信息、采集状态变化和明确结束标记。即使初始响应头已成功返回，部分传输也不属于完整导出。
+读取和下载支持 `after`、`limit`、`attempt` 和 `search`。这些参数仅用于获取记录。`limit` 可取 1 至 1,000，省略或传入 `0` 时默认每页最多 500 条。用正整数 `attempt` 读取指定的 Attempt，省略或传入 `0` 时读取所有 Attempt。读取下一页时，将响应中的 `next` 游标作为 `after` 传入。搜索最多接受 256 个 Unicode 码点，只匹配仍在归档中的记录。响应包含采集状态、缺口、输出字节数、保留字节数、限制字节数和保护到期时间。下载包含省略信息、采集状态变化和明确结束标记。即使初始响应头已成功返回，下载中断时，已收到的内容仍不完整。
 
-独立的 `/attempts/{attempt}/logs` 路由从保留的 Kubernetes 资源读取有界快照，期限为五秒，最多包含末尾 500 行和 65,536 字节。`attempt` 指台账 Attempt 编号。该路由会验证不可变所有权，不承诺持久保留；Kubernetes 垃圾回收可能使其不可用。
+在 Console 中，**Follow output** 从最后一次读取成功的游标开始轮询。读取失败时，清除已加载的记录并重置游标。重新连接 Follow 时，将从所选查询的起始位置读取。**Copy loaded output** 复制当前加载的记录。**Copy filtered output** 按当前阶段、Attempt 和搜索条件复制已加载的匹配记录。**Download logs** 重新获取保留的归档，不使用面板中的筛选条件。**Download filtered logs** 将导出的每条记录与其序号及时间戳关联，以便与 Console 对照。
+
+独立的 `/attempts/{attempt}/logs` 路由从保留的 Kubernetes 资源读取有限的快照，期限为五秒，最多 500 行尾部日志及 65,536 字节。`attempt` 表示执行账本中的 Attempt 序号。该路由核验不可变的归属关系，不承诺持久保留；Kubernetes 垃圾回收可能使其不可用。对于具有已核验最终失败条件的保留 Job，即使 `state` 为 `ready` 且快照包含容器输出，`reason` 仍包含 Kubernetes 失败原因。
 
 归档读取传递调用方取消信号，并具有包含排队时间在内的五秒工作预算。每个归档进程允许四个并发读取，每租户最多两个。分段快照会与追加和删除协调，解压与搜索避免持有安装元数据锁。取消或预算耗尽时返回不可用，不会返回看似完整的空页面。Go 取消无法强制中断已经在操作系统中阻塞的文件系统调用。
 
@@ -91,10 +95,18 @@ DELETE /api/v1/instances/{run_id}/logs/archive
 
 新清单包含内容校验和。没有校验和的旧清单继续执行结构和 gzip 完整性检查，不追溯保证内容校验和。校验和可检测损坏，但不能认证控制该卷的管理员所做的编辑。隔离目录不参与自动清理无引用文件，并继续占用容量。
 
-检查 `orbitjob_archive_corruption_total` 并保留受影响目录。不要删除证据或构造空清单来清除错误。替换前应在隔离环境中验证协调备份。在匹配的源码检出中使用 Go 1.27.4 或更高版本，检查已停止的归档或一致的隔离卷副本：
+检查 `orbitjob_archive_corruption_total` 并保留受影响目录。不要删除证据或构造空清单来清除错误。替换前应在隔离环境中验证协调备份。
 
-```sh
-go run ./internal/logarchive/inspectcmd --directory /path/to/archive-copy --timeout 1m
+```bash
+bash -e <<'BASH'
+IFS= read -r -p 'Stopped archive or isolated copy directory: ' archive_dir </dev/tty
+if [[ ! -d "$archive_dir" || ! -r "$archive_dir" || ! -x "$archive_dir" ]]; then
+  printf '%s\n' 'Enter the path to an accessible archive directory.' >&2
+  exit 1
+fi
+
+go run ./internal/logarchive/inspectcmd --directory "$archive_dir" --timeout 1m
+BASH
 ```
 
 命令输出包含归档哈希和完整性检查结果的 JSON，不包含容器输出。底层程序未发现问题时退出 0，发现问题时退出 1，根目录不安全或检查不完整时退出 2。`go run` 还会报告非零的子进程退出状态。检查会拒绝活动写入锁，不会创建缺失的锁文件，并在达到 10,000 个归档目录或指定时间预算时停止。中断的检查不能证明剩余归档的完整性。副本本身必须一致。

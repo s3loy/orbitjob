@@ -1,10 +1,10 @@
 # Architecture
 
-OrbitJob uses Kubernetes Jobs to execute container workloads, PostgreSQL to
-record durable execution facts, and the Admin API to manage definitions and
-access. The Operator controls execution. The scheduler evaluates SLOs from
-recorded observations. These responsibilities remain separate during failures
-and recovery.
+A manual job trigger passes through three components. The Admin API authorizes
+the request and publishes a JobRun. The Operator admits the Run, records its
+execution in PostgreSQL and creates a Kubernetes Job. Kubernetes starts the
+workload Pods. The scheduler handles a separate task: it evaluates SLOs from
+recorded observations.
 
 ## Components
 
@@ -20,8 +20,9 @@ and recovery.
 | CLI | Calls the HTTP API and uses kubectl for installation diagnostics; it has no database access. |
 
 Installation commands generate database credentials (`configure`), apply ordered
-checksummed migrations (`migrate`), deliver the bootstrap key (`bootstrap`) and
-issue personal-account setup/recovery capabilities (`orbitjob-identity`). They
+checksummed migrations (`migrate`), deliver the bootstrap key and initialize
+the first Console account on a new Helm installation (`bootstrap`), and issue
+manual setup and recovery capabilities (`orbitjob-identity`). They
 require installation authority and are separate from ordinary workload clients.
 See [database setup](database-setup.md), [accounts](accounts.md) and
 [local deployment](local-deployment.md).
@@ -36,8 +37,9 @@ Attempt binds to one Kubernetes Job. Kubernetes backoff can create multiple
 Pods within that Attempt.
 
 Manual job triggers and Function invocations publish JobRun resources;
-Workflow triggers publish WorkflowRun resources. The response references the
-resource and occurrence key, while ledger materialization follows asynchronously.
+Workflow triggers publish WorkflowRun resources. The response includes the
+resource reference and occurrence key. The Operator later creates the ledger
+row, so an immediate history lookup can return no matches.
 Scheduled occurrences and workflow steps record their durable identity before
 publication. Reconciliation uses that stored identity after interruptions.
 

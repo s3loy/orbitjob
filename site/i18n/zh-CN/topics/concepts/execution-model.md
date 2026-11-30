@@ -1,8 +1,6 @@
 # 执行模型
 
-OrbitJob 通过 Kubernetes Job 执行固定的容器定义。Run 记录一次逻辑执行请求。
-其 Attempt 分别记录平台执行尝试，每个 Attempt 绑定一个 Kubernetes Job。
-Kubernetes Job 可以根据自身的退避策略创建替代 Pod。
+一次 Run 对应一次执行指定修订版本的请求。每次尝试执行时，Operator 都会记录一个 Attempt，并请求创建一个 Kubernetes Job。Kubernetes 可以在同一 Job 中创建新 Pod 来替换失败的 Pod，这两个 Pod 属于同一 Attempt。OrbitJob 发起平台重试时才会开始下一个 Attempt。
 
 ## 定义、修订版本与请求
 
@@ -12,13 +10,12 @@ Admin API 存储定义。Operator 将可执行配置投影为不可变修订版�
 后续执行选择，不会重写已准入运行所固定的配置。
 
 API 为手动作业请求或 Function 调用发布 JobRun，为工作流请求发布 WorkflowRun。
-Operator 准入资源、记录台账并创建工作负载 Job。初始 HTTP 回执包含资源命名空间、
-名称和触发标识。它不是台账运行 ID，也不能证明 Pod 已经启动。计划触发项和工作流
-步骤在发布前持久化其触发或步骤身份，使中断的发布能够依据原始身份修复。
+初始 HTTP 回执以命名空间、名称和 `occurrence_key` 标识资源。Operator 在
+准入后记录台账，在派发时为每个 Attempt 创建 Kubernetes Job，由 Kubernetes
+创建该 Job 所属的 Pod。自动调度和工作流步骤在发布前分别持久化
+`occurrence_key` 和步骤身份，使中断的发布能够依据原始身份恢复。
 
-稳定的幂等键使客户端可以将重复触发与同一触发身份进行核对。保留原始目标修订版本、
-键和回执。更改目标修订版本或生成新键可能会请求不同的工作。幂等性依赖于身份留存，
-不能保证外部工作负载效果恰好发生一次。
+如果没有收到触发响应，请使用原请求的幂等键、目标修订版本、租户和凭据重试。只要触发标识仍然保留，OrbitJob 就能据此关联原有执行。请保存回执，供后续查询。更换幂等键或修订版本可能触发新的执行。向外部系统写入数据的工作负载仍需自行处理重复写入。
 
 ## Run 与 Attempt 生命周期
 
@@ -50,14 +47,14 @@ Job 和 Pod 的归属；仅匹配资源名称不足以确认。延迟观测到�
 `retryPolicy.maxAttempts` 限制平台 Attempt 数，包括首次尝试。省略或为零时
 解析为一个 Attempt；负值无效。`jobTemplate.backoffLimit` 设置每个 Attempt
 内的 Kubernetes Job 退避次数。Pod 使用 `restartPolicy: Never`，因此失败容器
-不会在同一 Pod 内静默重启。新增 Pod 或另一个 Attempt 仍可能重复产生工作负载
+不会在同一 Pod 内重启。新增 Pod 或另一个 Attempt 仍可能重复产生工作负载
 的外部效果。启用任一重试机制前，必须确保重复效果是安全的。
 
 执行策略版本 1 在 `backoffLimit > 0` 或 `maxAttempts > 1` 时要求
 `retrySafe: true`。它将 CPU、内存和临时存储的请求及限制解析到修订版本中。
 工作负载 Pod 使用非 root UID、RuntimeDefault seccomp、禁止权限提升并移除
 Linux capabilities，同时禁用 Kubernetes 服务账户令牌挂载。旧版 0 修订版本保留
-范围更窄的历史配置契约；编辑定义不会静默升级正在运行的修订版本。
+范围更窄的历史配置契约；编辑定义不会升级正在运行的修订版本。
 
 ScheduledJob 的 `timeoutSeconds` 转换为每个 Attempt 的 Kubernetes Job 上的
 `activeDeadlineSeconds`。它限制单个 Attempt，并由 Kubernetes 执行，即使
@@ -67,17 +64,20 @@ Operator 不可用也生效。多个 Attempt 的总耗时可能超过此值。�
 
 ## 并发、暂停与取消
 
-ScheduledJob 的计划准入支持 Allow、Forbid 和 Replace。Forbid 下的手动请求
-等待先前活动或结果不确定的执行。计划跳过和错过调度处理具有独立契约。
-Replace 在准入替代计划工作前请求停止；它不能将不确定状态视为已确认停止。
-Workflow 支持 Allow 和 Forbid。
+ScheduledJob 的计划准入支持 Allow、Forbid 和 Replace。采用 Forbid 时，
+如果此前的运行仍在执行或结果仍不确定，已接受的手动请求可能需要等待，期间尚无
+台账记录。自动运行的补跑处理见 [ScheduledJob 参考](../reference/workload-resources.md#scheduledjob)。
+Replace 发出停止请求，在确认原运行已终止后才准入替代运行。
+Workflow 支持 Allow 和 Forbid。版本 1 的手动 WorkflowRun
+也可能需要等待所有引用作业具备符合要求的活动修订版本，之后才会写入台账。
+请参阅[观察待准入的 Workflow](../tasks/functions-and-workflows.md#observe-a-pending-workflow)。
 
 挂起 ScheduledJob 会阻止计划和手动启动。挂起 WorkflowJob 会暂停自动启动，
 手动请求仍然可用。执行控制区分调度暂停、执行暂停和身份删除。执行暂停还会阻止
 新的根运行、工作流步骤和尚未开始的派发；可能已经启动的工作仍可观察和取消。
 暂停不会取消正在运行的工作。身份删除是不可逆的墓碑标记，与日志清理相互独立。
 
-取消操作发出停止请求，随后等待所属工作负载停止。新工作负载 Pod 通过 Operator
+取消请求会记录停止意图。随后，Operator 等待该 Attempt 的工作负载停止。新工作负载 Pod 通过 Operator
 管理的 finalizer 保留终止证据。Operator 要求控制器确认停止，并获得完整的
 所属 Pod 终止证据，才会释放证据保留并删除原始 Job。删除时间戳、空 Pod 清单、
 节点丢失或强制移除均不能证明工作负载代码已经停止。确认超时保留不确定状态，

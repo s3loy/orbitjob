@@ -1,16 +1,10 @@
 # 工作负载资源参考
 
-OrbitJob 使用 `workloads.orbitjob.io/v1alpha1` 资源。应用用户通常通过 Console
-或类型化定义 API 编写 ScheduledJob 和 WorkflowJob 定义。直接 Kubernetes
-写入方需要显式命名空间 RBAC 和准入授权。符合 schema 的资源仍需成功协调，
-才能具有可执行修订版本。
+OrbitJob 的 Kubernetes 资源使用 `workloads.orbitjob.io/v1alpha1`。通过 Console 或类型化定义 API 可以创建 ScheduledJob 和 WorkflowJob。直接向 Kubernetes 提交定义时，写入方必须具有命名空间 RBAC 权限和相应的准入授权。定义获准后，还要等 Operator 完成协调，相应修订版本才能运行。
 
 ## 定义创建与旧资源
 
-默认类型化定义 API 创建新 ScheduledJob 或 WorkflowJob 时，要求
-`executionPolicyVersion: 1`。下文中省略版本或使用 `0` 的说明描述底层 CRD
-和已有旧配置；它们不是通过默认类型化 API 创建新定义的有效请求。显式启用的
-旧版适配器是独立的安装选择。
+通过默认的类型化定义 API 创建 ScheduledJob 或 WorkflowJob 时，请设置 `executionPolicyVersion: 1`。下文有关版本 0 或省略版本的说明适用于已有定义和底层 CRD。安装管理员可显式启用旧版适配器。
 
 ## ScheduledJob
 
@@ -21,14 +15,22 @@ OrbitJob 使用 `workloads.orbitjob.io/v1alpha1` 资源。应用用户通常通�
 | `retrySafe` | 版本 1 中，`jobTemplate.backoffLimit > 0` 或 `retryPolicy.maxAttempts > 1` 时必填。声明它不会使外部效果具有幂等性。 |
 | `suspend` | 停止自动调度并拒绝手动触发；不取消已经运行的执行。 |
 | `concurrencyPolicy` | `Allow`、`Forbid` 或 `Replace`。结果未知的执行可能继续占用 Forbid 名额。 |
-| `misfirePolicy` | `Skip`、`FireOnce` 或 `CatchUpBounded`；控制错过的调度触发项。 |
+| `misfirePolicy` | `Skip`、`FireOnce`（默认）或 `CatchUpBounded`。当前分钟没有匹配的启动时间时，选择是否补跑错过的自动调度。 |
 | `timeoutSeconds` | 复制到运行，并作为 `activeDeadlineSeconds` 应用于每个 Attempt 的 Kubernetes Job。它不是多 Attempt Run 的总预算。 |
 | `jobTemplate.image` | 必填容器镜像；镜像仓库访问是安装前提。 |
 | `jobTemplate.command`、`jobTemplate.args` | 字面参数数组。只有显式选择 shell 作为命令时才使用 shell。 |
 | `jobTemplate.backoffLimit` | 一个平台 Attempt 内的 Kubernetes Job 重试预算。 |
 | `jobTemplate.resources` | 执行策略支持的 CPU、内存和临时存储请求及限制。 |
-| `retryPolicy.maxAttempts` | 平台 Attempt 总数，包括首次。有效省略值为一个 Attempt。 |
+| `retryPolicy.maxAttempts` | 平台 Attempt 总数，包括首次。省略时只执行一次。 |
 | `history.successfulRuns`、`history.failedRuns` | 按结果保留的终态运行。零值选择平台默认值，不表示无限历史。 |
+
+Operator 默认回查一小时内匹配 ScheduledJob cron 表达式的时间。当前 UTC 分钟
+内存在匹配时间时，本轮只考虑该时间。当前分钟没有匹配时间时，`Skip` 不选取
+候选时间，`FireOnce` 选取最近一次，`CatchUpBounded` 在上限内选取最近
+的若干次，并按时间顺序处理。安装后的 Operator 默认每轮为每个 ScheduledJob
+最多选取一次补跑。调度实现的回查窗口上限为 24 小时，补跑次数上限为 100。
+候选时间必须在活动修订版本的有效期内，且仍须通过并发及其他准入检查。
+示例见[生成调度](../tasks/manage-jobs.md#generate-a-schedule)。
 
 版本 1 规范化全部三个资源维度。当前标准配置使用以下值：
 
@@ -39,7 +41,7 @@ OrbitJob 使用 `workloads.orbitjob.io/v1alpha1` 资源。应用用户通常通�
 | 临时存储 | `100Mi` | `1Gi` | `100Gi` |
 
 数量必须为正数，CPU 精度最多为毫核，字节数量必须是整数个字节。请求不能超过
-限制。这些是接受边界，不是实测节点容量。已接受修订版本保留其规范化值。
+限制。表中上限用于校验配置，实际节点容量需另行确认。已接受修订版本保留其规范化值。
 配置原生工具时，参阅[执行策略实现](../../internal/domain/executionpolicy/policy.go)
 和[随包分发的 CRD](../../charts/orbitjob/crds/workloads.orbitjob.io_scheduledjobs.yaml)。
 
@@ -84,5 +86,5 @@ OrbitJob 使用 `workloads.orbitjob.io/v1alpha1` 资源。应用用户通常通�
 
 类型化 API 写入使用预演摘要、稳定请求 UUID，以及预期不可变 Kubernetes 身份
 和资源版本。准入响应成功表示定义已被接受。触发请求版本前，检查已观察
-generation、活动修订版本和就绪状态。写入结果含糊时，使用相同请求身份和当前
+generation、活动修订版本和就绪状态。无法确定写入是否成功时，使用相同请求身份和当前
 状态核对，避免提交不同写入。请参阅[管理作业](../tasks/manage-jobs.md)。

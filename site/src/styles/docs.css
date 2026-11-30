@@ -25,9 +25,7 @@
 .start-paths { display: grid; gap: 1rem; grid-template-columns: repeat(2,minmax(0,1fr)); }
 .start-paths article { margin: 0; padding: 1.25rem 1.5rem; border: 1px solid var(--sl-color-hairline-light); border-radius: .4rem; background: var(--sl-color-bg-sidebar); }
 .start-paths h3 { margin: 0; font-size: 1.12rem; }
-.start-paths h3 a { text-decoration: none; }
 .start-paths p { font-size: .95rem; color: var(--sl-color-gray-2); }
-.path-action { font-weight: 500; font-size: .92rem; }
 .topic-directory > div { display: grid; grid-template-columns: 11rem 1fr; gap: 1rem; padding-block: .9rem; border-bottom: 1px solid var(--sl-color-hairline-light); }
 .topic-directory dt { font-weight: 600; }
 .topic-directory dd { margin: 0; color: var(--sl-color-gray-2); font-size: .95rem; }

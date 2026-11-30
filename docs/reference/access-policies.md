@@ -1,9 +1,10 @@
 # Access policy reference
 
-A policy combines action grants with resource patterns. It does not create a
-workspace membership, provision a Kubernetes namespace or establish a database
-connection. Read [manage access](../tasks/manage-access.md) for the complete
-human-member and automation-key procedures.
+OrbitJob evaluates a policy against an action and a target resource. For
+example, a credential may list a job yet lack permission to trigger it or
+read its logs. To assign policies to workspace members or API keys, follow
+[Manage access](../tasks/manage-access.md). Kubernetes namespace access and
+database credentials are provisioned separately.
 
 ## Documents and statements
 
@@ -13,8 +14,9 @@ has `effect` (`Allow` or `Deny`), a nonempty `action` array and a nonempty
 duplicate keys and unsupported document structures are rejected. There is no
 arbitrary condition-language field.
 
-The following read-only pattern illustrates the document shape. Replace the
-tenant with the actual target before creating a policy:
+This tenant-authored policy grants read access to Jobs and Runs. Use the
+literal `self` in the tenant segment of every resource pattern. OrbitJob
+resolves it to the policy's tenant when evaluating a request.
 
 ```json
 {
@@ -24,8 +26,8 @@ tenant with the actual target before creating a policy:
       "effect": "Allow",
       "action": ["job:List", "job:Get", "instance:List", "instance:Get"],
       "resource": [
-        "orbitjob:YOUR_TENANT:*:job/*",
-        "orbitjob:YOUR_TENANT:*:instance/*"
+        "orbitjob:self:*:job/*",
+        "orbitjob:self:*:instance/*"
       ]
     }
   ]
@@ -53,10 +55,11 @@ definition operations. Functions have their own persisted group scope.
 
 ## Evaluation and delegation
 
-No applicable Allow means denial. An applicable Deny overrides Allow. Permission
-boundaries restrict effective grants; they do not grant actions by themselves.
-Policy, membership and key delegation must remain within the caller's effective
-permissions and boundary. An ambiguous or unprovable intersection is rejected.
+An action requires a matching Allow. A matching Deny overrides it, and a
+permission boundary can further restrict it. A boundary alone grants nothing.
+When delegating a policy, membership or API key, you can delegate only access
+within your own effective permissions and boundary. OrbitJob rejects the
+request if it cannot establish that the proposed access fits those limits.
 
 A platform credential must select the authorized target tenant on tenant-data
 routes. A tenant credential remains bound to its own tenant. Workspace discovery

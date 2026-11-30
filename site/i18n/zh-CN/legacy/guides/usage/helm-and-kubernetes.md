@@ -100,11 +100,35 @@ admission:
 
 默认 `adminapi.service.type` 为 `ClusterIP`，Service 端口为 `8080`，Ingress 关闭。内部访问、本地端口转发或能够访问 Service 的已有代理可使用此默认配置。外部访问选择以下一种配置，保存为 `values.access.yaml`，与 `values.installation.yaml` 一同使用。
 
-**通过 Ingress 提供 HTTPS 域名访问。** 管理员必须提供已安装的 Ingress controller 及其 class、指向该 controller 的 DNS，以及 `orbitjob-system` 中已有的 `kubernetes.io/tls` Secret，其证书必须覆盖目标主机名。Chart 不安装 Ingress controller 或证书管理器、不创建 DNS 记录，也不签发公开证书。安装 release 前，先在数据库配置阶段准备的 release namespace 中安装 TLS Secret。例如，使用管理员提供的证书和私钥文件：
+**通过 Ingress 提供 HTTPS 域名访问。** 管理员必须提供已安装的 Ingress controller 及其 class、指向该 controller 的 DNS，以及 `orbitjob-system` 中已有的 `kubernetes.io/tls` Secret，其证书必须覆盖目标主机名。Chart 不安装 Ingress controller 或证书管理器、不创建 DNS 记录，也不签发公开证书。
+
+如果尚未准备 TLS Secret，安装 release 前在数据库配置阶段准备的 release namespace 中创建。在终端运行以下命令，按提示输入管理员提供的证书链和私钥文件路径。核对显示的当前上下文及 API 服务器与数据库配置阶段使用的集群一致后，再确认创建。
 
 ```bash
-kubectl -n orbitjob-system create secret tls orbitjob-public-tls \
-  --cert=/path/to/fullchain.pem --key=/path/to/private-key.pem
+bash -e <<'BASH'
+IFS= read -r -p 'TLS certificate chain file: ' cert_file </dev/tty
+IFS= read -r -p 'TLS private key file: ' key_file </dev/tty
+if [[ ! -f "$cert_file" || ! -r "$cert_file" || ! -f "$key_file" || ! -r "$key_file" ]]; then
+  printf '%s\n' 'Enter paths to a readable certificate chain and private key.' >&2
+  exit 1
+fi
+
+context=$(kubectl config current-context)
+server=$(kubectl --context "$context" config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+if [[ -z "$context" || -z "$server" ]]; then
+  printf '%s\n' 'Cannot determine the installation cluster from the current context.' >&2
+  exit 1
+fi
+printf 'Target: %s (%s), namespace orbitjob-system\n' "$context" "$server"
+IFS= read -r -p 'Type the context name to create the TLS Secret: ' confirmation </dev/tty
+if [[ "$confirmation" != "$context" ]]; then
+  printf '%s\n' 'TLS Secret creation canceled.' >&2
+  exit 1
+fi
+
+kubectl --context "$context" -n orbitjob-system create secret tls orbitjob-public-tls \
+  --cert="$cert_file" --key="$key_file"
+BASH
 ```
 
 通过 controller 支持的 annotation 或 gateway 配置设置 HTTPS 重定向和访问控制策略。以下示例选择已有的 `nginx` IngressClass，应替换为实际安装的 class：

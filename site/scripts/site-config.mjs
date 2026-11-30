@@ -8,3 +8,10 @@ export function normalizeSiteOrigin(value) {
 }
 
 export const siteOrigin = normalizeSiteOrigin(process.env.SITE_ORIGIN ?? 'https://s3loy.github.io');
+
+export function documentationSourceRef(env = process.env) {
+  const sha = env.ORBITJOB_DOCS_SOURCE_SHA || env.CF_PAGES_COMMIT_SHA;
+  if (!sha) return 'dev';
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Documentation source must be a full commit SHA');
+  return sha;
+}

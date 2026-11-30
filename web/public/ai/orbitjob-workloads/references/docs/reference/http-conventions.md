@@ -2,10 +2,10 @@
 
 # HTTP client conventions
 
-Send requests to the installation's Admin API origin. Its `/openapi.json`
-describes the deployed contract. The [calling task](../tasks/call-api.md)
-provides a request-to-result example; each operation's reference declares its
-parameters, independent grants, request body and responses.
+Use the Admin API address for your installation. Fetch `/openapi.json` from
+that address to see which operations it exposes and which parameters and
+permissions each one requires. The [API walkthrough](../tasks/call-api.md)
+shows how to trigger a job and find the corresponding Run.
 
 ## Identifiers and JSON integers
 
@@ -47,11 +47,14 @@ invocation trigger time. Bounds use RFC3339 with a timezone and at most nine
 fractional digits. A window with equal bounds or reversed bounds is rejected. Histories order by
 descending timestamp with descending ID as a tie breaker.
 
-Use URL encoding for query values. For example:
+Set the API URL, tenant ID and key as shown in
+[Before you begin](../tasks/call-api.md#before-you-begin). Use URL encoding for
+query values, as in this instance summary request.
 
 ```bash
 curl --silent --show-error --fail-with-body --get \
   -H "Authorization: Bearer $ORBITJOB_API_KEY" \
+  --data-urlencode "tenant_id=$ORBITJOB_TENANT_ID" \
   --data-urlencode 'phase=Succeeded' \
   --data-urlencode 'created_from=2026-11-01T00:00:00Z' \
   --data-urlencode 'created_before=2026-11-16T00:00:00Z' \
@@ -64,11 +67,11 @@ instance routes' ungrouped-credential restriction.
 
 ## Pagination
 
-Ordinary offset-paged collections use declared `limit` and `offset` parameters.
-Send an explicit positive limit and nonnegative offset; ordinary page limits
-are capped at 100. Most list responses contain `items` without `total` or
-`has_more`. Advance the offset by the number received and stop on a short page;
-a full page can require a final empty request.
+For an offset-paged collection, start with `offset=0` and set `limit` to a
+positive page size within the operation's limit (usually 100). Most list
+responses return `items` without a total. Add the number of items received to
+the offset for your next request. Stop when a page contains fewer items than
+you requested, including an empty page after a full final page.
 
 The workspace directory defaults to 20 items and includes `has_more` for visible
 matches. It discloses no global total. Log archives use their own cursor and
@@ -89,8 +92,13 @@ parsing prose as a stable contract. Authentication, authorization, validation,
 conflict, rate limiting and service unavailability require different handling;
 see [calling the API](../tasks/call-api.md#handle-failures).
 
-The service forwards `X-Trace-ID` or generates one when absent, and echoes it in
-the response. Retain that header, status and error code when requesting operator
-help. Keep credentials, capabilities and sensitive response bodies out of
-shared request logs. A retry must preserve the operation's original identity,
+Keep credentials, capabilities and sensitive response bodies out of shared
+request logs. A retry must preserve the operation's original identity,
 principal and scope where reconciliation is supported.
+
+### Response headers
+
+| Header | Client handling |
+| --- | --- |
+| `X-Trace-ID` | The service echoes the supplied trace ID or generates one if the request omits it. Retain it with the status and error code for troubleshooting. |
+| `Retry-After` | When supplied, wait at least the specified number of seconds before retrying. Use a bounded retry budget and keep the original request identity for a replayable mutation. |

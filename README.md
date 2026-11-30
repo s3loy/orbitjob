@@ -1,22 +1,19 @@
 # OrbitJob
 
-[Simplified Chinese](README.zh.md)
+[Simplified Chinese](README.zh.md) · [Development documentation preview](https://dev.orbitjob.pages.dev/) · [Releases](https://github.com/s3loy/orbitjob/releases)
 
-OrbitJob runs scheduled and on-demand container workloads on Kubernetes. It
-supports cron schedules, dependency-based workflows and versioned container
-Functions. Workloads are managed through a same-origin Console, HTTP API or CLI.
+OrbitJob runs containers on Kubernetes, on demand or on a cron schedule. Use
+the Console to define a job, run it and inspect its history. Scripts can
+trigger jobs through the HTTP API or CLI. Workflows run dependent jobs in
+order, and Functions let callers invoke a versioned container definition.
 
-The Operator handles scheduling and execution. It projects definitions into
-immutable revisions and binds admitted `JobRun` resources to their definition
-revisions. Each platform Attempt corresponds to one Kubernetes Job, which can
-create replacement Pods under its own backoff policy. PostgreSQL stores
-definition revisions and the execution ledger, recording triggers, actors,
-attempts and observed outcomes. It also stores access policies and audit records.
+Each run records the definition revision it used. Open its history to see what
+triggered it, who requested it and how each Attempt ended. Each Attempt uses
+one Kubernetes Job, which may start replacement Pods. The log archive retains
+output after workload cleanup and identifies known gaps in collection.
 
-A dedicated, bounded log archive retains container output independently of
-workload cleanup and reports collection gaps. HTTP Checks and SLI snapshots
-provide observations for SLO error budgets and burn alerts; the Scheduler
-evaluates those budgets from recorded state.
+For HTTP monitoring, schedule a Check, define which results count toward your
+service-level indicator and set an objective to track its error budget.
 
 ## Get started
 
@@ -45,9 +42,8 @@ On a configured installation with a job supplied by your administrator:
 3. Keep the receipt and follow it to the recorded run. Inspect the final phase
    and its Attempts; open **Execution logs** when authorized.
 
-A receipt acknowledges the request. Run history appears asynchronously, and
-missing output does not establish the execution outcome. Missing termination
-evidence can leave a Run unknown. The
+Run history can take time to appear after you receive the receipt. Check the
+phase on the run itself. The
 [first-job tutorial](docs/tutorials/first-job.md) includes the permissions,
 observation steps and cleanup. It also walks authors through creating a small
 manual job that prints a message. Saving a manual definition does not run it.
@@ -55,14 +51,17 @@ manual job that prints a message. Saving a manual definition does not run it.
 ### Install or build from source
 
 Use the [installation guide](docs/setup/installation.md) for an existing cluster.
-Build the current components from one source commit and use the matching chart
-and database migrations. The guide covers credentials, storage, namespace
-mappings, access and installation checks.
+It covers released artifacts beginning with v0.3.0 and source builds from a
+reviewed commit. Use the chart, migrations and images from the same revision.
+The guide covers credentials, storage, namespace mappings, access and
+installation checks.
 
 For local source development, the [kind workflow](docs/local-deployment.md)
 builds and loads development images into an isolated cluster. Its prerequisites
 and lifecycle differ from upgrading an existing installation. See the
 [upgrade procedure](docs/operations/upgrading.md) before changing a working system.
+Use a [registry mirror profile](docs/operations/registry-mirrors.md) when your
+environment routes image pulls through an alternative registry.
 
 ## Next steps
 
@@ -91,11 +90,12 @@ conventions and migration rules. Documentation contributions follow the
 
 ## Project status
 
-The current source is under development toward v0.3.0. A chart version or a
-successful local build does not establish image availability in a registry.
-Check the [Changelog](CHANGELOG.md) for release history and
-[verification](docs/verification.md) for the environments and behaviors exercised.
-Those checks do not establish production throughput or HA qualification.
+See [GitHub Releases](https://github.com/s3loy/orbitjob/releases) and the
+[changelog](CHANGELOG.md) for version notes. The
+[Release workflow](docs/ci.md#installation-and-image-publication) uploads the
+chart to its Actions run and publishes the matching images to the registry.
+The [verification record](docs/verification.md) lists the environments and
+behaviors tested.
 
 ## License
 

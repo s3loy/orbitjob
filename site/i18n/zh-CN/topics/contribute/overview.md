@@ -1,85 +1,54 @@
-# 贡献指南
+# 为 OrbitJob 贡献代码与文档
 
-重大功能或接口变更应先与维护者讨论，说明问题范围、边界情况和验证计划。
-外部贡献需要审核时，可以通过 Issue 或 PR 进行讨论。
-
-Issue 和拉取请求使用少量多维标签：`kind/*` 描述工作类型，`area/*` 标识受影响
-子系统，`priority/*` 记录维护者排期。拉取请求根据变更路径获得客观的 `area/*`
-标签。优先级、安全影响、发布说明资格和破坏性变更始终由维护者判定。
+准备所需工具并执行适用于本次变更的检查。外部贡献者应向 `dev` 提交 Pull Request。变更公共接口、执行行为或安装要求前，请与维护者讨论，说明受影响的用户、兼容性约束及拟采用的验证方法。
 
 ## 开发环境
 
-- Go：使用 [`go.mod`](go.mod) 中的版本；镜像构建阶段见 [`Dockerfile`](Dockerfile)。
-- 集成测试使用的 PostgreSQL：在一次性实例上使用
-  [Integration 工作流](.github/workflows/integration.yml)中的服务镜像。
-- golangci-lint：安装 [Lint 工作流](.github/workflows/lint.yml)固定的版本，
-  不要假定最新发布与 CI 一致。
-- chart 或 Kubernetes 变更需要 Helm、kind 和 kubectl。
-  [Load Test 工作流](.github/workflows/loadtest.yml)记录其 Helm/kind 固定版本；
-  [本地指南](docs/local-deployment.md)说明前提和副作用。
+- Go 使用 [`go.mod`](go.mod) 指定的版本。镜像构建阶段见 [`Dockerfile`](Dockerfile)。
+- 集成测试使用 [Integration 工作流](.github/workflows/integration.yml) 中的 PostgreSQL 服务镜像，运行在可丢弃的实例上。
+- 安装 [Lint 工作流](.github/workflows/lint.yml) 固定的 golangci-lint 版本，以便与 CI 一致。
+- 修改 Chart 或 Kubernetes 部署时准备 Helm、kind 和 kubectl。Helm 和 kind 的版本见 [Load Test 工作流](.github/workflows/loadtest.yml)。[本地开发指南](docs/local-deployment.md)列出了前置条件和命令会修改的资源。
 
 ```bash
-git clone https://github.com/s3loy/orbitjob.git
+git clone --branch dev https://github.com/s3loy/orbitjob.git
 cd orbitjob
 go mod download
 ```
 
-## 分支策略
+## 分支约定
 
-使用 `dev` 作为共享开发分支。常规维护者工作不要求单独的主题分支或自行提交 PR。
-`main` 保持为发布分支。适用质量门禁通过后，发布和晋升到 `main` 由维护者另行
-执行。
+`dev` 是共享开发分支，也是贡献的目标分支。外部贡献者可另建分支，名称用简短的小写单词，以连字符分隔。维护者在审查及相关检查通过后将 `dev` 的变更合入 `main`。发布镜像还要单独验收。
 
-外部贡献仍可使用主题分支，并向 `dev` 提交 PR。明确需要隔离时，使用简短的
-kebab-case 分支名称。推送、合并和发布需要单独的维护者授权。切换分支或集成
-工作时，保留现有未提交更改。
+PR 根据变更路径添加 `area/*` 标签。维护者确定 `kind/*`、`priority/*`，并审查安全影响、破坏性变更和是否需要发布说明。[CI 指南](docs/ci.md)列出了 PR 对应的检查。
 
 ## 代码约定
 
-依赖方向：
+core 包不依赖 Admin 或 Operator 的适配层。Admin HTTP 处理函数调用 Admin 用例，用例可以使用 core 的领域类型。Admin 和 core 都可以使用 platform 包。
 
-```text
-platform <- core
-platform <- admin
-core does not import admin
-admin/http -> admin/app -> core/domain
-```
-
-使用以下命令检查生产代码导入：
+运行以下命令检查 core 的导入关系：
 
 ```bash
 go list -f '{{.ImportPath}} -> {{join .Imports " "}}' ./internal/core/... \
   | grep -E 'orbitjob/internal/(admin|operator)'
 ```
 
-预期没有匹配；输出为空时 grep 退出码为 1。
+预期无匹配，`grep` 此时以状态码 1 退出。
 
+HTTP 请求和响应类型放在适配层。使用上下文的函数以 `context.Context` 为第一个参数。引入依赖前，先查看标准库和仓库中的现有实现。
 
-提交的代码必须：
-
-- 使用 context 为首个参数的 API，通过函数变量注入外部依赖
-- 保持领域层不依赖 HTTP 类型和 Admin DTO
-- 新依赖优先使用标准库，其次复用已有依赖
-- 在 Admin API 中使用统一错误结构 `{error:{code,message,field}}`
-- 将写入置于事务内；批量认领使用 `FOR UPDATE SKIP LOCKED`
-- 对并发更新使用 `version` 乐观锁
-- 为新代码路径添加指标、结构化日志或追踪 hook
-- 与功能一起实现认证、输入校验和权限检查
+新增 Admin 操作时，在同一次变更中校验输入并落实认证和授权。API 错误使用 `{error:{code,message,field}}`。相关写入由一个事务保护。并发更新时核对资源的 `version`；多个处理方竞争领取一批记录时使用 `FOR UPDATE SKIP LOCKED`。为运维人员需要定位的操作提供诊断信息，让他们能确认操作是否执行、为什么失败。
 
 ## 数据库迁移
 
-文件名使用四位序号：
+迁移文件以四位数字编号：
 
 ```text
 NNNN_description.up.sql
 ```
 
-版本必须从 `0001` 起连续。执行器只应用前向迁移，忽略 `.down.sql` 文件；
-down 文件不是回滚机制。已发布或已记录在 `schema_migrations` 中的迁移绝不能
-修改；执行器通过 SHA-256 校验和检测变化。应添加新的前向迁移，并记录任何
-备份恢复或兼容性边界。
+版本从 `0001` 开始连续递增。迁移工具只执行前向迁移，忽略 `.down.sql` 文件。已经发布或已记入 `schema_migrations` 的文件必须保持原样，迁移工具会比对 SHA-256 校验和。需要变更时新增一份前向迁移，并说明备份、恢复或兼容性条件。
 
-编辑 `db/migrations/*.up.sql` 后，同步 Helm chart 副本：
+新增 `db/migrations/*.up.sql` 后，同步到 Helm Chart：
 
 ```bash
 make helm-migrations-sync
@@ -88,234 +57,155 @@ make helm-migrations-check
 
 涉及角色、RLS、所有权或 `SECURITY DEFINER` 函数的变更必须说明：
 
-- 哪个 PG 角色获得权限
-- RLS 是被绕过还是被执行
-- 为何使用 `SECURITY DEFINER` 而非限定租户范围的查询
-- 回滚是否可逆
+- 哪个 PG 角色获得相应权限
+- 是否绕过或强制执行 RLS
+- 为何使用 `SECURITY DEFINER` 而非租户范围的查询
+- 变更回退是否可逆
 
-[迁移和兼容性要求](docs/database-setup.md#migration-execution-and-compatibility)
-要求在迁移和部署前停止旧写入方。仅执行 Helm 滚动升级不能实现该边界。
-请参阅[数据库设置](docs/database-setup.md#writer-cutover)。
+按照[迁移执行和兼容性要求](docs/database-setup.md#migration-execution-and-compatibility)，先停旧写入方，再迁移和部署。Helm 滚动升级本身不会完成停写。操作步骤见[数据库配置](docs/database-setup.md#writer-cutover)。
 
 ## 测试
 
-测试层次由内向外为：
-
-1. 领域单元测试：纯逻辑
-2. 用例测试：模拟外部依赖
-3. 处理器测试：`httptest`
-4. 仓储测试：`go-sqlmock`
-5. 集成测试：真实 PostgreSQL，`//go:build integration`
-6. 部署验证：Helm 或 kind
-
-`internal/{core,admin}/{domain,app,store}` 下的业务逻辑和仓储包必须达到 60%
-语句覆盖率合并门槛。基础设施、适配器、命令和 Operator 包没有数值门槛。
-只有声明且没有可执行语句的包记录在 `scripts/coverage-baseline.txt` 中并经过
-验证；它们会被报告，但没有有意义的百分比。提交前运行：
+提交 Go 变更前运行：
 
 ```bash
 make check
 make test-cover-check
 ```
 
-涉及数据库、仓储、迁移、引导或 RLS 的变更还要求：
+`internal/{core,admin}/{domain,app,store}` 下纳入检查的软件包须分别达到 60% 的语句覆盖率。`scripts/coverage-baseline.txt` 记录了仅含声明、没有可执行语句的软件包。业务规则用领域测试，HTTP 行为用 `httptest`，SQL 查询、迁移和角色权限由 PostgreSQL 集成测试验证。
 
-```bash
-TEST_DATABASE_DSN='postgres://...' make integration
-```
+改动数据库、仓库层、迁移、初始化或 RLS 时，把 `TEST_DATABASE_DSN` 指向[可丢弃的 PostgreSQL 实例](docs/local-deployment.md#isolated-postgresql-checks)，再运行 `make integration`。该命令要求提供 DSN，串行执行测试并禁用结果缓存。
 
-integration 目标拒绝空 DSN，并串行运行共享数据库相关包，不使用缓存结果。
-不提供 DSN 而直接调用带标签的 Go 测试，仍可能跳过个别测试；这不构成集成证据。
+对于 Helm 或 Kubernetes 变更，运行 `make kind-verify`。该目标包含用于渲染和校验 Chart 的 `make helm-check`。生命周期检查会变更所选 kind 集群中的数据库和 Helm 发行实例。请使用[一次性集群及 kubeconfig](docs/local-deployment.md#isolated-installation-and-console-checks)，并报告所使用的源码检出目录及实际执行的安装或升级操作。
 
-涉及 Helm 或 Kubernetes 的变更要求：
-
-```bash
-make helm-check
-make kind-verify
-```
-
-`kind-verify` 创建或复用 `orbitjob-verify`（可通过 `KIND_CLUSTER_NAME` 覆盖），
-切换 kubeconfig 上下文，并修改其数据库和 Helm 发布。它执行升级、迁移失败、
-卸载和重新安装路径，因此必须使用一次性集群。脚本创建的集群在成功时移除、
-失败时保留；现有集群保留。在 PR 中说明是否实际运行，以及针对哪个检出版本。
-Helm 渲染和本地测试不能证明真实安装或升级已通过。
+本地 Kubernetes 检查复用长期保留的 `orbitjob-dev` 集群。不得为每个任务或 worktree 创建独立 kind 集群。需要隔离安装时，使用固定名称的验证集群并在结束后删除；`make kind-clean-stale` 列出过期的 `orbitjob-*` 集群，不会执行删除。
 
 ### 前端检查
 
-对于 `web/` 变更，在该目录运行 `npm ci`、`npm run check`、
-`npm run format:check` 和 `npm run test:browser`。软件包脚本和锁文件定义
-前端工具链。浏览器安装和 API 代理请参阅
-[前端开发](docs/local-deployment.md#change-check-and-redeploy)。生成声明遵循
-`api/openapi.yaml`；`npm run generate` 更新声明，`types:check` 检测偏移。
-演示或模拟 HTTP 的浏览器证据不能替代已安装集群的执行检查。涉及 API、路由或
-仓储变更时，也保留 Go 门禁。嵌套的 `web/go.mod` 将 npm 依赖排除在根 Go 包
-发现之外。真实集群套件由 `scripts/console-installed.py` 准备和运行，见
-[已安装 Console 验证](docs/local-deployment.md#isolated-installation-and-console-checks)。
-它使用显式的一次性 kind kubeconfig 和私有凭据文件；禁用 trace 和视频，防止
-Authorization 进入测试录制。
+从仓库根目录运行：
+
+```bash
+npm --prefix web ci
+npm --prefix web run check
+npm --prefix web run format:check
+npm --prefix web exec -- playwright install chromium
+npm --prefix web run test:browser
+```
+
+Node.js 版本必须符合 [web/package.json](web/package.json)。常规浏览器测试使用夹具和模拟 HTTP。变更涉及实际 API 或 Kubernetes 执行时，运行[真实安装的 Console 测试](docs/local-deployment.md#isolated-installation-and-console-checks)。跨越 HTTP 接口的变更还要运行 Go 检查。修改接口契约后，用 `npm --prefix web run generate` 重新生成前端类型。
 
 ### 基准测试
 
-`make bench` 测量台账的纯热点路径：触发标识派生、运行阶段转换、Check 和探测
-配置规范化、Kubernetes Job 渲染、终态结果到 SLI 的派生，以及领导者选举和锁。
-这些是没有数据库或集群依赖的进程内函数。该目标仅覆盖 Makefile 中
-`BENCH_PACKAGES` 列出的包，并跳过测试套件；验证由 `make test` 负责。
-运行时长取决于主机和基准测试输入。
+`make bench` 测量 Go 进程中的代码，例如触发标识计算、Job 渲染和 SLI 计算。命令只在 `BENCH_PACKAGES` 列出的软件包中运行基准测试。取得数值结果且进程成功退出后，才会写入 `bench.txt`。端到端测量见[集群负载测试](docs/loadtest-guide.md)。
 
-只有基准测试进程成功并输出数值测量后，才发布 `bench.txt`。生成方失败、空运行
-和陈旧产物不能作为基线。Benchmark 工作流在推送到 `main` 时存储基线，并在
-基线存在时比较目标为 `main` 的 PR；目标为 `dev` 的 PR 不会自动获得该比较。
-
-`make bench-etcd-memory` 以更高次数重新运行选举基准测试，用于 benchstat 风格
-比较。`make bench-etcd` 针对运行中的 etcd 执行相同操作，需要 `ETCD_ENDPOINTS`
-（默认 `localhost:2379`）。
-
-性能敏感路径的变更必须附带基准测试：使用代表性输入进行表驱动测试，并使用
-`b.ReportAllocs`。说明排除了哪些依赖成本。当前 `make bench` 目标不测量
-数据库查询、已部署集群或端到端吞吐量。
-
-## 本地 hook
-
-提交在本地由 [pre-commit](https://pre-commit.com) hook 把关，根据暂存内容运行
-CI 的快速检查。一次性设置：
+复测 Benchmark 历史记录中的结果时，打开对应数据点并复制完整提交 SHA。查阅该提交中的 Benchmark 工作流和 Go 版本。例如，下列归档结果使用 Go 1.27.1：
 
 ```bash
-pip3 install pre-commit
-brew install ggshield
+git clone https://github.com/s3loy/orbitjob.git orbitjob-benchmark && (
+  cd orbitjob-benchmark &&
+  git switch --detach 4a11d9112640b0712f4b2fddd837fda78b83ba78 &&
+  GOTOOLCHAIN=go1.27.1 go version &&
+  GOTOOLCHAIN=go1.27.1 make bench
+)
+```
+
+从尚未包含 `orbitjob-benchmark` 检出目录的位置开始。Go 执行完成后，检查 `orbitjob-benchmark/bench.txt`。对于旧提交，还应检查进程输出；旧版 Make 目标可能保留失败基准测试的输出。对比结果时请确认基准名称、输入和单位一致。比较代码层面的结果时，应在同一 Go 版本、CPU、操作系统和基准配置下运行两个修订版本。历史测量所用的 GitHub runner 硬件可能不同。
+
+`make bench-etcd-memory` 重复运行进程内选主基准。运行 `make bench-etcd` 需要可访问的专用 etcd，端点通过 `ETCD_ENDPOINTS` 指定，默认是 `localhost:2379`。新增基准时用有代表性的输入，调用 `b.ReportAllocs`，并注明哪些外部依赖的开销不计入测量。
+
+## 本地 Git 钩子
+
+安装 [pre-commit](https://pre-commit.com) 后，Hook 针对暂存的文件执行本地提交检查。在使用 Homebrew 的 macOS 上，安装工具并配置 Hook 一次即可。
+
+```bash
+brew install pre-commit ggshield
 ggshield auth login
 make hooks
 ```
 
-macOS 支持通过 Homebrew 安装 `ggshield`；其他平台可以使用 GitGuardian 文档
-中的安装方式。`ggshield auth login` 在开发者本地 GitGuardian 配置中存储个人
-访问令牌。绝不能将该令牌放入本仓库或受版本控制的 env 文件。
+在其他系统中，通过系统软件包管理器、`pipx` 或 Python 虚拟环境安装 `pre-commit`。
+如果 Python 由外部工具管理，使用上述方式以保留系统 Python 包。按 GitGuardian 文档安装
+`ggshield`，并确认两个命令均在 `PATH` 中，然后完成认证和钩子安装。`ggshield auth login` 将个人访问令牌保存在本机 GitGuardian 配置中，避免将令牌写入仓库或受版本控制的环境文件。
 
-`make hooks` 运行 `pre-commit install`，安装 pre-commit 和 commit-msg hook。
-hook 选择暂存路径，但包 vet、OpenAPI 和 chart 检查可能读取检出目录中其他位置
-的依赖。会重写文件的门禁（trailing-whitespace、end-of-file-fixer、
-mixed-line-ending、go-fmt）在修复后以非零状态退出：检查更改，执行 `git add`
-重新暂存，再次提交。
+`make hooks` 调用 `pre-commit install`，安装 pre-commit 和 commit-msg 钩子。钩子按暂存路径筛选，但 vet、OpenAPI 和 Chart 检查可能读取检出目录中的其他依赖文件。trailing-whitespace、end-of-file-fixer、mixed-line-ending 与 go-fmt 改写文件后以非零状态退出。审查修改，用 `git add` 重新暂存，再提交。
 
-| 门禁 | 触发条件 | 失败条件 |
+| 检查 | 运行条件 | 失败条件 |
 |---|---|---|
-| trailing-whitespace、end-of-file-fixer、mixed-line-ending | 每次提交 | 可修复的空白、文件末尾换行或行尾问题（已修复；需重新暂存） |
-| check-yaml | 每次提交 | YAML 文件无法解析（允许多文档；排除 chart 模板） |
-| check-added-large-files | 每次提交 | 暂存文件超过 1 MB |
-| check-merge-conflict | 每次提交 | 暂存内容包含冲突标记 |
-| ggshield | 暂存更改 | GitGuardian 检测到可能的秘密，或扫描无法完成 |
-| go-fmt | 暂存 `*.go` | `gofmt` 重写了暂存文件（已修复；需重新暂存） |
-| go-vet | 暂存 `*.go` | `go vet` 报告包含暂存文件的包存在问题 |
-| no-cjk | 每次提交 | `README.zh.md` 和 `site/` 以外出现 CJK 字符 |
-| no-artifacts | 每次提交 | 暂存文件命中了仓库的 `.gitignore` 规则，包括用 `git add -f` 强制暂存的文件 |
-| openapi-drift | 暂存 `api/openapi.yaml`、`internal/admin/http/` 或领域 `create_input.go` | `make openapi-check` 报告 spec 偏移 |
-| chart-gate | 暂存 `charts/` | `make helm-check` 失败 |
-| commit-msg | 每次提交 | 主题为空、超过 72 个字符，或包含 `WIP` 标记 |
+| trailing-whitespace、end-of-file-fixer、mixed-line-ending | 每次提交 | 发现可修复的行尾空格、文件末尾换行或行尾格式。修复后重新暂存。 |
+| check-yaml | 每次提交 | YAML 无法解析。允许多文档，排除 Chart 模板。 |
+| check-added-large-files | 每次提交 | 暂存文件大于 1 MB。 |
+| check-merge-conflict | 每次提交 | 暂存内容含合并冲突标记。 |
+| ggshield | 暂存变更 | GitGuardian 发现疑似密钥，或扫描未完成。 |
+| go-fmt | 暂存的 `*.go` | `gofmt` 改写了暂存文件，需要重新暂存。 |
+| go-vet | 暂存的 `*.go` | `go vet` 在相关软件包中发现问题。 |
+| no-cjk | 每次提交 | `README.zh.md` 和 `site/` 以外的文件出现中日韩字符。 |
+| no-artifacts | 每次提交 | 暂存文件匹配仓库的 `.gitignore` 规则，包括通过 `git add -f` 强制暂存的文件。 |
+| openapi-drift | 暂存了 `api/openapi.yaml`、`internal/admin/http/` 或领域包的 `create_input.go` | `make openapi-check` 发现契约未同步。 |
+| chart-gate | 暂存了 `charts/` 中的文件 | `make helm-check` 失败。 |
+| commit-msg | 每次提交 | 标题为空、超过 72 字符或为 `WIP` 标记。 |
 
-较重的套件保留在 CI 中，包括 lint、单元测试、race、覆盖率、集成套件、基准
-比较和镜像构建；流水线说明为 `docs/ci.md`。推送前运行 `make check`，不要
-期望 hook 执行每项检查。
-
-维护者可以针对有记录的紧急情况授权绕过 hook，例如从损坏工作树中挑选发布
-提交，或 hook 自身故障。代理必须报告失败，不能根据提交权限推断该例外。除非
-维护者明确指示具体例外，否则保留 Git 签名和 hook；在提交或 PR 中记录任何
-已授权绕过。
+另行运行 `make check`。钩子失败时先和维护者核对原因，再考虑是否需要例外。
 
 ## CI
 
-流水线说明位于 `docs/ci.md`，描述各工作流何时运行、证明什么，以及产物位置。
-进入 `dev` 的 PR 执行：单元测试、race 和覆盖率、集成套件、lint、govulncheck、
-依赖审核、两个发布平台的已配置组件镜像构建（不推送），以及 Console 类型、
-lint、格式、单元、浏览器和构建检查。正式发布和预发布还要求在精确源码修订版本
-上执行共享验证工作流，包括一次性安装和完整真实 Console 执行。Makefile 和
-发布工作流定义组件列表。基准比较在进入 `main` 的 PR 上运行。负载测试为手动
-触发的参考性 Operator 证据，从不是必需合并检查。
+在[工作流指南](docs/ci.md)中查找失败作业、相应的本地命令和可下载产物。PR 的汇总检查包含 Console 测试，以及两种发布架构的镜像构建。发布验收还会在可丢弃的环境中执行安装并运行真实 Console 测试。
 
 ## OpenAPI
 
-更改 HTTP 路由、请求字段、枚举或错误响应后，更新 `api/openapi.yaml`：
+修改 HTTP 路由、请求字段、枚举或错误响应后，更新 `api/openapi.yaml`：
 
 ```bash
 make openapi-gen
 make openapi-check
 ```
 
-运行时文档位于 `GET /openapi.json`。如果处理器行为暂时无法用 OpenAPI 表达，
-在 PR 描述和 `USAGE.md` 中明确标注偏差。
+安装环境通过 `GET /openapi.json` 提供接口契约。如果处理函数的某项行为暂时无法用 OpenAPI 表达，在 PR 描述和 `USAGE.md` 中注明差异。
 
 ## 文档
 
-维护受行为变更影响的完整英文主题。根据所属实现检查正文、命令、前提、权限和
-失败处理。README 介绍项目；[USAGE](USAGE.md)索引任务。主题源位于 `docs/`，
-安全策略位于 `SECURITY.md`。
+更新使用变更后行为所需的指南。根据实现核对命令、权限、前置条件和预期结果。README 用于介绍项目，[USAGE](USAGE.md) 用于查找任务。[文档维护指南](docs/project-site.md)说明如何登记主题、更新生成的参考页、检查链接和测试站点。
 
-站点将显式主题源映射到结构化路由。主题注册、源链接、生成 HTTP 参考和浏览器
-检查遵循[文档工作流](docs/project-site.md)。运行：
+发布前逐项复核中文主题及 API 译文，再记录审查哈希。运行文档检查，并在对应环境执行改动过的操作示例。工作负载指南下载包的输入变更后，重新生成下载包。
 
-```bash
-make openapi-check
-npm --prefix site run build
-npm --prefix site run test:browser
-```
+## 提交标题
 
-使用生产产物进行阅读和导航检查。在适当隔离环境中单独执行受影响的安装、API
-或恢复流程；站点构建成功不能证明操作正确。引用变化时，更新随包分发的工作
-负载助手包。
-
-公开流程必须能够从分发源码树使用，不依赖内部计划、决策记录或原始日志。文档
-和注释使用英文。在英文变更时，同时维护 `site/i18n/zh-CN/topics/` 下经审核的
-中文对应主题及当前 API 词典。更新翻译审核基线前，检查语义是否等价；哈希不
-执行语义审核。
-
-README 不记录版本路线图。需求与当前实现和验证记录分别保留各自用途。
-
-## 提交格式
-
-只有维护者明确请求时，代理才创建本地提交；普通编辑保持未提交。提交请求包含
-该范围内所需暂存，但不授权推送或发布。
-
-Conventional Commits：
+使用 Conventional Commits：
 
 ```text
 type(scope): description
 ```
 
-描述使用小写英文，不带末尾句号；整个主题最多 72 个字符。常用类型：`feat`、
-`fix`、`refactor`、`test`、`docs`、`chore`、`style`、`perf`。
+描述用小写英文，句末不加句号，标题总长不超过 72 字符。常见类型包括 `feat`、`fix`、`refactor`、`test`、`docs`、`chore`、`style`、`perf`。
 
-| 范围 | 用途 |
+| 范围 | 适用变更 |
 |---|---|
 | `core/domain` | 领域规则 |
-| `core/store` | 核心写入存储 |
-| `core/app` | 核心用例 |
-| `admin/http` | HTTP 处理器和中间件 |
+| `core/store` | core 写入存储 |
+| `core/app` | core 用例 |
+| `admin/http` | HTTP 处理函数与中间件 |
 | `admin/store` | Admin 读取存储 |
 | `admin/app` | Admin 用例 |
 | `schedule` | Scheduler 进程 |
-| `operator` | Operator 进程和 CRD 协调器 |
-| `check` | Check 和 CheckRun |
-| `slo` | SLI、SLO 和错误预算 |
+| `operator` | Operator 进程和 CRD 控制器 |
+| `check` | Check 与 CheckRun |
+| `slo` | SLI、SLO 与错误预算 |
 | `bootstrap` | 首次初始化 |
-| `deploy` | Docker 镜像、Helm 和 kind |
-| `platform` | 迁移、协调层、基础设施 |
+| `deploy` | Docker 镜像、Helm 与 kind |
+| `platform` | 迁移、协调层与基础设施 |
 | `ci` | CI/CD |
 | `docs` | 文档 |
 
-不要将无关功能合并为一个提交，也不要将一个逻辑单元拆成逐文件提交。
+一次提交处理一组可以独立理解的变更，测试和必要文档随其功能或修复提交。
 
 ## PR 描述
 
-使用 PR 时，以 `dev` 为目标分支。面向审核者写作，不将其写成发布说明：先说明
-变更原因，再解释变化的行为或设计。小变更可能只需一句。较大变更应说明因果、
-取舍、迁移影响、已知限制，以及提供必要上下文的 Issue、ADR 或先前 PR。
+向 `dev` 发起 PR 时，先说明为什么需要这次变更，再说明行为或设计改了什么。简单改动可用一句话交代。复杂改动应写明因果关系、取舍、迁移影响、已知限制，以及审查者需要查阅的 Issue、ADR 或历史 PR。
 
-不要强制使用固定章节结构。避免枚举文件、提交或 diff 中的每项功能，也不要
-重复 PR 中可见的 CI 检查。只有测试、基准、手动检查、跳过测试或失败实质上
-有助于审核时才提及。仅在标题或列表有助于阅读长描述时使用。
+根据变更选择段落、标题或列表。逐文件改动、提交和 CI 上已经可见的结果，可通过对应入口查看。测试、基准结果、手动验证、跳过或失败的检查，在影响审查结论时写入正文。
 
-破坏性变更、不可逆迁移、Secret 键名和升级顺序应写在 PR 正文中，不能只写在
-审核评论里。PR 解决 Issue 时使用 `Fixes #issue`。作者对每项陈述负责；代理
-协助的草稿必须在提交前验证，并用作者自己的表达重写。
+破坏性变更、不可逆迁移、Secret 键名和升级顺序应写在 PR 正文中。解决 Issue 时使用 `Fixes #issue`。提交前，作者要核实每条陈述，并把助手生成的草稿改写成自己对变更的说明。
 
 ## 行为准则
 
-保持专业和友善。遵循 [Contributor Covenant](https://www.contributor-covenant.org/)。
+交流时保持专业与友善，遵守 [Contributor Covenant](https://www.contributor-covenant.org/)。

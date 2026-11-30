@@ -1,157 +1,141 @@
-# CI pipeline map
+# Continuous integration
 
-Every GitHub Actions workflow lives in [`.github/workflows/`](../.github/workflows/).
-Check run results and branch-rule enforcement on GitHub. Load tests are manually
-dispatched advisory operations, outside the PR gate chain.
+Open the Actions run for your commit to see which check failed and download its
+artifacts. On a pull request, start with **CI / Gate**, then check Integration,
+Lint, Govulncheck and Dependency Review separately. GitHub branch rules determine
+which checks are required for a merge.
 
-Go setup steps read the toolchain version from [go.mod](../go.mod) with
-`go-version-file`; CI, benchmarks and load tests do not keep separate version
-constants. Govulncheck checks both reachable module vulnerabilities and the
-standard library in that selected toolchain. Updating module versions alone
-cannot resolve a standard-library finding. A scan result belongs to its commit,
-toolchain, scanner and vulnerability database at execution time.
+## Pull request and push checks
 
-## What runs when
+| Workflow | When it runs | What it checks |
+|---|---|---|
+| [CI](../.github/workflows/ci.yml) | Pushes and PRs to `main` or `dev` | Unit and race tests, 60% coverage per gated package, current OpenAPI, released migration bytes, installation tooling, Console and site checks, Linux binaries and component image builds for amd64 and arm64. Images are built without pushing. |
+| [Integration](../.github/workflows/integration.yml) | Same branches, manual dispatch and release verification | PostgreSQL migrations, bootstrap, repositories, Admin HTTP, load-tool isolation and installed Console fixture credential retirement. |
+| [Lint](../.github/workflows/lint.yml) | Same branches and manual dispatch | golangci-lint. |
+| [Govulncheck](../.github/workflows/govulncheck.yml) | Same branches, manual dispatch and release verification | Reachable vulnerabilities on amd64 and arm64. |
+| [Dependency Review](../.github/workflows/dependency-review.yml) | PRs to `main` or `dev` | Dependency changes with a high-severity failure threshold. |
+| [Benchmark](../.github/workflows/benchmark.yml) | Pushes and PRs to `main` | Stores Go benchmark results on push. On a PR, posts a comparison when a baseline exists. |
 
-| Workflow | Trigger | Checks | Outputs |
-|---|---|---|---|
-| CI (`ci.yml`) | push, PR → `main`/`dev` | unit + race tests, the 60% per-package coverage bar, OpenAPI freshness, Console verification, `make build-all`, configured image targets for `linux/amd64` **and** `linux/arm64` (no push); `CI / Gate` requires this chain to succeed | `binaries` artifact (7 days), Codecov upload |
-| Documentation (`docs.yml`) | manual dispatch on `main` | verifies the selected commit and deploys to GitHub Pages | verified site artifact (1 day), Pages artifact, failed browser diagnostics (7 days) |
-| Documentation verification (`docs-verification.yml`) | called for manual GitHub Pages deployment and formal release with one source commit | OpenAPI freshness, English/Chinese topic and API build, links, localized search and browser usability | failed browser diagnostics (7 days), verified site artifact when requested by the deployment workflow |
-| Console (`console.yml`) | called by CI and release verification | locked dependencies, generated contracts, TypeScript, ESLint, unit tests, production build, formatting and fixture/mocked-HTTP browser tests | failure diagnostics (7 days) |
-| Integration (`integration.yml`) | push, PR → `main`/`dev`, manual, release verification | eight packages: migrations, Postgres helpers, admin/core repositories, bootstrap, admin HTTP, load-tool isolation and installed-fixture credential retirement, using the workflow's PostgreSQL service image and provisioned deployment roles | — |
-| Lint (`lint.yml`) | push, PR → `main`/`dev`, manual | golangci-lint | — |
-| Govulncheck (`govulncheck.yml`) | push, PR → `main`/`dev`, manual, release verification | reachable vulnerabilities for `linux/amd64` and `linux/arm64`, using the configured scanner and database at run time | — |
-| Dependency Review (`dependency-review.yml`) | PR → `main`/`dev` | dependency diff against the action's high-severity failure threshold | — |
-| Benchmark (`benchmark.yml`) | push, PR → `main` | push stores `bench.txt` per commit; PR posts a comparison comment | benchmark history (committed by the workflow) |
-| Load Test (`loadtest.yml`) | manual | installs kind and attempts advisory end-to-end evidence collection; workflow success is not a qualification verdict | `loadtest-<profile>-<run_id>` artifact (14 days) + run-page job summary |
-| Release verification (`verification.yml`) | called by release and prerelease with one source commit | backend quality, coverage, Helm, PostgreSQL, vulnerabilities and Console checks. For formal releases, also checks the documentation. Installation lifecycle and complete installed Console tests follow | safe installed-verification receipt, failed documentation browser diagnostics (7 days) for formal releases |
-| Pre-release Images (`prerelease.yml`) | push to `dev`, manual | shared release verification, then the configured component matrix pushed to GHCR as `rc-<run>-<sha>`; no repository tag is created | versioned prerelease images and mutable `rc` aliases |
-| Release (`release.yml`) | tag `v*` | checks tag/chart version agreement, requires the tag to resolve to the configured default branch's current commit and version tags to be unused, completes shared release verification, publishes versioned images and packages the chart; no `latest` alias | `helm-chart` artifact (90 days), published images |
+**CI / Gate** includes the component image build, [documentation verification](../.github/workflows/docs-verification.yml)
+and the [Console workflow](../.github/workflows/console.yml). The Console workflow installs
+locked dependencies, checks generated contracts and types, runs lint, unit and
+format checks, builds the frontend and runs Chromium tests with HTTP fixtures.
+For a push, **CI / Post-merge** and the other `*-post-merge` check names identify
+push runs. Check the PR run for the required PR contexts even when the same commit
+has a successful push run.
 
-`DOCKER_COMPONENTS` in the [Makefile](../Makefile) defines the image targets for
-the PR build and `make docker-build`, including the execution-log archive.
-Release/prerelease workflows define their publication matrices; component
-changes must keep those and the chart aligned. Image builds, installation
-verification and registry publication are separate steps.
+The `main` branch rules require `CI / Gate`, `postgres-integration`,
+`golangci-lint`, `govulncheck` and `dependency-review`. Only jobs in
+`ci.yml` contribute to its Gate; the other workflows are independent checks.
+Benchmark comparison remains review evidence rather than a required merge
+check. The path rules in [the label configuration](../.github/labeler.yml)
+assign only objective `area/*` labels. Maintainers classify priority, security
+impact, release-note eligibility and breaking changes.
 
-Release verification checks out the same commit in every required job.
-For formal releases, Documentation verification uses read-only repository
-permissions and confirms that its checkout matches the requested full commit
-SHA. Its OpenAPI, build and browser checks must pass before installation starts.
-A failure blocks formal release image publication. The Documentation workflow
-runs the same checks for a manual GitHub Pages deployment from `main`.
+Go workflows select the toolchain from [go.mod](../go.mod). If Govulncheck reports
+a standard-library vulnerability, inspect the selected Go version and the scanner
+output. Changing a module dependency cannot fix a vulnerability in the toolchain.
 
-The [Cloudflare Pages Git integration](project-site.md#cloudflare-pages)
-automatically builds and deploys the site from `main` and publishes previews from
-`dev`. Cloudflare runs the site build and artifact checks independently of GitHub
-Actions. Both Pages hosts import the available benchmark archive at build time.
+## Documentation builds
 
-The installation job creates an isolated kind cluster and kubeconfig, runs the
-installation lifecycle gate, then prepares and runs all installed Console
-cases against that installation. The runner rejects skipped, retried or
-incomplete results. Cleanup retires fixture credentials and removes the owned
-cluster even after a failure. Credentials and raw request/response logs are not
-uploaded. Controlled business recovery and old-version upgrade exercises remain
-additional release evidence; the fresh-install lifecycle gate does not prove them.
+[Documentation](../.github/workflows/docs.yml) deploys GitHub Pages when a
+maintainer runs it on `main`. Before deployment it calls
+[Documentation verification](../.github/workflows/docs-verification.yml) for the
+selected commit. That workflow checks OpenAPI, builds both languages, validates
+links and runs the browser suite. Formal releases require this workflow to
+verify the historical benchmark archive before the installation job.
 
-The mutable `rc` aliases are updated one component at a time after all versioned
-images publish. An interruption can leave mixed aliases. Use the explicit
-`rc-<run>-<sha>` run tag for an installation and record each image digest.
-Re-running that workflow can publish the same run tag again; use the recorded
-digests when the installation must reproduce the exact verified artifacts.
+[Cloudflare Pages](project-site.md#cloudflare-pages) runs its own build for
+production changes on `main` and previews on `dev`. Open the deployment for
+the commit you are reviewing. A successful GitHub Actions push run does not
+report the outcome of the Cloudflare build.
 
-PR check contexts are `CI / Gate`, `postgres-integration`, `golangci-lint`,
-`govulncheck` and `dependency-review`. Which ones are required is a remote
-repository/ruleset setting, not established by these workflow files. `CI / Gate`
-summarizes only the dependency chain in `ci.yml`; it does not include the
-independent Integration, Lint or security workflows. Benchmark comparison is
-review evidence. Push events use distinct `*-post-merge` check names, including
-`CI / Post-merge`, so a successful dev push cannot satisfy required
-pull-request contexts for the same commit.
+## Installation and image publication
 
-Pull requests are labeled from changed paths by `.github/labeler.yml`. Path
-rules only assign objective `area/*` labels. Priority, security impact,
-release-note eligibility, and breaking-change labels require maintainer
-judgment.
+[Release verification](../.github/workflows/verification.yml) checks one exact
+commit. It runs the Go, Helm, PostgreSQL, vulnerability and Console checks, then
+installs OrbitJob in a disposable kind cluster and runs the complete installed
+Console suite. The runner rejects missing, skipped, failed or retried tests.
+It saves a sanitized receipt and tears down its fixtures and cluster. The
+installation test covers the current chart's lifecycle. Formal releases also
+require a separate upgrade from the published v0.2.1 chart and its five
+digest-pinned images. The gate checks the original migration ledger and a
+completed run, verifies a new execution after upgrade, then verifies retention
+of the execution namespace and its definition through uninstall. The gate does
+not qualify recovery while a workload is running.
 
-The hosted load workflow offers only `smoke` and `standard`, with job budgets
-of 90 and 350 minutes respectively. It does not offer the eight-hour `long`
-profile; running that schedule requires a separately managed, isolated host.
-See [the load guide](loadtest-guide.md) for execution and evidence limits.
+| Workflow | Trigger | Result after verification |
+|---|---|---|
+| [Pre-release Images](../.github/workflows/prerelease.yml) | Push to `dev` or manual dispatch | Publishes GHCR images tagged `rc-<run>-<attempt>-<sha>` and records all seven digests for the same attempt. It creates no Git tag. |
+| [Release](../.github/workflows/release.yml) | Push of a `v*` tag | Requires the tag to match the chart version and point to the current commit of the repository's default branch. Refuses an existing version tag in the target registries. Publishes versioned images to GHCR and, when configured, Docker Hub. Uploads the installation package and the standalone chart. |
 
-The runner's settle loop calls `loadtest settle` with the current run's saved
-tenant/revision mapping. Each read sets transaction-local tenant RLS context;
-query failures and missing observations remain unknown, never a zero count.
-Wait exhaustion warns and proceeds to independent verification; settling alone
-does not establish that all CRs completed or produce a qualification verdict.
+Use the candidate manifest and the installation or upgrade guide from its
+source revision. If an attempt fails, rerun all jobs to publish all components
+under a new tag. Formal image tags are immutable under the release workflow.
+If publication fails after a versioned image has been pushed, prepare a new
+version. The workflow does not publish a `latest` alias or create a GitHub Release.
 
-A successful Load Test workflow reports successful harness steps. The verifier
-writes `result.json` and returns success even when its product verdict is
-`FAIL` or `INCONCLUSIVE`; read that verdict and its individual checks. Independent recovery evidence checks require prepared canaries, source observations
-and continuous fixture journals; missing or contradictory observations remain
-`INCONCLUSIVE`. Ready replicas alone do not produce qualification `PASS`. See [verification](verification.md) for
-executed checks and [known issues](known-issues.md) for qualification gaps.
+The `orbitjob-install-<tag>` artifact contains an archive and its SHA-256
+file. The archive contains the chart, the selected checkout revision,
+database configuration binaries for amd64 and arm64 on Linux and macOS, and
+values with all seven GHCR image digests captured by the same workflow attempt.
+The archive is the input for a [packaged installation](setup/installation.md#use-a-packaged-release).
+Keep a verified copy before the Actions artifact expires.
+
+The Makefile's `DOCKER_COMPONENTS` controls PR image builds and
+`make docker-build`. The release and prerelease workflows each have their own
+publication matrix. Update those lists and the chart together when adding or
+renaming a component.
+
+## Load test runs
+
+[Load Test](../.github/workflows/loadtest.yml) is manual. Choose `smoke` for
+a short run or `standard` for a qualification attempt. The GitHub job budgets
+are 90 and 350 minutes respectively. The eight-hour `long` profile requires a
+separate host.
+
+Read the job summary and `result.json` for the same run. The verifier can finish
+successfully and record `FAIL` or `INCONCLUSIVE`; the workflow status only tells
+you whether the harness completed. The settle step samples in-flight rows and
+continues to verification when its wait expires. The verifier then matches
+accepted manual requests to ledger rows and checks workload and recovery evidence.
+See [load testing](loadtest-guide.md#6-read-and-retain-the-result) for how to
+interpret the verdict.
+
+## Run a check locally
+
+| Check | Command or procedure |
+|---|---|
+| Backend checks | `make check` runs lint, vet, race tests, OpenAPI freshness and `go mod tidy -diff`. Use the linter version pinned in [Lint](../.github/workflows/lint.yml). |
+| Coverage | `make test-cover-check`. |
+| Installation and mirror scripts | `make test-python` and `bash scripts/check-published-migrations.sh` from a checkout containing the v0.2.1 Git source. |
+| Integration | [Start a disposable PostgreSQL server](local-deployment.md#isolated-postgresql-checks) and run `make integration`. The target requires `TEST_DATABASE_DSN` and runs eight packages serially without cached results. |
+| Image build | `make docker-build` on the local architecture. CI also builds for the other release architecture. |
+| Console | Run [frontend checks](../CONTRIBUTING.md#frontend-checks) with the version of Node.js supported by the Console. |
+| Helm and installed Console | Use [isolated installation and Console checks](local-deployment.md#isolated-installation-and-console-checks). |
+| Documentation | [Build and check the site](project-site.md#local-checks). |
+| Go benchmark measurements | `make bench`. It removes the previous `bench.txt` and publishes a fresh file only if the process succeeds and records numeric measurements. |
+| Cluster load test | Follow [load testing](loadtest-guide.md) on a disposable installation. |
 
 ## Manual triggers
 
+For maintainers with workflow dispatch access, the Actions UI and `gh` CLI
+offer the same manual triggers.
+
 ```bash
-gh workflow run loadtest.yml -f profile=standard   # ad-hoc load profile
-gh workflow run integration.yml                    # re-run integration suites
-gh workflow run docs.yml --ref main                # verify and deploy GitHub Pages
+gh workflow run loadtest.yml -f profile=standard
+gh workflow run integration.yml
+gh workflow run docs.yml --ref main
 ```
 
-The Actions UI offers the same manual triggers. Formal releases are tag-push
-only: a version is consumed once any release image exists, so a failed partial
-publication must use a new version rather than overwrite an existing tag.
+The last command deploys GitHub Pages after verification. Use the local
+documentation checks to preview a change.
 
 ## Artifacts
 
-All artifacts attach to the workflow run page (**Actions → run → Artifacts**). `loadtest` runs additionally get a job summary with profile, verdict, duration and the artifact link; the full report from the run is embedded there. Retention: binaries 7 days, load-test runs 14 days, packaged charts 90 days.
-
-The `binaries` artifact contains the Linux/amd64 runtime commands, configuration
-utility and CLI built by `make build-all`. It is a CI artifact, not a portable
-multi-platform CLI release archive. The release workflow publishes container
-images and uploads the packaged Helm chart; it does not create a GitHub Release.
-
-## Local equivalents
-
-| CI runs | Locally |
-|---|---|
-| `make test`, `make test-race`, `make test-cover-check` (60% bar) | same |
-| Integration suites | `TEST_DATABASE_DSN='postgres://...' make integration` |
-| `make openapi-check` | same; regenerate intentionally with `make openapi-gen` before committing schema changes |
-| golangci-lint | `make lint` with the version pinned in `lint.yml` |
-| Component image build (amd64 + arm64) | `make docker-build` (native arch only) |
-| Benchmark store/compare | `make bench` |
-| Console verification | `npm --prefix web ci`, `npm --prefix web run check`, `npm --prefix web run format:check`, `npm --prefix web run test:browser` |
-| Installation and real Console | `make kind-verify`, then [installed Console verification](local-deployment.md#isolated-installation-and-console-checks) in the same disposable installation |
-| Load profile | The isolated setup and commands in [load testing](loadtest-guide.md) |
-
-`make check` combines lint, vet, race tests, OpenAPI freshness and
-`go mod tidy -diff`. The tidy check does not modify module files or require a
-clean Git tree. Coverage, tagged integration and Helm checks are separate
-targets. The general PR CI chain does not invoke every `make check` prerequisite
-as a standalone job; release and prerelease use the shared verification workflow
-and require all its jobs before publishing images.
-
-`make integration` runs the same eight packages serially with `-count=1`.
-The workflow invokes that same target. An empty `TEST_DATABASE_DSN` fails before
-Go starts, so skipped database suites cannot satisfy the target. Set the variable
-to a disposable PostgreSQL server: some suites rebuild
-`public`, and managed login roles are server-wide. See
-[local deployment](local-deployment.md#change-check-and-redeploy). The local load
-runner resets all tool-owned load tenants/namespaces on its target installation
-before generating a new run; review that scope before invoking it.
-
-`make bench` propagates the benchmark process's exit status and requires at least
-one numeric measurement. It removes stale `bench.txt` first and publishes a fresh
-file only after a successful measured run; empty output and partial failures
-cannot feed benchmark history/comparison.
-
-The load summary is bound to the attempted run directory emitted by the runner
-before setup. An early setup or verifier failure cannot use a PASS result from an earlier run.
-Manual trigger receipts are reconciled individually with projected ledger rows;
-rejections, skips and missing projections remain `INCONCLUSIVE`. Execution config
-and source identity are recorded when the workload starts, with details in
-[the load guide](loadtest-guide.md).
+Find artifacts under **Actions → run → Artifacts**. The `binaries` artifact
+contains Linux/amd64 binaries and is retained for seven days. Load test
+artifacts are retained for 14 days, release installation packages and charts for 90 days, and
+installed Console verification receipts for 30 days. Console and documentation
+browser diagnostics are retained for seven days after a failure. The verified
+site artifact for a manual Pages deployment is retained for one day.

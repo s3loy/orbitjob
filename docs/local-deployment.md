@@ -1,21 +1,24 @@
 # Local development
 
-Build the current source and run it in a single-node kind cluster. This path is
-for contributors testing an installation, including the Console, Operator,
-PostgreSQL and retained execution logs. For an administrator-managed cluster,
-use [installation](setup/installation.md).
+Run OrbitJob from your checkout in kind to test the Console, API, Operator
+and retained logs together. The commands use `orbitjob-dev` and switch the
+active context to `kind-orbitjob-dev`. Before reusing that name, check whether
+the cluster already contains data or an older chart. Follow
+[upgrade preparation](operations/upgrading.md) if it does.
 
-The commands create or reuse `orbitjob-dev`. If that cluster contains retained
-data or an older installation, complete [upgrade preparation](operations/upgrading.md)
-before running commands that install or upgrade the chart. A quickstart helper
-does not stop old writers before migration hooks.
+Use one long-lived `orbitjob-dev` cluster per machine. Do not create a separate
+kind cluster for each task or worktree; isolate work with namespaces and tenants
+inside it. `make kind-clusters` lists clusters and `make kind-clean-stale`
+reports stale `orbitjob-*` clusters (add `ARGS=--yes` to delete).
+
+For a cluster managed outside this checkout, follow [installation](setup/installation.md).
 
 ## Prerequisites
 
-Use a Docker host with at least 4 vCPU, 8 GiB memory and 40 GiB initially free
-backing storage. The database requests a 5-GiB PVC; execution logs use a separate
-10-GiB archive PVC and node collector state. These requirements cover the local
-combined profile, not a production sizing promise.
+Give Docker at least 4 vCPUs, 8 GiB of memory and 40 GiB of free backing
+storage. The local PostgreSQL manifest requests a 5-GiB claim. The OrbitJob
+chart requests a separate 10-GiB claim for the log archive. The collector also
+uses space on each node.
 
 Install Go 1.27.4+, Docker with BuildKit, kind, Helm 4, kubectl matching the
 cluster's Kubernetes minor, Bash, GNU make, netcat, OpenSSL and `shasum`.
@@ -27,6 +30,122 @@ for installed Console and network checks. See
 [installation prerequisites](setup/prerequisites.md) for storage, networking,
 permissions and certificate constraints.
 
+### Prepare a received kind preview offline
+
+The local `20261127-sc2c342190dd7-kind-install1` preview includes the OrbitJob
+and Fluent Bit images and database configuration binaries. Obtain Docker,
+kind, Helm 4, Bash, OpenSSL, Python 3 and a kubectl matching Kubernetes v1.37
+before disconnecting. Prepare the pinned kind node and PostgreSQL 17.12
+images on the Docker engine that kind will use. Both images must resolve
+locally by the original full reference and match the selected platform.
+If you transfer the images or obtain them through a mirror, verify the
+references again on the receiving engine.
+
+Obtain `prepare-kind-db-cache-first.sh` and its separate `.sha256` file from
+the preview delivery. Verify the original archive and its contents using
+the bundled README, then place both companion files next to that README in
+the unpacked directory. Compare the checksum sidecar with the delivery record
+and run this read-only check in Bash. Use `linux/amd64` for an amd64 node.
+
+```bash
+(
+  set -e
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c prepare-kind-db-cache-first.sh.sha256
+  else
+    shasum -a 256 -c prepare-kind-db-cache-first.sh.sha256
+  fi
+  bash prepare-kind-db-cache-first.sh --check-images linux/arm64
+)
+```
+
+If either exact image is missing, obtain it before creating the cluster.
+After both checks pass, follow the bundle README to create the new kind
+cluster using that pinned node image and a private kubeconfig. From the same
+directory and shell, run the packaged OrbitJob and Fluent Bit image loader.
+Then use the companion for the database preparation step.
+
+```bash
+bash load-kind-images.sh "${KIND_CLUSTER_NAME:?Create the kind cluster from the bundle README first}" &&
+  ORBITJOB_OFFLINE=1 bash prepare-kind-db-cache-first.sh "$KIND_CLUSTER_NAME" \
+    orbitjob-system orbitjob-preview-db
+```
+
+The companion selects PostgreSQL using the detected kind node platform.
+With `ORBITJOB_OFFLINE=1`, it stops on a missing or mismatched image before
+loading PostgreSQL or creating Kubernetes resources. Continue with the
+bundle README after the helper succeeds.
+
+### Select and validate the preview image archives
+
+Select the configuration utility for the operating system and CPU of the
+[administration workstation](setup/installation.md#use-a-packaged-release).
+Then read the [execution node platforms](setup/installation.md#verify-image-access)
+from the selected kind context. The preview provides separate OrbitJob
+and Fluent Bit archives for `linux/arm64` and `linux/amd64`. Match both
+archives to the node platform. The preview loader requires one node
+architecture. For mixed node architectures, use the release image indexes
+and verify coverage for every required node platform.
+
+A received Fluent Bit archive preserves the upstream index and carries the
+payload for its selected platform. To check what it contains, first verify
+the bundle checksums. Set `COLLECTOR_ARCHIVE` to the path recorded for the
+target platform in `BUNDLE.json` and `TARGET_PLATFORM` to the node's
+`linux/arm64` or `linux/amd64`. Run this check from the unpacked preview
+directory before loading images.
+
+```bash
+python3 - "${COLLECTOR_ARCHIVE:?Set the received collector archive path}" \
+  "${TARGET_PLATFORM:?Select the Linux node platform}" <<'PY'
+import hashlib
+import json
+import re
+import sys
+import tarfile
+
+path, target = sys.argv[1:]
+if target not in {"linux/arm64", "linux/amd64"}:
+    sys.exit("Select a platform provided by this preview.")
+
+with tarfile.open(path, mode="r:*") as archive:
+    def blob(descriptor, kind):
+        digest = descriptor["digest"]
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+            sys.exit(f"{kind} has an invalid digest.")
+        try:
+            member = archive.getmember("blobs/" + digest.replace(":", "/", 1))
+        except KeyError:
+            sys.exit(f"{target}: missing {kind} blob {digest}.")
+        if not member.isfile():
+            sys.exit(f"{target}: {kind} blob must be a regular file.")
+        with archive.extractfile(member) as stream:
+            payload = stream.read()
+        observed = "sha256:" + hashlib.sha256(payload).hexdigest()
+        if len(payload) != descriptor["size"] or observed != digest:
+            sys.exit(f"{target}: {kind} blob does not match its descriptor.")
+        return payload
+
+    with archive.extractfile("index.json") as stream:
+        layout = json.load(stream)
+    index = json.loads(blob(layout["manifests"][0], "upstream index"))
+    matches = [entry for entry in index["manifests"]
+               if "/".join(entry.get("platform", {}).get(part, "")
+                           for part in ("os", "architecture")) == target]
+    if len(matches) != 1:
+        sys.exit(f"{target}: no unique image manifest in this index.")
+    manifest = json.loads(blob(matches[0], "platform manifest"))
+    config = json.loads(blob(manifest["config"], "image configuration"))
+    if "/".join((config["os"], config["architecture"])) != target:
+        sys.exit(f"{target}: image configuration declares a different platform.")
+    for layer in manifest["layers"]:
+        blob(layer, "image layer")
+    print(f"{target}: collector manifest, configuration and all layer blobs verified.")
+PY
+```
+
+This check confirms the selected archive contains the required image bytes.
+Confirm the actual target nodes before loading the two matching archives.
+
 ## Obtain the source
 
 ```bash
@@ -34,26 +153,20 @@ git clone --branch dev https://github.com/s3loy/orbitjob.git
 cd orbitjob
 ```
 
-Run repository commands from this directory. The current chart's version does
-not prove that published images contain this checkout's Console or migrations;
-the following procedure builds all seven component images from this source.
-
-Start Docker, then run:
+Run the remaining commands from this directory. Start Docker and check that
+its daemon has enough resources for the local installation:
 
 ```bash
 docker info
 bash scripts/preflight-local.sh
 ```
 
-The preflight can start a temporary read-only PostgreSQL-image container to
-inspect Docker filesystem capacity. On Docker Desktop it also checks the host
-filesystem containing the virtual disk. If that disk is outside its standard
-macOS location, set `ORBITJOB_DOCKER_STORAGE_PATH` to an existing path on the
-same filesystem. Run the check on the Docker host; a remote client filesystem
-cannot establish the remote disk's free space.
-
-Stop if preflight fails. Do not reduce storage budgets or delete installation
-data to bypass the capacity check.
+Before the cluster exists, preflight can use a temporary read-only PostgreSQL
+container to check space inside Docker. On Docker Desktop it also checks the
+host filesystem that holds the virtual disk. If the disk is outside its
+default macOS location, set `ORBITJOB_DOCKER_STORAGE_PATH` to an existing path
+on that filesystem. Run the check on the Docker host. If it fails, fix the
+reported resource shortage before installing.
 
 ## Create the cluster and database
 
@@ -63,25 +176,18 @@ make kind-db
 bash scripts/preflight-local.sh --cluster
 ```
 
-`kind-up` creates `orbitjob-dev` when absent, selects `kind-orbitjob-dev` and
-checks node readiness. It does not provision PostgreSQL.
+After `kind-up`, check that the node is ready and the context is
+`kind-orbitjob-dev`. The next command starts PostgreSQL 17 in `orbitjob` when
+its Deployment is absent and configures the bootstrap database account.
+It saves credentials under `.runtime/kind/` and writes the
+`orbitjob-database` Secret in the release namespace, `orbitjob-system`.
+It reuses existing setup state and the bootstrap API key on subsequent runs.
 
-`kind-db` deploys the local PostgreSQL 17 manifest when its Deployment is absent,
-waits for it, uses a temporary host port-forward and initializes a restricted
-bootstrap account. It stores generated credentials under `.runtime/kind/` and
-creates `orbitjob-database` in `orbitjob-system` with in-cluster DSNs. PostgreSQL
-is in namespace `orbitjob`. A rerun reuses existing state and the bootstrap API
-key; it is not a general rotation or database-switch procedure.
-
-The cluster preflight checks kubectl/server minor equality and the database's
-actual mounted claim of at least 5 GiB. The project does not document a supported
-in-place migration for an older, smaller database claim. If the database contains
-retained data, stop here and prepare a storage migration plan for the installation.
-Follow the [backup and recovery prerequisites](operations/backup-and-recovery.md#before-you-begin):
-obtain database maintenance and Kubernetes access, establish a coordinated stop
-boundary, save a complete backup on separate storage and verify an isolated
-restore. Define the destination storage, data transfer, writer cutover, validation
-and recovery steps before resizing or replacing the claim or resuming installation.
+Cluster preflight verifies that kubectl matches the server's minor version
+and that the claim mounted by PostgreSQL requests at least 5 GiB. If an
+older database uses a smaller claim, stop before installing. For data you
+need to keep, [back up the installation and test a separate restore](operations/backup-and-recovery.md#before-you-begin)
+before planning the storage migration.
 
 ## Build and load images
 
@@ -102,24 +208,19 @@ For a new installation:
 
 ```bash
 helm install orbitjob ./charts/orbitjob \
+  --kube-context kind-orbitjob-dev \
   --namespace orbitjob-system \
   -f deploy/kind/values-dev.yaml \
   --wait --wait-for-jobs --timeout 10m
 ```
 
-The values file selects `global.imageTag: dev`, pull policy `Never` and
-`default=00000000000000000000000001` as the namespace-to-tenant mapping. The
-chart requires an explicit mapping when the Operator is enabled. A workload
-cannot select another tenant by writing its own CR annotation. Disabling the
-Operator removes definition reconciliation and execution; it is not a complete
-workload installation.
+These values use the `:dev` images already loaded into kind, with pull
+policy `Never`. They map the `default` Kubernetes namespace to the Default
+workspace, `00000000000000000000000001`, and enable HTTP Console sessions on
+loopback. Choose other namespace mappings, network rules and log storage
+only after reviewing the [installation requirements](setup/prerequisites.md).
 
-The development values explicitly allow HTTP browser sessions on loopback.
-They do not configure a public HTTP Console. The default log collector quota
-and NetworkPolicy settings are development declarations; qualify actual
-filesystem bounds and traffic before selecting production settings.
-
-Check all long-running resources:
+Verify the Deployments, archive StatefulSet and log collector DaemonSet:
 
 ```bash
 for component in admin-api scheduler operator admission; do
@@ -132,13 +233,21 @@ kubectl get pods,jobs,pvc -n orbitjob-system
 
 ## Access the API and Console
 
-Keep this port-forward running in a separate terminal:
+In a second terminal using the installation kubeconfig, start the port-forward
+to the development cluster. Leave it running while you use the Console. If
+an upgrade replaces the selected Admin Pod, restart the port-forward.
 
 ```bash
-kubectl port-forward -n orbitjob-system svc/orbitjob-admin-api 18080:8080
+kubectl --context kind-orbitjob-dev -n orbitjob-system port-forward svc/orbitjob-admin-api 18080:8080
 ```
 
-In another terminal, load the bootstrap integration key and query the API:
+Open `http://localhost:18080/console/`. On a new database, sign in as `admin`
+with the generated password from the Helm output. An installation with existing
+accounts uses its existing username and password. See
+[first sign-in and credential cleanup](accounts.md#fresh-helm-installation).
+
+To separately check the API, use the original terminal in the repository root.
+Load the bootstrap integration key and query the API:
 
 ```bash
 source <(make kind-env)
@@ -152,17 +261,10 @@ Keep the key private and issue narrower keys for ordinary scripts.
 `kind-env` reads Secret `bootstrap-api-key`, field `api-key`; it does not sign
 in to the Console.
 
-For a new installation, follow
-[first administrator setup](accounts.md#create-the-first-administrator) with
-origin `http://localhost:18080`. Open the operator-issued one-time link, create
-a personal username/password account and sign in at
-`http://localhost:18080/console/`. An already claimed installation uses existing
-account login or the documented operator recovery, not another initial setup.
-
-Create and trigger a controlled first workload using the [user guide](../USAGE.md).
-Confirm active revision, terminal run/attempt identity and retained logs.
-`/healthz` indicates Admin process liveness; it does not check the database or
-prove the workload path.
+Follow [Run your first job](tutorials/first-job.md#create-a-job-as-an-author)
+to save a definition, wait for its revision, trigger it and read the output.
+Use `/healthz` to check whether the Admin process is responding. The job
+exercise checks the database, Operator and execution path together.
 
 ## Installation shortcut
 
@@ -173,15 +275,18 @@ image and chart sequence:
 bash scripts/quickstart.sh
 ```
 
-The helper restarts Admin API, Scheduler, Operator, Admission, the archive and
-the collector after loading the rebuilt `:dev` images. It writes private
-credential exports to `.kind/env.sh` and prints the API port-forward and check
-commands. Complete the access and workload checks above after it finishes.
+The helper loads the `:dev` images and runs a fresh Helm installation in
+context `kind-orbitjob-dev`. In each terminal used for the printed Helm
+commands, set `KUBE_CONTEXT=kind-orbitjob-dev`. Follow the Console entry and
+first sign-in steps in those notes.
 
-The helper reuses an existing cluster and performs `helm upgrade --install`.
-For a retained installation, follow [upgrading](operations/upgrading.md) and
-[local maintenance](local-maintenance.md) first. The helper's readiness message
-does not establish compatibility with every older schema or resource format.
+If the cluster already contains Helm state, installation credentials or
+PostgreSQL, the helper stops before creating or updating cluster resources.
+For a prepared database without a Helm release, review the database and
+resume the manual installation steps above with the existing credentials.
+For a failed release, keep the hooks, database and archive and follow
+[installation recovery](setup/installation.md#if-installation-fails). For an
+existing installation, follow [upgrading](operations/upgrading.md).
 
 ## Change, check and redeploy
 
@@ -228,27 +333,35 @@ uncached. Tests can rebuild schemas, truncate rows and change cluster-wide role
 passwords. A different database name on the installation's server does not
 isolate those role changes. Use a dedicated disposable PostgreSQL server.
 
-For the repository's PostgreSQL 17 integration image:
+Run this block in Bash from the repository root against a local Docker daemon.
+Docker assigns a free loopback port. The block uses only the container it starts
+and stops before provisioning roles if the database is unavailable.
 
 ```bash
-TEST_PG_IMAGE="$(sed -n 's/^        image: //p' .github/workflows/integration.yml)"
-docker run -d --name orbitjob-test-pg -p 127.0.0.1:55432:5432 \
-  -e POSTGRES_DB=orbitjob_test -e POSTGRES_PASSWORD=postgres "$TEST_PG_IMAGE"
-docker exec orbitjob-test-pg pg_isready -U postgres -d orbitjob_test
-```
-
-Wait for `pg_isready` to report accepting connections, then run:
-
-```bash
-export TEST_DATABASE_DSN='postgres://postgres:postgres@127.0.0.1:55432/orbitjob_test?sslmode=disable'
-go run ./scripts/provision-test-roles
-make integration
+(
+  set -e
+  TEST_PG_IMAGE="$(sed -n 's/^        image: //p' .github/workflows/integration.yml)"
+  TEST_PG_ID=$(docker run -d --rm -p 127.0.0.1::5432 \
+    -e POSTGRES_DB=orbitjob_test -e POSTGRES_PASSWORD=postgres "${TEST_PG_IMAGE:?}")
+  printf 'Test PostgreSQL container ID: %s\n' "$TEST_PG_ID"
+  TEST_PG_ADDRESS=$(docker port "$TEST_PG_ID" 5432/tcp)
+  for attempt in {1..30}; do
+    if docker exec "$TEST_PG_ID" pg_isready -q -h 127.0.0.1 -U postgres -d orbitjob_test; then
+      break
+    fi
+    sleep 1
+  done
+  docker exec "$TEST_PG_ID" pg_isready -h 127.0.0.1 -U postgres -d orbitjob_test
+  export TEST_DATABASE_DSN="postgres://postgres:postgres@${TEST_PG_ADDRESS:?}/orbitjob_test?sslmode=disable"
+  go run ./scripts/provision-test-roles
+  make integration
+)
 ```
 
 An empty DSN makes the Make target fail before tests start. A direct tagged Go
 command may skip database tests without that variable; skipped tests are not
-database evidence. After inspecting results, remove only this owned disposable
-container with `docker rm -f orbitjob-test-pg`.
+database evidence. After inspecting the results or diagnosing a failure, pass
+the printed container ID to `docker stop`. Docker then removes that container.
 
 ## Isolated installation and Console checks
 
@@ -259,11 +372,13 @@ repeat upgrades and failure handling. It can change the active context and
 retains a newly created cluster on failure. Use an isolated kubeconfig and a
 unique cluster name; it is not a read-only check of a working installation.
 
-The installed Console harness is restricted to `orbitjob-console-e2e` and
-validates its local cluster identity. Build/install that dedicated environment
-with a separate kubeconfig before using it:
-
-For a new dedicated environment:
+Open a separate terminal in the repository root for this section. Keep the
+original development shell on `kind-orbitjob-dev`. Use the cluster name
+`orbitjob-console-e2e` for installed browser tests.
+Create it with a private kubeconfig before running `kind-verify` so that the
+verification script leaves the installation in place. If that cluster name
+already exists, confirm you own it and are using its kubeconfig before running
+the lifecycle check.
 
 ```bash
 export KUBECONFIG="$PWD/.runtime/console-kind/kubeconfig"
@@ -273,17 +388,10 @@ kind create cluster --name orbitjob-console-e2e --kubeconfig "$KUBECONFIG" --wai
 KIND_CLUSTER_NAME=orbitjob-console-e2e make kind-verify TAG=dev
 ```
 
-If the named cluster already exists, inspect it and export its private
-kubeconfig instead of creating it again. The verification script keeps a
-pre-existing cluster on success but deletes a cluster it created itself on
-success. The explicit create step preserves the installation for browser tests.
-With that retained cluster installed:
-
-The fixture writes definition CRs directly. Authorize only this dedicated
-cluster's administrator as an explicit native writer before preparation; this
-is a test-fixture prerequisite, not a configuration for ordinary application
-users. Confirm the identity with `kubectl auth whoami` and use its exact
-username in the list (the standard kind identity is `kubernetes-admin`):
+The fixture writes definition CRs directly. Add the dedicated cluster's
+administrator to the admission allowlist before preparing fixtures. Check
+`kubectl auth whoami` and use the reported username in the values, typically
+`kubernetes-admin` in kind.
 
 ```bash
 helm upgrade orbitjob ./charts/orbitjob -n orbitjob --reuse-values \
@@ -291,32 +399,35 @@ helm upgrade orbitjob ./charts/orbitjob -n orbitjob --reuse-values \
   --wait --wait-for-jobs --timeout 8m
 ```
 
+Install the Console's locked test dependencies and Chromium before preparing
+the private fixture accounts and workloads:
+
 ```bash
+npm --prefix web ci
+npm --prefix web exec -- playwright install chromium
 python3 scripts/console-installed.py prepare \
   --kubeconfig "$KUBECONFIG" --state-dir "$PWD/.runtime/console-kind/fixtures" --port 0
 python3 scripts/console-installed.py run \
   --kubeconfig "$KUBECONFIG" --state-dir "$PWD/.runtime/console-kind/fixtures" --port 0
 ```
 
-The harness creates private account/API profiles and owned workload fixtures.
-It exercises the installed API, Operator, Kubernetes Jobs and database rather
-than substituting route mocks or seeded run outcomes. Use `--spec` for a
-specific supported suite; `python3 scripts/console-installed.py --help` lists
-them. Monitoring checks can take a five-minute SLO evaluation interval; unknown
-cancellation checks intentionally wait for the stop-confirmation boundary.
-The harness runs every selected spec and records each result. Any failed,
-skipped, retried or missing test keeps the overall receipt unsuccessful; a
-passing subset does not establish complete-suite acceptance.
+Use `python3 scripts/console-installed.py run --help` to list values for
+`--spec` when checking one behavior. Allow time for the monitoring suite to
+observe a five-minute SLO evaluation interval and for cancellation tests that
+wait for the stop-confirmation deadline. Read the receipt to see which tests
+ran. Failed, skipped, retried or missing tests fail the receipt. For complete
+installed coverage, run without `--spec`.
 
 Read the private results before cleanup. If interrupted while a test finalizer
 is held, inspect its recorded ownership and release only that test's finalizer
 after verifying its recovery conditions. Retire the owned definitions and revoke
-fixture credentials before removing the dedicated cluster:
+fixture credentials before removing the dedicated cluster. If cleanup fails,
+keep the cluster and the fixture records while you resolve the error.
 
 ```bash
 python3 scripts/console-installed.py cleanup \
-  --kubeconfig "$KUBECONFIG" --state-dir "$PWD/.runtime/console-kind/fixtures" --port 0
-kind delete cluster --name orbitjob-console-e2e
+  --kubeconfig "$KUBECONFIG" --state-dir "$PWD/.runtime/console-kind/fixtures" --port 0 &&
+  kind delete cluster --name orbitjob-console-e2e
 ```
 
 Cleanup retains historical execution evidence and validates fixture identities.
@@ -332,11 +443,13 @@ installation is retired.
 
 ## Inspect, monitor and clean up
 
-Read component logs with the actual workload name:
+Return to the original development shell. Confirm that the context is
+`kind-orbitjob-dev`, then read component logs in the development release namespace:
 
 ```bash
-kubectl logs -n orbitjob-system deployment/orbitjob-operator --tail=100
-kubectl logs -n orbitjob-system deployment/orbitjob-admin-api --tail=100
+kubectl config current-context
+kubectl --context kind-orbitjob-dev logs -n orbitjob-system deployment/orbitjob-operator --tail=100
+kubectl --context kind-orbitjob-dev logs -n orbitjob-system deployment/orbitjob-admin-api --tail=100
 ```
 
 Use [monitoring](operations/monitoring.md) for the separate Prometheus/Grafana
@@ -350,3 +463,6 @@ environment whose evidence is no longer needed, `make kind-down` asks for
 `delete-kind` before deleting `orbitjob-dev`. Do not delete the shared `default`
 namespace to remove test tasks. Do not delete PVCs or remove evidence finalizers
 to bypass a failed drain.
+
+Use `make kind-clean-stale` to list stale per-task `orbitjob-*` clusters; it is
+dry-run unless you pass `ARGS=--yes`.

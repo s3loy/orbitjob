@@ -1,0 +1,21 @@
+---
+import { uiLocale } from '../i18n';
+
+const { lang, prefix, t } = uiLocale(Astro.url.pathname);
+const home = `${prefix}/`;
+const title = t('OrbitJob documentation', 'OrbitJob 文档');
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <title>{title}</title>
+    <meta name="viewport" content="width=device-width" />
+    <meta http-equiv="refresh" content={`0;url=${home}`} />
+    <link rel="canonical" href={new URL(home, Astro.site)} />
+  </head>
+  <body>
+    <a href={home}>{title}</a>
+  </body>
+</html>

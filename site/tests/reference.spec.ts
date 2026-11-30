@@ -3,6 +3,30 @@ import { expect, test } from '@playwright/test';
 const base = (process.env.SITE_BASE || '/orbitjob').replace(/\/$/, '');
 const path = (route = '') => `${base}/${route}`;
 
+for (const locale of ['', 'zh-cn/']) {
+  test(`the ${locale || 'English'} archive reference distinguishes targets and exposes filters only for reads`, async ({ page }) => {
+    const operations = path(`${locale}docs/reference/http/operations/`);
+    const title = page.locator('main h1');
+    const content = page.locator('main .sl-markdown-content');
+    await page.goto(`${operations}deleteinstanceexecutionarchive/`);
+    await expect(title).toContainText(locale ? '作业' : 'Job');
+    for (const field of ['after', 'limit', 'attempt', 'search']) {
+      await expect(content.getByRole('cell', { name: field, exact: true })).toHaveCount(0);
+    }
+    await page.goto(`${operations}deletefunctionexecutionarchive/`);
+    await expect(title).toContainText('Function');
+    for (const field of ['after', 'limit', 'attempt', 'search']) {
+      await expect(content.getByRole('cell', { name: field, exact: true })).toHaveCount(0);
+    }
+    await page.goto(`${operations}readinstanceexecutionarchive/`);
+    for (const field of ['after', 'limit', 'attempt', 'search']) {
+      await expect(content.getByRole('cell', { name: field, exact: true })).toBeVisible();
+    }
+    const attempt = content.getByRole('row').filter({ has: page.getByRole('cell', { name: 'attempt', exact: true }) });
+    await expect(attempt).toContainText(locale ? '读取所有 Attempt' : 'include all Attempts');
+  });
+}
+
 test('rich operation directory filters by permission and method and recovers from no results', async ({ page }, testInfo) => {
   await page.goto(path('api/'));
   await page.locator('.operation-index > summary').click();
@@ -105,10 +129,11 @@ for (const sourceLocale of ['', '/zh-cn']) {
     const dialog = page.getByRole('dialog');
     const query = dialog.getByRole('combobox');
     await query.fill('triggerJob');
-    const result = dialog.getByRole('option').filter({ hasText: '/api/v1/jobs/{id}/trigger' });
+    const result = dialog.getByRole('option').and(dialog.locator('[id$="/tag/jobs/triggerJob"]'));
     await expect(result).toBeVisible();
+    await expect(result).toContainText('/api/v1/jobs/{id}/trigger');
     if (sourceLocale) {
-      await expect(dialog.getByRole('option').first()).toContainText('/api/v1/jobs/{id}/trigger');
+      await expect(dialog.getByRole('option').first()).toHaveAttribute('id', /\/tag\/jobs\/triggerJob$/);
       await query.press('ArrowDown');
       await query.press('Enter');
     } else await result.click();
@@ -160,7 +185,9 @@ test('rich reference language switching retains a search selection without the N
   await page.locator('#api-reference').getByRole('button', { name: /^Open Search/ }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox').fill('triggerJob');
-  await dialog.getByRole('option').filter({ hasText: '/api/v1/jobs/{id}/trigger' }).click();
+  const result = dialog.getByRole('option').and(dialog.locator('[id$="/tag/jobs/triggerJob"]'));
+  await expect(result).toContainText('/api/v1/jobs/{id}/trigger');
+  await result.click();
   await expect(dialog).toBeHidden();
   await expect(page.locator('[id$="/tag/jobs/triggerJob"]').first()).toBeInViewport();
 
@@ -230,6 +257,10 @@ for (const locale of ['', '/zh-cn']) {
   test(`account references describe authenticated writes and actual request constraints ${locale || 'English'}`, async ({ page }, testInfo) => {
     const zh = Boolean(locale);
     await page.goto(`${base}${locale}/api/`);
+    const intro = page.locator('.api-intro');
+    await expect(intro).toContainText(zh ? '开发版本' : 'development version');
+    await expect(intro).toContainText(zh ? '版本号标识 OpenAPI 文档' : 'identifies the OpenAPI document');
+    await expect(intro.locator('code')).toHaveText('/openapi.json');
     await page.locator('.operation-index > summary').click();
     const invitation = page.locator('[data-operation]').filter({ has: page.locator('a[href="#tag/authentication/inviteConsoleMember"]') });
     await expect(invitation).toContainText(zh ? '需要认证' : 'Authentication required');

@@ -46,7 +46,11 @@ export default defineConfig({
     logo: { src: './public/favicon.svg', replacesTitle: false },
     social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/s3loy/orbitjob' }],
     customCss: ['./src/styles/docs.css', '@fontsource/geist/latin-400.css', '@fontsource/geist/latin-500.css'],
-    components: { Search: './src/components/Search.astro', PageTitle: './src/components/PageTitle.astro' },
+    components: {
+      Search: './src/components/Search.astro',
+      PageTitle: './src/components/PageTitle.astro',
+      LanguageSelect: './src/components/LanguageLink.astro',
+    },
     sidebar: [
       { label: 'Documentation', translations: { 'zh-CN': '文档首页' }, link: '/' },
       ...groups.map(group => ({
@@ -56,6 +60,7 @@ export default defineConfig({
         items: [
           { label: group.title, translations: { 'zh-CN': chineseGroups[group.id][0] }, slug: `docs/${group.id}` },
           ...guides.filter(guide => guide.group === group.id && guide.id !== group.id).map(guide => ({ slug: `docs/${guide.id}` })),
+          ...(group.id === 'contribute' ? [{ label: 'Benchmark process', translations: { 'zh-CN': '基准测试' }, link: '/benchmarks/' }] : []),
           ...(group.id === 'reference' ? [{ label: 'Helm values', translations: { 'zh-CN': 'Helm 配置值' }, slug: 'docs/reference/helm-values' }, ...['scheduledjobs', 'jobruns', 'workflowjobs', 'workflowruns'].map(resource => ({ slug: `docs/reference/kubernetes/${resource}` })), { label: 'HTTP API', translations: { 'zh-CN': 'HTTP API' }, slug: 'docs/reference/http' }, { label: 'API explorer', translations: { 'zh-CN': 'API 浏览器' }, link: '/api/' }] : []),
         ],
       })),

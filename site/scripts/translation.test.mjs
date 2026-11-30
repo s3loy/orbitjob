@@ -15,6 +15,13 @@ test('translation validation protects nested fences, literals, links and explici
   assert.equal(markdownParts(source).headings.length, 2);
 });
 
+test('translation validates the target of a wrapped Markdown link label', () => {
+  const source = '# Guide\n\nSee [account\nadministration](../accounts.md#sessions).\n\n`[literal\nlink](other.md)`';
+  const zh = '# 指南\n\n参阅[账户管理](../accounts.md#sessions)。\n\n`[literal\nlink](other.md)`';
+  validateTopicTranslation(source, zh);
+  assert.throws(() => validateTopicTranslation(source, zh.replace('../accounts.md', '../wrong.md')), /targets/);
+});
+
 test('review baseline rejects changed prose and contract inputs even when examples still match', async () => {
   const repo = await mkdtemp(path.join(tmpdir(), 'orbitjob-translation-'));
   const english = '# Guide\n\nRead permission is required.\n';

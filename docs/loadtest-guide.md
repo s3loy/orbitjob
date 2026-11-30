@@ -1,15 +1,13 @@
 # Load testing
 
-Run a controlled ScheduledJob corpus against an isolated Kubernetes installation.
-The load tool generates declarations, prepares tenants and namespaces, drives
-manual triggers, injects configured faults and verifies independent execution
-evidence. Read the verdict for the exact run; a workflow completing or a profile
-being named `standard` does not establish qualification.
+Run a load test to measure scheduled and manual Jobs on an installed cluster.
+Start with `smoke` to exercise the setup and evidence collection. Use
+`standard` when you need a qualification verdict for the configured workload.
+The verifier writes that verdict to `result.json` for each run.
 
-Load tests are operator-run evidence and do not themselves block merges. They
-modify installation state and can stop control plane or database components.
-Use a dedicated installation, run one profile at a time and preserve its
-artifacts before cleanup.
+Use a dedicated installation. Preparation creates tenants and restarts the
+Operator, and fault profiles can stop application or database components.
+Run one profile at a time and keep its artifacts before cleaning up.
 
 ## Profiles and configuration
 
@@ -21,30 +19,28 @@ artifacts before cleanup.
 | `standard-dynamic.yaml` | `standard` | 4 hours before pacing extensions | Yes, at least 10,000 qualified runs | Standard plan |
 | `long.yaml` | `long` | 8 hours | No | Scheduler at 370m, Operator at 390m, Admin at 400m, PostgreSQL at 410m |
 
-The flag must match the config's internal `profile`; the filename is not the
-profile identifier. Standard requires a clean source/configuration tree and
-Docker capacity of at least 10 CPU / 8 GiB. Smoke requires 6 CPU / 8 GiB; long
-uses 10 CPU / 8 GiB. These checks inspect configured Docker capacity rather
-than measuring the resources available throughout a run.
+Pass the value of the file's `profile` field to `--profile`. Preflight
+checks Docker's configured limits. Smoke requires at least 6 CPUs and 8 GiB.
+Standard and long require at least 10 CPUs and 8 GiB. Standard also requires a
+clean Git checkout.
 
-All supplied configs declare 1,200 definitions across four generated tenants:
-280 data-processing, 220 database, 240 HTTP/webhook, 140 operations, 220 failure
-and 100 external-probe definitions. Product trigger types are 840 manual and
-360 cron; the origin labels include 120 webhook cases within that manual
-surface. The ScheduledJob workload does not qualify Function or Workflow
-execution merely because the installation supports them.
+The supplied profiles create 1,200 ScheduledJobs across four tenants.
+Of those, 360 use cron and 840 are triggered manually, including the 120
+webhook cases. The workload includes data processing, SQL, HTTP, operational
+checks and expected failures. It measures ScheduledJobs. See the separate
+[Functions and Workflows guide](tasks/functions-and-workflows.md) for those
+execution surfaces.
 
-The generator persists real tenant ULIDs in `tenant-ids.json`; prepare, run and
-verify must reuse that mapping. New run IDs get separate tenants and declaration
-identity digests. A slug such as `default` is not a tenant ID. Explicit tenant-ID
-configs remain subject to the tool's validation and ownership checks.
+Keep the generated `tenant-ids.json` with the run. Preparation, execution and
+verification use its tenant ULIDs to identify the same workload. A new run ID
+generates different tenant and declaration identities.
 
-Static standard uses ten-minute cron intervals. Smoke and long use hourly cron.
-Dynamic standard computes rates and active limits from inspected resources,
-then adjusts trigger pacing from Prometheus. The current `run` flag
-`--prometheus-url` defaults to `http://localhost:9090`; set that flag explicitly
-for another endpoint. Prometheus failures freeze pacing with warnings rather
-than failing the run. Do not infer live feedback from the config file alone.
+Static standard schedules cron Jobs every ten minutes. Smoke and long
+schedule them hourly. Dynamic standard adjusts pacing from Prometheus.
+Set `--prometheus-url` if you forward a port other than the default
+`http://localhost:9090`. If Prometheus becomes unavailable, the run logs a
+warning and keeps the last pacing settings. Check those warnings before
+interpreting a dynamic result.
 
 ## Before you begin
 
@@ -55,13 +51,11 @@ Deployment named `orbitjob-postgres`, database/user `orbitjob` / `postgres` and
 external-database harness.
 
 Obtain cluster administration access and the installation bootstrap API key.
-The tool creates tenants/namespaces, extends the Operator mapping, applies CRs,
-creates tenant keys and may restart or fault components. It updates the
-Operator's mapping directly; it does not establish a complete production tenant
-installation with matching Admin/admission/archive mappings and policies.
-The additional fixture grants below supply its manual-trigger CR surface.
-Do not use this procedure as production tenant onboarding or network-isolation
-qualification.
+Preparation extends the Operator's namespace map and installs fixtures
+directly in the cluster. Apply the trigger publication grants below so that
+the Admin API can create run requests in the fixture namespaces. For normal
+tenant setup use [workspace administration](accounts.md) and the chart's
+namespace mappings.
 
 Install Docker, kind, kubectl, Helm, Go, curl, Git, OpenSSL and Bash. Keep the
 host awake for the full run. On macOS the engine uses a process-bound
@@ -83,10 +77,12 @@ export ORBITJOB_API_URL=http://localhost:18080
 kubectl config current-context
 ```
 
-Use `standard` / `test/load/config/standard.yaml` together for qualification.
-Never reuse a run ID after execution has started. Run artifacts include
-plaintext API keys; `test/load/runs/` is ignored by Git, and generated files
-containing secrets use private permissions. Keep artifacts out of public logs.
+Confirm that the context is the dedicated installation before running a
+command that changes it. Use a fresh `RUN_ID` for each execution. The commands
+use smoke below. For qualification, select `standard` and
+`test/load/config/standard.yaml`. Run artifacts under `test/load/runs/`
+include plaintext fixture keys. Store the files privately and keep them out
+of reports and public logs.
 
 ## 1. Validate and generate
 
@@ -97,17 +93,14 @@ go run ./scripts/loadtest generate --config "$CONFIG" \
   --images test/load/config/images.lock.yaml --profile "$PROFILE" --run-id "$RUN_ID"
 ```
 
-Preflight checks configuration, the six-entry digest image lock, required tools,
-Docker capacity, profile rules, source cleanliness where required and static
-minimum-instance feasibility. The current implementation does not pull images
-or mutate the cluster even without `--check-only`; independently ensure that
-nodes can obtain the locked images. `--images-only` validates only the lock and
-does not establish environment readiness.
+Preflight validates the local tools, Docker capacity, profile and digest
+lock. For a static qualification profile it also estimates whether the schedule
+can reach the configured minimum. Make sure the nodes can pull the locked
+images before continuing. Preflight only checks the lock itself.
 
-Generation writes `generated/definitions.json`, a category summary, tenant IDs
-and separate fault-recovery canaries. Review the generated workload before
-preparation. Canaries are outside the offered workload, coverage and minimum
-instance count. A config/image/corpus error stops here before cluster mutation.
+Inspect `test/load/runs/$RUN_ID/generated/definitions.json` and the category
+summary after generation. The separately generated recovery canaries do not
+count toward the workload or the qualification minimum.
 
 ## 2. Prepare shared fixtures and access
 
@@ -133,18 +126,24 @@ fixture during a run: its counters, dedupe set and append-only journal are
 process memory. The single-replica fixture's boot identity and journal sequence
 are continuity evidence.
 
-Start the following forwards in separate terminals:
+Open three additional terminals, one for each forward. Each must use the
+kubeconfig of the dedicated cluster. If you use a private kubeconfig, set its
+absolute path in each terminal. The commands show the local development
+context `kind-orbitjob-dev`, the control plane namespace `orbitjob-system`,
+the load fixture namespace `orbitjob-load` and the database namespace
+`orbitjob`. Substitute the context and namespace names you verified in the
+original shell if yours differ. Leave all three commands running.
 
 ```bash
-kubectl port-forward -n "$ORBITJOB_NAMESPACE" svc/orbitjob-admin-api 18080:8080
+kubectl --context kind-orbitjob-dev -n orbitjob-system port-forward svc/orbitjob-admin-api 18080:8080
 ```
 
 ```bash
-kubectl port-forward -n orbitjob-load svc/load-fixture 18081:8080
+kubectl --context kind-orbitjob-dev -n orbitjob-load port-forward svc/load-fixture 18081:8080
 ```
 
 ```bash
-kubectl port-forward -n "$ORBITJOB_DB_NAMESPACE" deployment/orbitjob-postgres 15432:5432
+kubectl --context kind-orbitjob-dev -n orbitjob port-forward deployment/orbitjob-postgres 15432:5432
 ```
 
 Confirm that each forward bound its port, and stop if a different process is
@@ -152,7 +151,8 @@ already listening. Check `http://localhost:18080/healthz` and
 `http://localhost:18081/ledger` return HTTP 200. Those checks are prerequisites,
 not execution evidence.
 
-Load credentials without putting their values in argv:
+Return to the original repository shell, where the run ID, namespaces and API
+URL are set. Load credentials there and run the remaining commands in it:
 
 ```bash
 export ORBITJOB_API_KEY="$(kubectl get secret bootstrap-api-key \
@@ -178,26 +178,17 @@ go run ./scripts/loadtest prepare --config "$CONFIG" --profile "$PROFILE" \
   --run-id "$RUN_ID" --api-url "$ORBITJOB_API_URL"
 ```
 
-Preparation performs these mutations:
+Wait for preparation to finish before starting the run. It creates one
+`orbitjob-tasks-<tenant-id>` namespace per persisted tenant, extends
+`OPERATOR_NAMESPACE_TENANTS` and restarts the Operator if the mapping changes.
+It waits for active ScheduledJob revisions and saves them with the fixture
+keys used by the trigger and verification steps.
 
-1. Seeds owned tenant rows with the persisted IDs in the installation database.
-2. Creates one labelled `orbitjob-tasks-<tenant-id>` namespace per tenant, with
-   LimitRange and quota for the generated corpus.
-3. Extends `OPERATOR_NAMESPACE_TENANTS` without replacing prior mappings and
-   restarts the Operator when that table changes.
-4. Applies ScheduledJob declarations, waits for each actual active revision
-   and saves case-to-revision/namespace records.
-5. Creates or reuses a tenant key with the `TenantAdminAccess` preset and
-   resolves independent recovery canary identities.
-
-An unstarted preparation can be retried: unchanged declarations retain their
-revisions and valid recorded keys are reused. Once execution starts, preparation
-refuses that run ID. If reset removed an unstarted run's cluster state,
-preparation must refresh its revisions and key records before use.
-
-The generated Operator Role includes Pod `patch` so the Operator can release
-the protected finalizer after recording durable termination evidence. Without
-that grant, terminal projection and cleanup can remain blocked.
+If preparation is interrupted before execution, retry it with the same run ID
+so that it can reuse valid keys and unchanged revisions. After execution starts,
+the tool requires a new run ID. Keep the generated Operator Role intact.
+Its Pod `patch` grant lets the Operator release the finalizer after recording
+durable termination evidence.
 
 ### Grant fixture trigger publication
 
@@ -248,15 +239,11 @@ uses `--prometheus-url`; `--tune-deployments` explicitly patches the Admin API's
 trigger-rate environment and restarts it. That flag requires a dynamic config.
 Review `--dry-run-tuning` output before opting into deployment changes.
 
-The engine persists its execution config hash, source commit/dirty state,
-planned faults, final counters and one identity receipt per accepted manual
-trigger. HTTP 200/201 must contain a complete run identity; HTTP 409 is a
-rejection. Idempotent replay returns the same accepted identity.
-
-A scenario expecting cancellation is canceled by the generator through the API,
-not by its workload body. The fixture's workload runs long enough for the
-request to arrive. An accepted cancellation still requires the Operator's
-physical stop and terminal ledger evidence.
+The run records the source commit, dirty state, configuration hash and each
+accepted manual trigger's identity. An HTTP 200 or 201 needs a complete
+identity before the harness counts it as accepted. The verifier uses these
+receipts to match requests to Runs. For cancellation scenarios the harness
+sends a separate API request and checks the terminal outcome afterward.
 
 Faults follow the same virtual phase clock as pacing. The injector performs
 bounded restoration before final stats are written. The PostgreSQL fault
@@ -280,11 +267,10 @@ the current run's projected ledger:
 go run ./scripts/loadtest settle --run-id "$RUN_ID"
 ```
 
-`settle` performs one bounded sample and prints a nonterminal count. It is not
-a waiting command. Failed/malformed samples are unknown, never zero. A tenant
-with no observed matching rows is an evidence gap. A zero sample does not
-establish that all CRs projected or no future cron occurrence can start; collect
-verification promptly while preserving the run's sources.
+`settle` reports one sample of nonterminal Runs. Repeat it while those Runs
+are draining. A failed sample or a tenant with no matching rows leaves the
+count unknown. Even with zero in flight, continue to verification promptly.
+It checks missed projections and separately accounts for cron activity.
 
 Run the verifier with the original config:
 
@@ -293,13 +279,12 @@ go run ./scripts/loadtest verify --run-id "$RUN_ID" --config "$CONFIG" \
   --api-url "$ORBITJOB_API_URL" --fixture-url http://localhost:18081
 ```
 
-The verifier reconciles generated definitions, revisions, tenant keys,
-namespaces, execution stats and accepted receipts before collecting evidence.
-It reads tenant-scoped database rows, JobRun identities, API isolation probes,
-fixture journal and fault-specific sources. Every accepted manual receipt needs
-exactly one corresponding manual ledger row; cron activity cannot fill that
-gap. It checks duplicate successful attempts, duplicate idempotent effects,
-terminal regression, expected terminal states and full JobRun identity.
+The verifier checks that the inputs belong to the same run. It then matches
+each accepted manual receipt to exactly one manual ledger row and the original
+JobRun, and compares actual terminal phases with the scenario's expected
+phases. It checks duplicate successful Attempts, duplicate effects, terminal
+regression and tenant isolation. Keep the tenant mappings, Kubernetes
+resources and fixture journal available until verification finishes.
 
 The fixture journal is independent of its dedupe set. Its boot identity and
 complete sequence interval must remain intact; a restart loses evidence rather
@@ -331,11 +316,9 @@ can leave some corpus definitions untriggered without failing its coverage
 rule; empty attempts, transitions, tenant probes or journal evidence still
 prevent a complete verdict.
 
-Run totals can exceed offered manual trigger counts because cron declarations
-run independently. Expected failure scenarios should end `Failed`; that count
-alone is not a product failure. Compare actual terminal outcomes with each
-scenario's declared expectation. Do not use an old report or a newer checkout
-to relabel historical execution source or incomplete evidence.
+Read the totals with the scenario results. Scheduled occurrences add Runs
+beyond the manual triggers, and an expected failure should reach `Failed`.
+The verdict applies to the source and configuration recorded for this run.
 
 The corpus includes JSON hashing, SQL success/invalid SQL, DNS, token absence,
 HTTP pagination/downloads, webhooks, retries, timeouts, TLS handshakes and
@@ -361,8 +344,9 @@ manual review; it does not execute four-hour qualification.
 
 ## Reset and cleanup
 
-After retaining the report and required private artifacts, remove owned live
-load state with:
+Save the report and any private evidence you still need. The next command
+resets all tool-owned load tenants and namespaces in the selected
+installation. Confirm the context and that no other run is using it:
 
 ```bash
 go run ./scripts/loadtest reset --confirm

@@ -1,14 +1,101 @@
 # 本地开发
 
-构建当前源码，并在单节点 kind 集群中运行。此路径供贡献者测试包含 Console、Operator、PostgreSQL 和保留执行日志的安装。管理员管理的集群应使用[安装流程](setup/installation.md)。
+从本地检出的源码在 kind 中运行 OrbitJob，以联合测试 Console、API、Operator 和保留日志。命令使用 `orbitjob-dev`，并将当前 Kubernetes 上下文切换为 `kind-orbitjob-dev`。复用该名称前，请检查集群是否已有数据或更早版本的 Chart。如果存在，请遵循[升级准备](operations/upgrading.md)。
 
-命令会创建或复用 `orbitjob-dev`。如果集群包含保留数据或较旧安装，应在运行安装或升级 Chart 的命令前完成[升级准备](operations/upgrading.md)。快速开始辅助工具不会在迁移钩子前停止旧写入方。
+每台机器只使用一个长期保留的 `orbitjob-dev` 集群。不要为每项任务或每个工作树分别创建 kind 集群；请通过该集群内的命名空间和租户隔离工作。`make kind-clusters` 列出集群，`make kind-clean-stale` 报告陈旧的 `orbitjob-*` 集群（添加 `ARGS=--yes` 执行删除）。
 
-## 前提条件
+如果集群由其他工具或团队管理，请参阅[安装指南](setup/installation.md)。
 
-Docker 主机至少需要 4 vCPU、8 GiB 内存和初始 40 GiB 可用底层存储。数据库申请 5-GiB PVC；执行日志使用单独的 10-GiB 归档 PVC 和节点采集器状态。这些要求覆盖本地组合配置，不是生产容量规划承诺。
+## 环境要求
 
-安装 Go 1.27.4+、支持 BuildKit 的 Docker、kind、Helm 4、与集群 Kubernetes 次版本匹配的 kubectl、Bash、GNU make、netcat、OpenSSL 和 `shasum`。托管安装工作流固定使用 kind 0.32.0 和 Helm 4.2.4 作为参考输入。主机上的 Console 开发还需要 npm，以及工具链支持的 Node.js 版本：22.x 中的 22.13.0 及后续版本、24.x，或 26.0.0 及后续版本。数据库集成检查需要 PostgreSQL 客户端工具，已安装 Console 和网络检查需要 Python 3。存储、网络、权限和证书约束参见[安装前提条件](setup/prerequisites.md)。
+为 Docker 分配至少 4 个 vCPU 和 8 GiB 内存，并确保 Docker 所在存储设备至少有 40 GiB 可用空间。本地 PostgreSQL 部署清单申请 5 GiB 持久卷，OrbitJob Chart 另为日志归档申请 10 GiB 持久卷。采集器还会占用各节点的空间。
+
+安装 Go 1.27.4 或更高版本、启用 BuildKit 的 Docker、kind、Helm 4、与集群 Kubernetes 次版本一致的 kubectl，以及 Bash、GNU make、netcat、OpenSSL 和 `shasum`。托管安装验证工作流固定使用 kind 0.32.0 和 Helm 4.2.4，可供选择版本时参考。在宿主机上开发 Console 还需要 npm 和工具链支持的 Node.js：22.x 须为 22.13.0 或更高版本，也可使用 24.x 或 26.0.0 及以上版本。数据库集成检查需要 PostgreSQL 客户端工具。验证已安装的 Console 或检查网络需要 Python 3。存储、网络、权限和证书要求见[安装前提条件](setup/prerequisites.md)。
+
+### 离线准备收到的 kind 预览包
+
+本地预览包 `20261127-sc2c342190dd7-kind-install1` 包含 OrbitJob 和 Fluent Bit 镜像及数据库配置工具的二进制文件。断网前，请准备 Docker、kind、Helm 4、Bash、OpenSSL、Python 3 和与 Kubernetes v1.37 匹配的 kubectl。在 kind 将使用的 Docker 引擎上准备固定版本的 kind 节点镜像及 PostgreSQL 17.12 镜像。两者都必须能够通过原始完整引用在本地解析，并匹配所选平台。如果从其他机器转移镜像或通过镜像仓库镜像获取，请在接收端引擎上重新验证引用。
+
+从预览包交付物中取得 `prepare-kind-db-cache-first.sh` 及其独立的 `.sha256` 文件。按照随包 README 验证原始归档文件和其中内容，然后将这两个配套文件放在解包目录的 README 旁。将校验和配套文件与交付记录核对，再在 Bash 中运行以下只读检查。amd64 节点使用 `linux/amd64`。
+
+```bash
+(
+  set -e
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c prepare-kind-db-cache-first.sh.sha256
+  else
+    shasum -a 256 -c prepare-kind-db-cache-first.sh.sha256
+  fi
+  bash prepare-kind-db-cache-first.sh --check-images linux/arm64
+)
+```
+
+如果任一准确的镜像引用缺失，请先取得该镜像再创建集群。两项检查均通过后，按照随包 README 使用固定版本的节点镜像和私有 kubeconfig 创建新的 kind 集群。在相同目录和终端中运行随包提供的 OrbitJob 及 Fluent Bit 镜像加载工具，再使用配套脚本执行数据库准备步骤。
+
+```bash
+bash load-kind-images.sh "${KIND_CLUSTER_NAME:?Create the kind cluster from the bundle README first}" &&
+  ORBITJOB_OFFLINE=1 bash prepare-kind-db-cache-first.sh "$KIND_CLUSTER_NAME" \
+    orbitjob-system orbitjob-preview-db
+```
+
+配套脚本按实际检测到的 kind 节点平台选择 PostgreSQL 镜像。在设置 `ORBITJOB_OFFLINE=1` 时，如果镜像缺失或不匹配，它会在加载 PostgreSQL 镜像或创建 Kubernetes 资源前停止。辅助脚本成功完成后，继续按照随包 README 操作。
+
+### 选择并验证预览包镜像归档
+
+选择与[管理工作站](setup/installation.md#use-a-packaged-release)操作系统和 CPU 匹配的配置工具。再从所选 kind 上下文查询[执行节点平台](setup/installation.md#verify-image-access)。预览包分别为 `linux/arm64` 和 `linux/amd64` 提供 OrbitJob 及 Fluent Bit 镜像归档，两种镜像的归档均须匹配节点平台。预览包加载器要求节点采用同一架构。如果节点架构混合，请使用发布的镜像索引，并验证所有必需的节点平台均已覆盖。
+
+收到的 Fluent Bit 归档保留上游镜像索引，并包含所选平台的镜像内容。检查归档内容前，先验证随包校验和。将 `COLLECTOR_ARCHIVE` 设置为 `BUNDLE.json` 中记录的目标平台归档路径，将 `TARGET_PLATFORM` 设置为节点对应的 `linux/arm64` 或 `linux/amd64`。加载镜像前，请在解包目录执行此项检查。
+
+```bash
+python3 - "${COLLECTOR_ARCHIVE:?Set the received collector archive path}" \
+  "${TARGET_PLATFORM:?Select the Linux node platform}" <<'PY'
+import hashlib
+import json
+import re
+import sys
+import tarfile
+
+path, target = sys.argv[1:]
+if target not in {"linux/arm64", "linux/amd64"}:
+    sys.exit("Select a platform provided by this preview.")
+
+with tarfile.open(path, mode="r:*") as archive:
+    def blob(descriptor, kind):
+        digest = descriptor["digest"]
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+            sys.exit(f"{kind} has an invalid digest.")
+        try:
+            member = archive.getmember("blobs/" + digest.replace(":", "/", 1))
+        except KeyError:
+            sys.exit(f"{target}: missing {kind} blob {digest}.")
+        if not member.isfile():
+            sys.exit(f"{target}: {kind} blob must be a regular file.")
+        with archive.extractfile(member) as stream:
+            payload = stream.read()
+        observed = "sha256:" + hashlib.sha256(payload).hexdigest()
+        if len(payload) != descriptor["size"] or observed != digest:
+            sys.exit(f"{target}: {kind} blob does not match its descriptor.")
+        return payload
+
+    with archive.extractfile("index.json") as stream:
+        layout = json.load(stream)
+    index = json.loads(blob(layout["manifests"][0], "upstream index"))
+    matches = [entry for entry in index["manifests"]
+               if "/".join(entry.get("platform", {}).get(part, "")
+                           for part in ("os", "architecture")) == target]
+    if len(matches) != 1:
+        sys.exit(f"{target}: no unique image manifest in this index.")
+    manifest = json.loads(blob(matches[0], "platform manifest"))
+    config = json.loads(blob(manifest["config"], "image configuration"))
+    if "/".join((config["os"], config["architecture"])) != target:
+        sys.exit(f"{target}: image configuration declares a different platform.")
+    for layer in manifest["layers"]:
+        blob(layer, "image layer")
+    print(f"{target}: collector manifest, configuration and all layer blobs verified.")
+PY
+```
+
+此项检查确认所选归档包含必需的镜像字节内容。加载两个匹配的归档之前，请确认实际目标节点。
 
 ## 获取源码
 
@@ -17,20 +104,16 @@ git clone --branch dev https://github.com/s3loy/orbitjob.git
 cd orbitjob
 ```
 
-从该目录运行仓库命令。当前 Chart 版本不能证明已发布镜像包含本次检出的 Console 或迁移；以下流程从本源码构建全部七个组件镜像。
-
-启动 Docker，然后运行：
+后续命令均在仓库根目录执行。启动 Docker，检查其守护进程可用于本地安装的资源：
 
 ```bash
 docker info
 bash scripts/preflight-local.sh
 ```
 
-预检可能启动一个临时只读 PostgreSQL 镜像容器，以检查 Docker 文件系统容量。对于 Docker Desktop，它还会检查存放虚拟磁盘的主机文件系统。如果磁盘位于标准 macOS 位置之外，应将 `ORBITJOB_DOCKER_STORAGE_PATH` 设置为同一文件系统上的已有路径。在 Docker 主机运行检查；远程客户端文件系统不能证明远程磁盘的可用空间。
+创建集群前，预检脚本可启动临时只读 PostgreSQL 容器，检查 Docker 内部的可用空间。如果使用 Docker Desktop，脚本还会检查虚拟磁盘所在的宿主机文件系统。在 macOS 上，如果虚拟磁盘不在默认位置，请将 `ORBITJOB_DOCKER_STORAGE_PATH` 设为同一文件系统上的现有路径。在运行 Docker 的主机上执行预检，按提示解决资源不足后再安装。
 
-预检失败时应停止。不要通过降低存储预算或删除安装数据来绕过容量检查。
-
-## 创建集群与数据库
+## 创建集群和数据库
 
 ```bash
 make kind-up
@@ -38,37 +121,34 @@ make kind-db
 bash scripts/preflight-local.sh --cluster
 ```
 
-`kind-up` 在 `orbitjob-dev` 不存在时创建它，选择 `kind-orbitjob-dev` 并检查节点就绪状态。它不准备 PostgreSQL。
+执行 `kind-up` 后，确认节点已就绪，当前上下文为 `kind-orbitjob-dev`。下一条命令会配置数据库初始化账号；若 `orbitjob` 命名空间尚无 PostgreSQL Deployment，还会启动 PostgreSQL 17。凭据保存在 `.runtime/kind/`，数据库连接信息写入发布命名空间 `orbitjob-system` 的 `orbitjob-database` Secret。重复执行时会复用已有配置和初始化 API 密钥。
 
-`kind-db` 在本地 PostgreSQL 17 Deployment 不存在时部署其清单，等待就绪，使用临时主机端口转发，并初始化受限引导账户。它将生成凭据保存在 `.runtime/kind/` 下，并在 `orbitjob-system` 中创建含集群内 DSN 的 `orbitjob-database`。PostgreSQL 位于命名空间 `orbitjob`。重新运行会复用已有状态和引导 API key；这不是通用轮换或数据库切换流程。
+集群预检会核对 kubectl 与服务端的次版本，并检查 PostgreSQL 挂载的持久卷声明是否申请了至少 5 GiB。若旧数据库的申请容量不足，请暂停安装。如果需要保留数据，请先[备份并在独立环境中验证恢复](operations/backup-and-recovery.md#before-you-begin)，再规划存储迁移。
 
-集群预检检查 kubectl 与服务器次版本一致，并检查数据库实际挂载卷申请至少为 5 GiB。项目尚未提供适用于较旧、较小数据库卷申请的受支持原地迁移流程。如果数据库含有需要保留的数据，应在此停止，为该安装制定存储迁移方案。遵循[备份与恢复前提](operations/backup-and-recovery.md#before-you-begin)：取得数据库维护和 Kubernetes 访问权限，确定协调停止边界，将完整备份保存到独立存储，并验证隔离恢复。调整或替换卷申请、继续安装前，应明确目标存储、数据传输、写入方切换、验证和恢复步骤。
-
-## 构建与加载镜像
+## 构建并载入镜像
 
 ```bash
 make docker-build TAG=dev
 make kind-load TAG=dev
 ```
 
-这些目标构建并加载 Admin API、Scheduler、Operator、migrator、bootstrap、归档和准入镜像。Admin 镜像包含 Console 和 `orbitjob-identity`。`kind-load` 还会导入固定版本的 Fluent Bit 采集器。每个 kind 节点都必须具备 Chart 选定的精确镜像引用。此 Docker 构建不需要主机 Node.js。
+以上命令构建并载入 Admin API、Scheduler、Operator、迁移、初始化、归档和准入组件的镜像。Admin 镜像包含 Console 和 `orbitjob-identity`。执行 `kind-load` 时还会导入固定版本的 Fluent Bit 采集器镜像。每个 kind 节点都必须有 Chart 指定的完整镜像引用。通过 Docker 构建时，宿主机无需安装 Node.js。
 
-## 安装开发 Chart
+## 安装开发版 Chart
 
-对于新安装：
+首次安装时执行：
 
 ```bash
 helm install orbitjob ./charts/orbitjob \
+  --kube-context kind-orbitjob-dev \
   --namespace orbitjob-system \
   -f deploy/kind/values-dev.yaml \
   --wait --wait-for-jobs --timeout 10m
 ```
 
-values 文件选择 `global.imageTag: dev`、拉取策略 `Never`，以及命名空间与租户映射 `default=00000000000000000000000001`。启用 Operator 时，Chart 要求显式映射。工作负载不能通过自行写入 CR 注解来选择其他租户。禁用 Operator 会移除定义协调和执行能力，不构成完整工作负载安装。
+开发配置使用已载入 kind 的 `:dev` 镜像，拉取策略为 `Never`。它将 Kubernetes 的 `default` 命名空间映射到 ID 为 `00000000000000000000000001` 的 Default 工作区，并允许通过回环地址使用 HTTP Console 会话。如需调整命名空间映射、网络规则或日志存储，请先阅读[安装要求](setup/prerequisites.md)。
 
-开发 values 显式允许回环地址上的 HTTP 浏览器会话，不配置公开 HTTP Console。默认日志采集器配额和 NetworkPolicy 设置属于开发声明；选择生产设置前，应验证真实文件系统边界和流量。
-
-检查所有长期运行资源：
+检查各 Deployment、归档 StatefulSet 和日志采集器 DaemonSet 的就绪状态：
 
 ```bash
 for component in admin-api scheduler operator admission; do
@@ -79,15 +159,17 @@ kubectl rollout status -n orbitjob-system daemonset/orbitjob-log-collector --tim
 kubectl get pods,jobs,pvc -n orbitjob-system
 ```
 
-## 访问 API 与 Console
+## 访问 API 和 Console
 
-在单独终端保持以下端口转发运行：
+在使用安装环境 kubeconfig 的第二个终端中，启动到开发集群的端口转发。使用 Console 期间保持该进程运行。若升级替换了选中的 Admin Pod，请重新启动端口转发。
 
 ```bash
-kubectl port-forward -n orbitjob-system svc/orbitjob-admin-api 18080:8080
+kubectl --context kind-orbitjob-dev -n orbitjob-system port-forward svc/orbitjob-admin-api 18080:8080
 ```
 
-在另一终端加载引导集成 API key 并查询 API：
+打开 `http://localhost:18080/console/`。对于新数据库，使用 Helm 输出中生成的密码以 `admin` 身份登录。已有账户的安装环境继续使用已有用户名和密码。参阅[首次登录与凭据清理](accounts.md#fresh-helm-installation)。
+
+如需独立检查 API，请在源码根目录使用原终端，加载引导集成密钥并查询 API：
 
 ```bash
 source <(make kind-env)
@@ -95,36 +177,34 @@ curl --fail-with-body -H "Authorization: Bearer $ORBITJOB_API_KEY" \
   http://localhost:18080/api/v1/tenants
 ```
 
-租户列表包含 ID 为 `00000000000000000000000001` 的活动 Default 工作区。未认证请求返回 401。API key 应保密，并为普通脚本签发更窄权限的 API key。`kind-env` 读取 Secret `bootstrap-api-key` 的字段 `api-key`；它不会登录 Console。
+租户列表应包含处于启用状态、ID 为 `00000000000000000000000001` 的 Default 工作区。未提供身份凭据的请求返回 401。请妥善保存密钥，并为日常脚本签发权限更小的密钥。`kind-env` 从 Secret `bootstrap-api-key` 的 `api-key` 字段读取密钥。Console 需要另行登录。
 
-新安装应使用 origin `http://localhost:18080` 遵循[首位管理员设置](accounts.md#create-the-first-administrator)。打开运维人员签发的一次性链接，创建个人用户名和密码账户，并在 `http://localhost:18080/console/` 登录。已被认领的安装应使用已有账户登录或文档规定的运维恢复流程，不要再次执行初始设置。
+按[运行第一个作业](tutorials/first-job.md#create-a-job-as-an-author)保存定义，等待修订版本生效，再触发执行并查看输出。`/healthz` 用于确认 Admin 进程能否响应。实际运行作业还可一并检查数据库、Operator 和执行流程。
 
-按[用户指南](../USAGE.md)创建并触发受控的首个工作负载。确认活动修订版本、终态运行和 Attempt 身份，以及保留日志。`/healthz` 表示 Admin 进程存活，不检查数据库，也不能证明工作负载路径可用。
+## 使用脚本快速安装
 
-## 安装快捷方式
-
-对于新的可丢弃环境，辅助工具执行相同的集群、数据库、镜像和 Chart 步骤：
+创建新的临时环境时，可用以下脚本依次创建集群、准备数据库、载入镜像并安装 Chart：
 
 ```bash
 bash scripts/quickstart.sh
 ```
 
-加载重新构建的 `:dev` 镜像后，脚本会重启 Admin API、Scheduler、Operator、Admission、归档服务和采集器。脚本将凭据写入私有文件 `.kind/env.sh`，并打印 API 端口转发和检查命令。脚本完成后，按前文验证 API 访问和工作负载执行。
+辅助脚本加载 `:dev` 镜像，并在 `kind-orbitjob-dev` 上下文执行全新 Helm 安装。在每个执行输出所列 Helm 命令的终端中，设置 `KUBE_CONTEXT=kind-orbitjob-dev`。按照输出中的 Console 入口及首次登录步骤操作。
 
-辅助工具会复用已有集群并执行 `helm upgrade --install`。对于需要保留的安装，应先遵循[升级](operations/upgrading.md)和[本地维护](local-maintenance.md)。辅助工具的就绪消息不能证明与所有旧模式或资源格式兼容。
+如果集群已有 Helm 状态、安装凭据或 PostgreSQL，辅助脚本会在创建或更新集群资源前停止。如果仅准备好了数据库但尚未安装 Helm 发行，请检查数据库并使用已有凭据从上方手动安装步骤继续。如果发行失败，请保留 Hook、数据库及归档，并遵循[安装恢复](setup/installation.md#if-installation-fails)流程。对于已有安装环境，请遵循[升级](operations/upgrading.md)流程。
 
-## 修改、检查与重新部署
+## 检查并重新部署改动
 
-运行[贡献指南](../CONTRIBUTING.md)中适用的质量检查。常规 Go 检查为：
+根据[贡献指南](../CONTRIBUTING.md)执行适用于本次改动的检查。常规 Go 检查如下：
 
 ```bash
 make check
 make test-cover-check
 ```
 
-前端变更应在 `web/` 中使用 `npm ci` 和 `npm run check`；浏览器套件有独立设置。按下文说明，在单独服务器运行数据库集成检查。
+前端有改动时，在 `web/` 下执行 `npm ci` 和 `npm run check`。浏览器测试另有环境要求。数据库集成检查应使用独立的服务实例，步骤见下文。
 
-已安装模式和运行中的写入方已经满足兼容性要求时，重新构建并加载七个镜像，然后升级：
+确认已安装的数据库模式和仍在写入的组件满足兼容性要求后，重新构建并载入七个镜像，再执行升级：
 
 ```bash
 make docker-build TAG=dev
@@ -141,38 +221,42 @@ kubectl rollout status -n orbitjob-system statefulset/orbitjob-log-archive --tim
 kubectl rollout status -n orbitjob-system daemonset/orbitjob-log-collector --timeout=5m
 ```
 
-复用 `:dev` 不会改变 Pod 模板。仅 Helm 升级可能继续保留旧镜像内容。重建准入镜像后，应与其他镜像使用方一起重启准入 Deployment。滚动发布后检查真实受影响用户流程。模式、CRD、身份或写入方约定改变时，应使用维护流程。
+复用 `:dev` 标签时，Pod 模板不会随镜像内容改变。只执行 Helm 升级可能仍在运行旧镜像。重新构建准入镜像后，也要像其他使用新镜像的组件一样重启准入 Deployment。更新完成后，请验证一项实际受影响的用户操作。如果变更涉及数据库模式、CRD、身份管理或写入约定，请依照维护流程操作。
 
-## 隔离 PostgreSQL 检查
+## 在独立实例上检查 PostgreSQL
 
-`make integration` 要求 `TEST_DATABASE_DSN`，按顺序无缓存运行各包。测试可能重建模式、截断行，并改变集群范围角色密码。在安装服务器使用不同数据库名称不能隔离这些角色变更。使用专用可丢弃 PostgreSQL 服务器。
+`make integration` 需要设置 `TEST_DATABASE_DSN`。命令逐包执行测试，禁用测试缓存。测试可能重建数据库模式、清空表数据，还可能修改整个 PostgreSQL 实例的角色密码。在同一实例上使用不同数据库仍会共享角色，请为集成测试准备专用的临时 PostgreSQL 实例。
 
-对于仓库的 PostgreSQL 17 集成镜像：
-
-```bash
-TEST_PG_IMAGE="$(sed -n 's/^        image: //p' .github/workflows/integration.yml)"
-docker run -d --name orbitjob-test-pg -p 127.0.0.1:55432:5432 \
-  -e POSTGRES_DB=orbitjob_test -e POSTGRES_PASSWORD=postgres "$TEST_PG_IMAGE"
-docker exec orbitjob-test-pg pg_isready -U postgres -d orbitjob_test
-```
-
-等待 `pg_isready` 报告接受连接，然后运行：
+在仓库根目录用 Bash 执行下方命令，连接本机 Docker 守护进程。Docker 会分配一个空闲的回环端口。测试只连接本次启动的容器。数据库未就绪时，命令会在配置角色之前停止。
 
 ```bash
-export TEST_DATABASE_DSN='postgres://postgres:postgres@127.0.0.1:55432/orbitjob_test?sslmode=disable'
-go run ./scripts/provision-test-roles
-make integration
+(
+  set -e
+  TEST_PG_IMAGE="$(sed -n 's/^        image: //p' .github/workflows/integration.yml)"
+  TEST_PG_ID=$(docker run -d --rm -p 127.0.0.1::5432 \
+    -e POSTGRES_DB=orbitjob_test -e POSTGRES_PASSWORD=postgres "${TEST_PG_IMAGE:?}")
+  printf 'Test PostgreSQL container ID: %s\n' "$TEST_PG_ID"
+  TEST_PG_ADDRESS=$(docker port "$TEST_PG_ID" 5432/tcp)
+  for attempt in {1..30}; do
+    if docker exec "$TEST_PG_ID" pg_isready -q -h 127.0.0.1 -U postgres -d orbitjob_test; then
+      break
+    fi
+    sleep 1
+  done
+  docker exec "$TEST_PG_ID" pg_isready -h 127.0.0.1 -U postgres -d orbitjob_test
+  export TEST_DATABASE_DSN="postgres://postgres:postgres@${TEST_PG_ADDRESS:?}/orbitjob_test?sslmode=disable"
+  go run ./scripts/provision-test-roles
+  make integration
+)
 ```
 
-DSN 为空时，Make 目标在测试启动前失败。直接运行带标签的 Go 命令时，如果没有该变量，可能跳过数据库测试；跳过测试不是数据库证据。检查结果后，仅使用 `docker rm -f orbitjob-test-pg` 删除这个自有可丢弃容器。
+如果 DSN 为空，Make 目标会在测试开始前报错。直接用 Go 指定测试标签运行时，缺少这个变量可能导致数据库测试被跳过，此时无法验证数据库行为。查看结果或排查完故障后，将上面输出的容器 ID 传给 `docker stop`。容器停止后，Docker 会移除该容器。
 
-## 隔离安装与 Console 检查
+## 在独立集群中验证安装和 Console
 
-`make kind-verify TAG=dev` 运行 `deploy/kind/verify-install.sh`。它创建或复用选定验证集群，构建 Chart 渲染的镜像，安装 PostgreSQL，并检查迁移、角色、引导行为、重复升级和失败处理。它可能改变活动上下文，并在失败时保留新建集群。应使用隔离 kubeconfig 和唯一集群名称；这不是对正常运行安装的只读检查。
+`make kind-verify TAG=dev` 调用 `deploy/kind/verify-install.sh`。脚本创建或复用指定的验证集群，构建 Chart 渲染结果指定的镜像并安装 PostgreSQL，然后检查迁移、角色、初始化、重复升级和故障处理。脚本可能切换当前上下文，失败时会保留本次新建的集群。请使用独立的 kubeconfig 和专用集群名，避免更改正在使用的安装。
 
-已安装 Console 工具仅限 `orbitjob-console-e2e`，并会验证本地集群身份。使用前，应通过单独 kubeconfig 构建并安装该专用环境：
-
-对于新的专用环境：
+另开一个终端，进入仓库根目录执行本节操作。让原开发终端继续使用 `kind-orbitjob-dev` 上下文。已安装环境的浏览器测试使用集群名 `orbitjob-console-e2e`。先通过私有 kubeconfig 创建集群，再运行 `kind-verify`，以便脚本完成后保留安装。如果同名集群已存在，请在运行安装生命周期检查前确认集群归属和正在使用的 kubeconfig。
 
 ```bash
 export KUBECONFIG="$PWD/.runtime/console-kind/kubeconfig"
@@ -182,9 +266,7 @@ kind create cluster --name orbitjob-console-e2e --kubeconfig "$KUBECONFIG" --wai
 KIND_CLUSTER_NAME=orbitjob-console-e2e make kind-verify TAG=dev
 ```
 
-如果同名集群已经存在，应先检查，并导出其私有 kubeconfig，不要再次创建。验证脚本成功时保留预先存在的集群，但会删除自己创建的集群。显式创建步骤可将安装保留供浏览器测试使用。保留集群安装完成后：
-
-测试夹具直接写入定义 CR。准备前，应仅将此专用集群的管理员授权为显式原生写入方；这是测试夹具前提条件，不是普通应用用户配置。使用 `kubectl auth whoami` 确认身份，并在列表中使用精确用户名（标准 kind 身份为 `kubernetes-admin`）：
+测试准备程序会直接写入定义 CR。准备测试数据前，先将专用集群的管理员加入准入白名单。通过 `kubectl auth whoami` 确认用户名，并在下面的配置中使用实际值；kind 的常见值为 `kubernetes-admin`。
 
 ```bash
 helm upgrade orbitjob ./charts/orbitjob -n orbitjob --reuse-values \
@@ -192,36 +274,43 @@ helm upgrade orbitjob ./charts/orbitjob -n orbitjob --reuse-values \
   --wait --wait-for-jobs --timeout 8m
 ```
 
+安装 Console 锁定版本的测试依赖和 Chromium，然后准备测试专用账号与工作负载，再运行测试：
+
 ```bash
+npm --prefix web ci
+npm --prefix web exec -- playwright install chromium
 python3 scripts/console-installed.py prepare \
   --kubeconfig "$KUBECONFIG" --state-dir "$PWD/.runtime/console-kind/fixtures" --port 0
 python3 scripts/console-installed.py run \
   --kubeconfig "$KUBECONFIG" --state-dir "$PWD/.runtime/console-kind/fixtures" --port 0
 ```
 
-工具创建私有账户、API 配置和自有工作负载测试夹具。它演练已安装 API、Operator、Kubernetes Job 和数据库，不以路由 mock 或预置运行结果替代。使用 `--spec` 选择某个受支持套件；`python3 scripts/console-installed.py --help` 列出套件。监控检查可能需要五分钟 SLO 求值间隔；未知取消检查会有意等待停止确认边界。工具运行所有选定 spec 并记录每项结果。任何失败、跳过、重试或缺失测试，都会使总体回执保持不成功；部分测试通过不能证明完整套件验收。
+检查某一项行为时，可用 `python3 scripts/console-installed.py run --help` 查看 `--spec` 的可选值。监控测试需要等候五分钟的 SLO 评估周期，取消测试也需等到停止确认期限。请查看测试记录，确认实际执行的用例。出现失败、跳过、重试或缺失用例时，整份结果均无法通过验证。要验证完整的安装测试范围，请省略 `--spec`。
 
-清理前读取私有结果。如果中断时仍持有测试终结器，应检查已记录所有权，在验证恢复条件后仅释放该测试的终结器。删除专用集群前，退役自有定义并撤销测试夹具凭据：
+清理前请先查看私有测试结果。若测试持有 finalizer 时中断，请核对归属记录，并在满足恢复条件后仅释放该测试持有的 finalizer。删除专用集群前，先停用本次测试创建的定义并撤销测试凭据。清理失败时，保留集群和测试记录，先处理报错。
 
 ```bash
 python3 scripts/console-installed.py cleanup \
-  --kubeconfig "$KUBECONFIG" --state-dir "$PWD/.runtime/console-kind/fixtures" --port 0
-kind delete cluster --name orbitjob-console-e2e
+  --kubeconfig "$KUBECONFIG" --state-dir "$PWD/.runtime/console-kind/fixtures" --port 0 &&
+  kind delete cluster --name orbitjob-console-e2e
 ```
 
-清理保留历史执行证据，并验证测试夹具身份。已安装证据应与浏览器测试夹具和 Demo 结果分开。
+清理程序会核验测试身份，并保留历史执行记录。请分别记录已安装环境、浏览器模拟测试和 Demo 的结果。
 
-选择大量已安装环境测试或重复运行会保留受保护归档，可能耗尽测试租户的逻辑日志预算。可以启动新的自有安装、审查选定工作负载容量，或使用另行获授权的日志清理 API 处理已完成测试夹具归档。`capacity` 归档表示明确证据缺失，即使工作负载成功也一样；不要将输出断言计为通过。在自有测试安装退役前保留未解决执行证据。
+大批量或反复运行安装测试会积累受保护的归档，可能耗尽测试租户的日志配额。可使用新的专用安装，按所选工作负载核对容量，或在取得独立授权后通过日志清理 API 删除已完成的测试归档。归档状态为 `capacity` 表示日志证据缺失，即使工作负载执行成功，对其输出的断言仍不能算作通过。尚待核实的执行记录应保留到专用测试环境退役。
 
-## 检查、监控与清理
+## 排查、监控和清理
 
-使用实际工作负载名称读取组件日志：
+回到原开发终端，确认上下文为 `kind-orbitjob-dev`，再查看开发发行版命名空间中的组件日志：
 
 ```bash
-kubectl logs -n orbitjob-system deployment/orbitjob-operator --tail=100
-kubectl logs -n orbitjob-system deployment/orbitjob-admin-api --tail=100
+kubectl config current-context
+kubectl --context kind-orbitjob-dev logs -n orbitjob-system deployment/orbitjob-operator --tail=100
+kubectl --context kind-orbitjob-dev logs -n orbitjob-system deployment/orbitjob-admin-api --tail=100
 ```
 
-独立 Prometheus/Grafana 栈参见[监控](operations/monitoring.md)，负载档位参见[负载测试](loadtest-guide.md)，失败症状参见[故障排查](operations/troubleshooting.md)。
+[监控指南](operations/monitoring.md)介绍独立的 Prometheus/Grafana 监控栈，[负载测试](loadtest-guide.md)列出可选负载配置，[故障排查](operations/troubleshooting.md)则按症状说明诊断方法。
 
-kind 节点在自身存储中保存数据库、归档和采集器数据。移除需要保留的环境前，应排空执行证据并创建经过验证的[协调备份](operations/backup-and-recovery.md)。对于证据已不再需要的可丢弃环境，`make kind-down` 会在删除 `orbitjob-dev` 前要求输入 `delete-kind`。不要通过删除共享 `default` 命名空间移除测试任务。不要删除 PVC 或移除证据终结器来绕过排空失败。
+kind 节点的存储中包含数据库、日志归档和采集器数据。删除需要保留数据的环境前，请先等待执行证据收集完毕，再创建并验证[协调备份](operations/backup-and-recovery.md)。对于无需再保留证据的临时环境，运行 `make kind-down` 后须输入 `delete-kind` 才会删除 `orbitjob-dev`。清理测试任务时请保留共享的 `default` 命名空间。若执行证据未能收集完毕，请排查原因，勿通过删除 PVC 或移除证据 finalizer 强行清理。
+
+使用 `make kind-clean-stale` 列出陈旧的按任务创建的 `orbitjob-*` 集群；默认仅模拟执行，传入 `ARGS=--yes` 才执行删除。

@@ -97,10 +97,18 @@ Function 历史使用 `/api/v1/functions/{id}/runs/{history_uuid}/logs/archive` 
 
 检查 `orbitjob_archive_corruption_total`，并保留受影响目录用于恢复。不得通过删除文件或伪造空 manifest 恢复健康状态。替换证据前，先在隔离副本验证协调备份。隔离的 manifest 目录排除在自动无引用文件清理之外，继续占用归档容量。
 
-在安装了 `go.mod` 声明 Go 版本的源码 checkout 中，可检查停止的归档或隔离卷副本，且不改写证据：
+在终端中进入匹配的源码检出目录，使用 `go.mod` 声明的 Go 版本运行只读检查。按提示输入已停止的归档目录或一致的隔离卷副本目录。
 
 ```bash
-go run ./internal/logarchive/inspectcmd --directory /path/to/archive-copy --timeout 1m
+bash -e <<'BASH'
+IFS= read -r -p 'Stopped archive or isolated copy directory: ' archive_dir </dev/tty
+if [[ ! -d "$archive_dir" || ! -r "$archive_dir" || ! -x "$archive_dir" ]]; then
+  printf '%s\n' 'Enter the path to an accessible archive directory.' >&2
+  exit 1
+fi
+
+go run ./internal/logarchive/inspectcmd --directory "$archive_dir" --timeout 1m
+BASH
 ```
 
 命令输出包含归档哈希和完整性发现的 JSON，不含容器输出。底层命令未发现问题时退出 0，发现归档问题时退出 1，根目录不安全或检查未完成时退出 2；`go run` 还会报告命令非零退出状态。命令拒绝活动写入锁，不创建缺失锁文件。检查最多覆盖 10,000 个归档目录，并受指定时间预算限制。备份副本本身必须一致；检查中断不能证明剩余归档完整。

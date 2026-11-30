@@ -31,7 +31,8 @@ export function markdownParts(markdown) {
 }
 
 const codeSpans = prose => [...prose.matchAll(/(`+)([^`]*?)\1/g)].map(match => match[2]).sort();
-const linkTargets = prose => [...prose.replace(/(`+)[^`]*?\1/g, '').matchAll(/!?\[[^\]\n]*\]\(([^\s)]+)\)/g)].map(match => match[1]).sort();
+const linkTargets = prose => prose.split(/\n[ \t]*\n/).flatMap(paragraph =>
+  [...paragraph.replace(/(`+)[^`]*?\1/g, '').matchAll(/!?\[[^\]]*\]\(([^\s)]+)\)/g)].map(match => match[1])).sort();
 const explicitIDs = prose => [...prose.matchAll(/\bid=["']([^"']+)["']/g)].map(match => match[1]).sort();
 
 export function validateTopicTranslation(english, chinese, label = 'translation') {

@@ -3,6 +3,41 @@ import { expect, test } from '@playwright/test';
 const base = (process.env.SITE_BASE || '/orbitjob').replace(/\/$/, '');
 const path = (route = '') => `${base}/${route}`;
 
+for (const [locale, title] of [['', 'OrbitJob documentation'], ['zh-cn/', 'OrbitJob 文档']]) {
+  test(`the ${locale || 'English'} docs entry opens the matching home without JavaScript`, async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    try {
+      const page = await context.newPage();
+      await page.goto(`http://127.0.0.1:18433${path(`${locale}docs/`)}`);
+      await expect(page).toHaveURL(`http://127.0.0.1:18433${path(locale)}`);
+      await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      await expect(page.locator('main a[href="https://github.com/s3loy/orbitjob/releases"]')).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test(`the ${locale || 'English'} reference index links to all four resource schemas`, async ({ page }) => {
+    await page.goto(path(`${locale}docs/reference/`));
+    const content = page.locator('main .sl-markdown-content');
+    for (const [resource, kind] of [['scheduledjobs', 'ScheduledJob'], ['jobruns', 'JobRun'], ['workflowjobs', 'WorkflowJob'], ['workflowruns', 'WorkflowRun']]) {
+      const url = path(`${locale}docs/reference/kubernetes/${resource}/`);
+      await expect(content.locator(`a[href="${url}"]`)).toHaveText(new RegExp(`^${kind} `));
+    }
+  });
+
+  test(`the ${locale || 'English'} Workflow guide opens the Workflow cancellation procedure`, async ({ page }) => {
+    const cancellation = path(`${locale}docs/tasks/cancel-a-run/#workflow-run`);
+    await page.goto(path(`${locale}docs/tasks/functions-and-workflows/`));
+    await page.locator(`main a[href="${cancellation}"]`).first().click();
+    await expect(page).toHaveURL(cancellation);
+    await expect(page.locator('#workflow-run')).toBeInViewport();
+    const commands = page.locator('main .expressive-code');
+    await expect(commands.filter({ hasText: '/api/v1/workflows/$WORKFLOW_ID/runs/$PARENT_RUN_ID' })).toHaveCount(1);
+    await expect(commands.filter({ hasText: '$RUN_URL/cancel' })).toHaveCount(1);
+  });
+}
+
 test('documentation entry leads to installation and architecture without a demo route', async ({ page }, testInfo) => {
   await page.goto(path());
   await expect(page.getByRole('heading', { name: 'OrbitJob documentation', exact: true })).toBeVisible();
@@ -39,16 +74,25 @@ test('complete API index leads through request, responses and a linked schema', 
   await expect(page.getByRole('heading', { level: 1, name: 'Trigger a manual run', exact: true })).toBeVisible();
 });
 
-test('request template copies an installation-local command with credential placeholders', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto(path('docs/reference/http/operations/triggerjob/'));
-  const example = page.locator('.expressive-code').filter({ hasText: 'curl --request POST' });
-  await example.getByRole('button', { name: /copy/i }).click();
-  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
-  expect(clipboard).toContain('curl --request POST');
-  expect(clipboard).toContain('$ORBITJOB_API/api/v1/jobs/$ID/trigger');
-  expect(clipboard).toContain('Authorization: Bearer $ORBITJOB_API_KEY');
-});
+for (const locale of ['', 'zh-cn/']) {
+  test(`the ${locale || 'English'} execution templates copy an installation-local request with a stable key`, async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    for (const [operation, endpoint] of [
+      ['triggerjob', 'jobs/$ID/trigger'],
+      ['triggerworkflow', 'workflows/$ID/runs'],
+      ['invokefunction', 'functions/$ID/invoke'],
+    ]) {
+      await page.goto(path(`${locale}docs/reference/http/operations/${operation}/`));
+      const example = page.locator('.expressive-code').filter({ hasText: 'curl --request POST' });
+      await example.getByRole('button', { name: locale ? '复制到剪贴板' : /copy/i }).click();
+      const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+      expect(clipboard).toContain('curl --request POST');
+      expect(clipboard).toContain(`$ORBITJOB_API_URL/api/v1/${endpoint}`);
+      expect(clipboard).toContain('Authorization: Bearer $ORBITJOB_API_KEY');
+      expect(clipboard).toContain('X-OrbitJob-Idempotency-Key: ${REQUEST_KEY:?}');
+    }
+  });
+}
 
 test('keyboard search finds a complete API operation and opens its documentation', async ({ page }, testInfo) => {
   await page.goto(path());

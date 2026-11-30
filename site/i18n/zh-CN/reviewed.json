@@ -2,177 +2,182 @@
   "topics": {
     "getting-started": {
       "source": "docs/getting-started.md",
-      "englishSha256": "cd86a7e89e396ff3dfb0fb2cc79beb8c2e32a042c46064bfa448f89a7757ca13",
-      "chineseSha256": "2ddc65b48bec283f18352b3c196d982a71761334940dcf34185f8c97c1b1ec26"
+      "englishSha256": "db1baae2033c17166792d632a931dc7ed41d94edb98ef1caa86b9700ceb1fad0",
+      "chineseSha256": "886cc26257353f0de96ec90cda0259c744d716381cbbf390ad057202513beff6"
     },
     "concepts/architecture": {
       "source": "docs/architecture.md",
-      "englishSha256": "a489dc01647187800577f6385a8f068ccacf1d852821df75e69b9f57bccd8ec2",
-      "chineseSha256": "4af32ed1b779280b1bc025f0f9440eb61a7c9f3aabc94595e99886ff79e06762"
+      "englishSha256": "fe38d15ca3317708446db91c6692264331be660bed926e5af12eecb995e68a65",
+      "chineseSha256": "fbfb1ccae0b2ec038eeb31bbc2e05af15dddc6c6f5ee946a30876406e85879c7"
     },
     "concepts/execution-model": {
       "source": "docs/concepts/execution-model.md",
-      "englishSha256": "a411383ddc9dd41c42d33d0368709b3b36a88218730130f54edd6d73cf199258",
-      "chineseSha256": "54e71b0605fba9370e98149d9cbbe64ee88af90769df027492592e3f1b57a0de"
+      "englishSha256": "83cbac39f8787a9a5cc286f83dd1e86f04ba239d313fada9ced07f1edb33431a",
+      "chineseSha256": "b939d4d983b41b700866124aaee75134296b80d4ebed71e092b3780041aa32c1"
     },
     "concepts/security": {
       "source": "SECURITY.md",
-      "englishSha256": "7a10349b1750c4846068b4d75b81e19a28e0f4f90996ac0fb64c1d3de5f84010",
-      "chineseSha256": "e22b0597eb82835f81423a44ebfb51da8efc2c3717953a67981573f2da4f1382"
+      "englishSha256": "bff2c2eb067c81352a666c400903102462e9f704596fd63fc3ac50d4b890a262",
+      "chineseSha256": "5641bf97161cb2026ae9f190e26e47ab4692340d85e60b5966a7174df084d9d3"
     },
     "tasks/manage-jobs": {
       "source": "docs/tasks/manage-jobs.md",
-      "englishSha256": "3ed230baee4460ad3877bdb2182a6ad1ed27e1f3d77ff325a3b753e7d0e08d21",
-      "chineseSha256": "b2ad8a59f6a63346a3ec8873b3cedeb88f416713a49027942bd9d5cb787e67d3"
+      "englishSha256": "f775e75ea50a7c21207ca662fd87e9467e7a67ce5ab5a7d2c937223074ccf7dd",
+      "chineseSha256": "529c439bdcfb42859eaafce961cd1e62b2a3d663bd53410be4f685ba82961968"
     },
     "tasks/trigger-and-observe": {
       "source": "docs/tasks/trigger-and-observe.md",
-      "englishSha256": "c9d0160b1c0876eec469c96d07a5d824103e2304f4f381324c630384238523c1",
-      "chineseSha256": "9d00de26c44e63f4d87c46d9cc9d8b52f92ba1ddb0934a2e3199b9c14d9ff68f"
+      "englishSha256": "e449728c7a005c2d35a850d1c08d7155f446016b95955b1840e639f9eeca66c7",
+      "chineseSha256": "c3cfe6f7181ab4d670dabf4dd351aa64c5ef98dc8f307aa735cdf34a3066a6d6"
     },
     "tasks/cancel-a-run": {
       "source": "docs/tasks/cancel-a-run.md",
-      "englishSha256": "32dee8fd8cc8f6a893f40680ba90f9434f4a54d7aca2cf1fb06b1e94b8f392f8",
-      "chineseSha256": "a4e63b4bd4ca14e8025352f0459376643ac8f66ba67387a8099dff0fb94f98ed"
+      "englishSha256": "f3d92dd20a3bffaa96a924a9a2eb3886208bce4fc7188d7ffddfce3027c74632",
+      "chineseSha256": "bef2d43ee3550dd92055a46b2ff6483627b51ac8c1d0e1a562ce29c05022e27d"
     },
     "tasks/read-logs": {
       "source": "docs/tasks/read-logs.md",
-      "englishSha256": "778605d5b1a4876b4aea8148e55258130cc69d3617ac5b7c317a34b4972f6575",
-      "chineseSha256": "89f57e795b562d0990493ccf25cd94879d4cfad439664899492312b7a39b9e1f"
+      "englishSha256": "1cb904b4ca29a94a9009fa56cba58014037895629284e3ce80397b4e51a17933",
+      "chineseSha256": "b99e482555926bfd07443f8d6c0c4c37fe9819cf3ee16e30dc93e4db84e2c072"
     },
     "tasks/manage-access": {
       "source": "docs/tasks/manage-access.md",
-      "englishSha256": "34ace3e8c318178acea2d971427c6f4e3119150505cc01d568363ecaa18b23ea",
-      "chineseSha256": "f1668eaeb5c2da3a3fa8aa3048a789fe202a0a3ed94e1d03a1c8179129eef0c4"
+      "englishSha256": "109df49e8bc099ca2e1757c4d14884e17f4d12e420faafb637387dd74d0b91a0",
+      "chineseSha256": "e407bd17485c5d8a0a1e914218890d67bbced569a76efaa504a44b074448ac5d"
     },
     "tasks/call-api": {
       "source": "docs/tasks/call-api.md",
-      "englishSha256": "98f6621f7870a62e34281fcbabf2d8482c6ea0bd7ae370c9b5e33c0f9f3670f3",
-      "chineseSha256": "1c172d117b9979d1104348194422c0218821060a5ed4130e3e016462973c0282"
+      "englishSha256": "7dbd53da2b5811fe95b5f7d79b2f95507238270afa0bd6d1430e46f311887ae6",
+      "chineseSha256": "a61c71d7d9e545215e09316cd5c90ed3467a8432df3100d07ba86952ad6b23c1"
     },
     "tasks/checks-and-slos": {
       "source": "docs/tasks/checks-and-slos.md",
-      "englishSha256": "92325dc066ba0e7096a600d7dca1d99e16f6d2ee7f8c01893591a7fcbf9f79be",
-      "chineseSha256": "18a1487509615a7ce381bb5bd96ddffd5f968fa0420b549e5dbab7a7613d020d"
+      "englishSha256": "d02aaec4dabdcf876936fb0cbd449a7fff80b200272d4a567ff1172bfc348203",
+      "chineseSha256": "bfec91f3e9a1604d6af3afc237d6e82ec311d497bcbdb54d3e07beb24df45722"
     },
     "tasks/functions-and-workflows": {
       "source": "docs/tasks/functions-and-workflows.md",
-      "englishSha256": "4aee7cb54eca937946fb28ac6ee43e4bb132f331c7575200b1a7567521320a60",
-      "chineseSha256": "65c45bf706f1e8aed6a12f79cd2468688c5890665aae83c2c6ff61c7cb39a06d"
+      "englishSha256": "884eca93d06e036c01be46b7d38fe10b7bde49b06def44ad3d6f3f1d42aa6fbf",
+      "chineseSha256": "89945022632624e2f2a837a1b64d378ff5e6ceb8e726eb033bb65d429b6b7760"
     },
     "tutorials/first-job": {
       "source": "docs/tutorials/first-job.md",
-      "englishSha256": "a0c4eb0eb6088f01e394284b05bee6170c51a0d5c411e7c4b4f4dae9fe67978f",
-      "chineseSha256": "385f22fc950be90156b24288df0685be47c19be218b409cfeecd35198189dd15"
+      "englishSha256": "5a5a2b9884d91625e9e70c178c8e9d8af098d59b67b0e0e0b28c6a1a4b0e9d45",
+      "chineseSha256": "131160cb1d03b1a0cfb38f547d373d03e7c6aa78f701ec63f646b2c0f2f72d29"
     },
     "reference/cli": {
       "source": "docs/cli.md",
-      "englishSha256": "fb0b9202d75643cd7c2b3edba58127c5e19aa6d07f6a8c8041f9bc21c6bd541e",
-      "chineseSha256": "09357296c01729487b49dbc9ab23087da418058ac8ea3b95eb3cc797b4024392"
+      "englishSha256": "0cac829eed7854ae1048141e4696a2f5cbf127b570f94a130361ca87097a6ac8",
+      "chineseSha256": "94dc809ba8e720adc108b37dc11e44f573e4d02fbda22f88dd4699ab63e14c64"
     },
     "reference/database": {
       "source": "docs/database-setup.md",
-      "englishSha256": "4fa2a6940d3ece5d7efbdbfb40f6642ca8eb36752c6c1d221af91d2f677b1bc5",
-      "chineseSha256": "a3c4939771348246c4c89cad0696e70a4be1b7497c2e4860de5460365a1e90d0"
+      "englishSha256": "3f99356e0546825c4fd550b19925a128833f7680aba89aa506a06666e998c7cd",
+      "chineseSha256": "6e0e304ae2c603318d0023d48f10322aaf266a5cee5406a3d79d49ffbb2569b6"
     },
     "reference/execution-logs": {
       "source": "docs/execution-logs.md",
-      "englishSha256": "63668746e4af2c13d37b7dab73d38446d2eb517540dc721ca711019a60f2e6ba",
-      "chineseSha256": "f660794c4e521201a97eeb9c9b9b4523b4cfe0cc84ccd1e57bb86d9bb4e139d6"
+      "englishSha256": "1b8cf64dfb455c783f11ea67642ecb3d5cebcdc307d9aa1667acf0df4d8a0b2b",
+      "chineseSha256": "aca09d8bc48d86c5666e9eab8f2f4107598866a2a2d47c519297d422efd88996"
     },
     "reference/configuration": {
       "source": "docs/reference/configuration.md",
-      "englishSha256": "020002d1ea4eddfe7866a222b074bfb97aa5d1b2bdf36ea457f6806c01b7ca7d",
-      "chineseSha256": "8906ac33db02d255dd176ad6939cfcac301d82d08befea17a905c77b5f57d77c"
+      "englishSha256": "512ea8b2f8c0ec15e142386e4d228da9ca9786c554aa93e84e4d146607fafc29",
+      "chineseSha256": "19491aa6709c01d6682994712a0b6f1afa7e00e86ffc8c3668262e3b48bf3f8f"
     },
     "reference/http-conventions": {
       "source": "docs/reference/http-conventions.md",
-      "englishSha256": "252a0282a75ce9d4ef899426cc752ddd95041862106e80f8fa68807e251036d9",
-      "chineseSha256": "3defda3d6e0e1c46144349afd9a1860aa0d195dc85c877d3571317b362b4d4e4"
+      "englishSha256": "76318acb5c1f2a9cc7b1ad642ad1440e7b0dd0b14d29454a4a60d61f53c3e2df",
+      "chineseSha256": "28d97fd6f428b571f130a35603728b64d3cfc10c6a2438418b68fed42a4d7f72"
     },
     "reference/access-policies": {
       "source": "docs/reference/access-policies.md",
-      "englishSha256": "8a6206a1a715580a52f2d67834461ee36943fba324f3ff952089b1192e379354",
-      "chineseSha256": "81441bb84c2d2688eca91f4fb39268ebfa328fbabcc32cbe34c8d8c8ad1bc222"
+      "englishSha256": "1a098256be26651f186a1d93ebb0644d29250a1a8729468f6406c8efada44a84",
+      "chineseSha256": "4b387e72769ce8aa4a624d432f9245168723051c6adb903a8f852a41d13627c7"
     },
     "reference/workload-resources": {
       "source": "docs/reference/workload-resources.md",
-      "englishSha256": "27e0a81fc015ba7a7fb3f02f8c06825d2a968e79692f5889ebdf1fb622264c5e",
-      "chineseSha256": "a4fe26a94341c04e496faab4b79dac3c3e1f2a13ef01a857142fbf3acb778829"
+      "englishSha256": "8d0f0b4bbcabdfd20d40ec209c7aaa20d5dcfeb9c1b4990185c02b97b69ad910",
+      "chineseSha256": "6afa86fc293426340c6f5280fdc80bdbfae04f938bc20c8ace3d5d9070f53113"
     },
     "setup/prerequisites": {
       "source": "docs/setup/prerequisites.md",
-      "englishSha256": "8d05fef98f0b3e8fae793eb4eecc8fb4ceb92a822dc3b87fc12ac0439d474515",
-      "chineseSha256": "7a406093164586344b0ee352cec3f81050dd874134dbd81935d4f8d252e1a3f9"
+      "englishSha256": "5cb1b9e20eb47904a3b47e9a2c43174be3963a90f6d1d84630cc2372e546db77",
+      "chineseSha256": "fd7465b775f82fd19e0017bee7b124001068a42f23e0bc35351c278425edb78d"
     },
     "setup/installation": {
       "source": "docs/setup/installation.md",
-      "englishSha256": "cb11f6483119236e211cd1be6a8100f26566369a7bc5ac071c4be1a1a74709f6",
-      "chineseSha256": "cd75065c5361e58b59c972f87e82093a740159b0fe05cccd576f05939816f4ad"
+      "englishSha256": "310f1885c573b7ee458325d85813cd54fe291610706640afa4f8eb6a4c9467e8",
+      "chineseSha256": "f226ea7b962c5f8b786c3002fcd153e1bba73bf91ca216e27ee9efd8caea68a8"
     },
     "operations/accounts": {
       "source": "docs/accounts.md",
-      "englishSha256": "06162f2f2f0ae3761c3cb7bf06344de63f99f4f37f78fc541a8db6451e8a9831",
-      "chineseSha256": "65b98cc5180868a0a800bcbe4108a56e969f9b35d40d4d916d82e822a2ea9e73"
+      "englishSha256": "dec9a83d1f987413b5c1765f8013d3f1504ad07c8ce900875582f42dec722d59",
+      "chineseSha256": "b0bac15950570d006342a0cd032d582a9eec34a23f5a2259426daaea486223a7"
     },
     "operations/upgrading": {
       "source": "docs/operations/upgrading.md",
-      "englishSha256": "078bafff769960ee43a370f57981ae5f58a0c804c6885f13a70c9c0c1ab7c120",
-      "chineseSha256": "8b867494811d54495cfaaf43b70bcd3b89c74b78ce66f962135d7958028a91e2"
+      "englishSha256": "cd378386387830962499ea79398a0dc4ca02ea558b6cacfe41fd119804829e14",
+      "chineseSha256": "431b1a9f18ae2a953f22defb2fe655fd5bbfc1863c68972434710e814fe227b4"
     },
     "operations/backup-and-recovery": {
       "source": "docs/operations/backup-and-recovery.md",
-      "englishSha256": "526921fd8d3d72e30411d1917e9ad37b154689cc6e7667d970b8774bc6b9c4a6",
-      "chineseSha256": "08d774c2f30c39485a616f10adedf5e1bbcd0410e6721dbd19e484f274077e7f"
+      "englishSha256": "b851ebe6a85ba5b81a4f8c4bdb3a73effb81f34756c5eb5ca78b4a0284789383",
+      "chineseSha256": "c6185fb9a6d32ef082403c53c74449d47dbf6766abdba57b6bd1d4b4406fd736"
     },
     "operations/monitoring": {
       "source": "docs/operations/monitoring.md",
-      "englishSha256": "4080be81afa668c404053357b3e56ec87b0e98dc33930c65bd74db2183d7d330",
-      "chineseSha256": "bfaa0e01c6153ef121b1b53af4da44966c84a73e4831b57519a53389c180f80e"
+      "englishSha256": "135d09b54330bc63de03fd2239e98ef21bfb8a86da53310a68d0e2cdbba3c37d",
+      "chineseSha256": "1b070f54b0789a31a5ca8c71ec12cad4ab2c033a7c75c484395f10a0e16ef4c9"
     },
     "operations/troubleshooting": {
       "source": "docs/operations/troubleshooting.md",
-      "englishSha256": "53df6a73345f8148885edb3190ebcbabaac2ecc43271fb1f786423f0f835a8c7",
-      "chineseSha256": "c94a10f230e862a04d851ef2f20f43955f62606f39b37ba8bc5005e7890870ed"
+      "englishSha256": "7a0be385f0f1a17660b70795784ecffa5f33d253b7bb248017ad55a21047525a",
+      "chineseSha256": "b4a78c4b2406a2f78cb9f092145700fa4d95d307b071cabeea08f77936dbb442"
+    },
+    "operations/registry-mirrors": {
+      "source": "docs/operations/registry-mirrors.md",
+      "englishSha256": "908a6734b5031463653758cc4d3e2f9e00499bea3131a045efb894e9b3216f8d",
+      "chineseSha256": "c8a2b2b0f33fd9ac0572c89772e5f40f9f714648d4a8c34b437528b77d0b1a16"
     },
     "operations/limitations": {
       "source": "docs/known-issues.md",
-      "englishSha256": "866564b4259b8488e8ec825bcf23acf5c88d8a9a18b4dcf162bd4dd73898ab6c",
-      "chineseSha256": "5edd6b462adca4ccd8d01350565280ad5e3fa2bd394309db7dea7ff0be501b9f"
+      "englishSha256": "59aad4652d6084b8a49797482e828dcef4fb31177e7f3be5dda28b9b5fda8504",
+      "chineseSha256": "067b1045833f5cd7f63a9cff0b9210cb11581cb813b46dc4fdd1e72b68d5579f"
     },
     "operations/maintenance": {
       "source": "docs/local-maintenance.md",
-      "englishSha256": "52c13eccb7396c32246b0a7b14a2c8738bf2785112448209cf7a71bc56f1121a",
-      "chineseSha256": "5daafee35789ca9317ad905aa76974201c9b44ba38b7c1c19e60ef65d231332e"
+      "englishSha256": "8cae11ef2e32bfbff10341d42434864ac0ff09c52203160b0a9019ba6f2f2f7a",
+      "chineseSha256": "407734f141be7434baca122d6348a726045871044e06ea7ab54d1a239e37b510"
     },
     "contribute/overview": {
       "source": "CONTRIBUTING.md",
-      "englishSha256": "481b5ca2e2a743f46ccee95fa5b9f27f73e9f31ac86902103341904863e7263b",
-      "chineseSha256": "fde43c91cec64d3b1b64152bcf26dc74a8edbfd4a6da2d7e54ca5a06f2000312"
+      "englishSha256": "23deb91c7b93fa1092a0cc386259e089d401fa41ebc7f8f81f41f6a18b65a647",
+      "chineseSha256": "6f32ea1cb606ba1888d4ad75a1cd28f7328b8a4e894451ab156facb324959fc6"
     },
     "contribute/local-development": {
       "source": "docs/local-deployment.md",
-      "englishSha256": "32c882e2786071b4725593a1bc89d24ab4f939e98efa61d084da198d2789c3bd",
-      "chineseSha256": "d9f5b1498afd1449952c74bd9f944970a74f556a6f859d004504e48485226c68"
+      "englishSha256": "7d4dde43ad4406e050618fb3317c1cbbd3bd895da80f7c9bd43d024718c3ff23",
+      "chineseSha256": "4285b12a95c865e5b504560de07ea910797a35b4e2b62e2e28bb7cd01fe239f6"
     },
     "contribute/load-testing": {
       "source": "docs/loadtest-guide.md",
-      "englishSha256": "09845a52b74306c237fcf76f8a658f0ca99afe10aafa454e9b98ee2ca4c4125e",
-      "chineseSha256": "8588f29a625eaa5febe47c93a66f3bd6d6cafb69be507df8bd109dff590ddd63"
+      "englishSha256": "6ef506a29936a668512ccf944ab011b989041b5b80eac56a2623ecc0c5847a26",
+      "chineseSha256": "abb4416b581f9402269ecbd05abd98c07583c4788a89a8b8595f84d7e09d3ac5"
     },
     "contribute/ci": {
       "source": "docs/ci.md",
-      "englishSha256": "255039c6efe39449e4ad16842a2e119722611e51002c10ca531e2768cbff2d09",
-      "chineseSha256": "34f46422cd0ae03f682f65061635b27acd72309120a03b5f949475c5c013ce3f"
+      "englishSha256": "e357727724c9fbe11f22fa4f2562d5de1a188c768766d81ebb0dfc43e28ce7b3",
+      "chineseSha256": "a0ec777f9a9e0e460e13e094e4d210acb3d10f8e1c93c9995a513625eebf20c2"
     },
     "contribute/documentation": {
       "source": "docs/project-site.md",
-      "englishSha256": "3f81dfe41c6473d6366378560cba9105735fbb23dc1b70ac6c159274ebbe7223",
-      "chineseSha256": "748ba49ec81be80a450ffb4864d4526b7d6bbabdab69f443def9943ed28ff822"
+      "englishSha256": "46dd7340972161f2878d9761dcb2844dbae854051870bfb7067e16d241c658ac",
+      "chineseSha256": "d8b4f90426e43a5589c26748c07c75f4db028b97e9f3dc22d90f3469042195bf"
     }
   },
   "references": {
-    "api/openapi.yaml": "fe31422297cc274cb98e5673125b4fb72a5c3d9e8e5580d1086d921fc60428c5",
-    "site/i18n/zh-CN/api/current.json": "1b31789217340c13337677dd11d6e2a739572ea58535b4331c1496b737e1ec50"
+    "api/openapi.yaml": "8627ce9818ed794697712fd97dfd4b1835f7f94cd73a8d4b54bf9419c387e3bc",
+    "site/i18n/zh-CN/api/current.json": "6d8c34558f35f89b7f516a4be1a9f9a8adb779fd598b110415fa82336221db4a"
   }
 }

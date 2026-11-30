@@ -61,14 +61,50 @@ title: "本地安装维护"
 
 参考 kindnetd 镜像包含 NetworkPolicy 执行能力。更换提供程序前，先通过真实流量证明该能力。建议变更不包括安装第二个策略引擎，此流程也不要求更换 CNI 或 Pod CIDR。
 
-验证器创建并删除唯一命名的命名空间、三个非 root 探针 Pod，以及 chart 渲染的 NetworkPolicy。它检查基线连通性、DNS、被拒绝的入站与出站、允许的 CIDR 与端口，以及被拒绝的第二端口：
+验证器创建并删除唯一命名的命名空间、三个非 root 探针 Pod，以及 chart 渲染的 NetworkPolicy。它检查基线连通性、DNS、被拒绝的入站与出站、允许的 CIDR 与端口，以及被拒绝的第二端口。
+
+确保 Python 3 和 Helm 可用，并在终端中从仓库根目录运行以下命令。按提示输入维护 kubeconfig、匹配的 kubectl 可执行文件和已有私有目录的绝对路径。确认目标前，核对显示的 API 服务器。每次确认后，命令会将 `network-verification.json` 写入一个新子目录。
 
 ```bash
+bash -e <<'BASH'
+IFS= read -r -p 'Maintenance kubeconfig (absolute path): ' kubeconfig </dev/tty
+IFS= read -r -p 'Matching kubectl executable (absolute path): ' kubectl_bin </dev/tty
+IFS= read -r -p 'Private report directory (absolute path): ' report_dir </dev/tty
+if [[ "$kubeconfig" != /* || ! -f "$kubeconfig" || ! -r "$kubeconfig" ]]; then
+  printf '%s\n' 'Enter an absolute path to a readable kubeconfig file.' >&2
+  exit 1
+fi
+if [[ "$kubectl_bin" != /* || ! -f "$kubectl_bin" || ! -x "$kubectl_bin" ]]; then
+  printf '%s\n' 'Enter an absolute path to the matching kubectl executable.' >&2
+  exit 1
+fi
+if [[ "$report_dir" != /* || ! -d "$report_dir" || ! -w "$report_dir" || ! -x "$report_dir" ]]; then
+  printf '%s\n' 'Enter an absolute path to an existing writable private directory.' >&2
+  exit 1
+fi
+
+context=kind-orbitjob-dev
+server=$("$kubectl_bin" --kubeconfig "$kubeconfig" --context "$context" \
+  config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+if [[ -z "$server" ]]; then
+  printf '%s\n' 'Cannot determine the maintenance cluster API server.' >&2
+  exit 1
+fi
+printf 'Target: %s (%s)\n' "$context" "$server"
+IFS= read -r -p 'Type the context name to run the network probe: ' confirmation </dev/tty
+if [[ "$confirmation" != "$context" ]]; then
+  printf '%s\n' 'Network probe canceled.' >&2
+  exit 1
+fi
+
+umask 077
+run_dir=$(mktemp -d "$report_dir/orbitjob-network.XXXXXXXX")
+report="$run_dir/network-verification.json"
+printf 'Network verification report: %s\n' "$report"
 python3 scripts/verify-execution-network.py \
-  --kubeconfig /absolute/path/to/maintenance.kubeconfig \
-  --context kind-orbitjob-dev \
-  --kubectl /absolute/path/to/kubectl \
-  > /private/maintenance/network-verification.json
+  --kubeconfig "$kubeconfig" --context "$context" --kubectl "$kubectl_bin" \
+  > "$report"
+BASH
 ```
 
 必须得到 `status: PASS`、全部流量检查通过和 `cleanup: complete`。API 错误、exec 失败或目标不可用不能当作连接被拒绝的证明。保留实际探针镜像 ID 和渲染策略哈希。

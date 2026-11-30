@@ -54,14 +54,22 @@ const labels = [
   ['This operation does not require authentication.', '此接口无需认证。'],
   ['Read the operation description for its authorization requirements.', '授权要求见本接口说明。'],
   ['No path, query or header parameters are declared.', '此接口没有声明路径、查询或请求头参数。'],
-  ['Parameter constraints (including defaults, enums, limits and patterns):', '参数约束（包括默认值、枚举、范围和格式）：'],
   ['This operation has no request body.', '此接口不接收请求体。'],
-  ['No response body is declared.', '此响应没有声明响应体。'], ['Response headers:', '响应头：'],
+  ['No response body is declared.', '此响应没有声明响应体。'], ['Response headers', '响应头'],
+  ['Headers on all documented responses', '各响应共有的响应头'], ['Example response', '响应示例'],
   ['Example body (replace sample resource IDs with your own):', '请求体示例（请将示例资源 ID 替换为实际值）：'],
   ['Examples:', '示例：'], ['Schema generated from the service contract.', '此 Schema 从服务端接口契约自动生成。'],
-  ['Set `ORBITJOB_API` to your installation origin. Replace path variables with the resource IDs above and URL-encode query values.', '将 `ORBITJOB_API` 设为实际安装的 API 地址。路径变量使用上表中的资源 ID；查询参数值需要进行 URL 编码。'],
+  ['Set `ORBITJOB_API_URL` to your installation origin.', '将 `ORBITJOB_API_URL` 设为安装实例的 API 地址。'],
+  [' Set path variables to the actual resource IDs.', ' 路径变量使用实际资源 ID。'],
   [' Create `request.json` using the required body schema.', ' 按请求体 Schema 准备 `request.json`。'],
-  ['This is a minimal tenant-key request. Platform callers must select `tenant_id` where this operation supports it. Optional concurrency, version and idempotency fields remain in the parameter table above; use the calling guide for a complete execution or safe-retry sequence.', '这是使用租户 API key 的最小请求。平台凭据在接口支持时需要显式指定 `tenant_id`。可选的并发、版本和幂等参数见上表；完整执行流程和安全重试方式请参考调用指南。'],
+  [' Use curl 7.87.0 or later for `--url-query`.', ' `--url-query` 需要 curl 7.87.0 或更高版本。'],
+  [' Use curl 7.87.0 or later for `--url-query` and `--fail-with-body`.', ' 请使用 curl 7.87.0 或更高版本，以使用 `--url-query` 和 `--fail-with-body`。'],
+  ['Use `ORBITJOB_TENANT_ID` for your tenant key\'s tenant or the authorized target of a platform key.', '将 `ORBITJOB_TENANT_ID` 设为租户 key 所属租户或平台 key 已获授权的目标租户。'],
+  [' In Bash or Zsh, set `REQUEST_KEY` once per intended execution and keep it for retries.', ' 在 Bash 或 Zsh 中为每次预期执行设置一次 `REQUEST_KEY`，重试时沿用。'],
+  [' Set `SOURCE_UID` from the selected job and `OCCURRENCE_KEY` from its trigger receipt.', ' 使用所选作业的源 UID 设置 `SOURCE_UID`，使用其触发回执中的触发标识设置 `OCCURRENCE_KEY`。'],
+  [' Follow [Call the Admin API]', ' 参阅[调用 Admin API]'],
+  [' for the complete trigger and observation sequence.', '了解完整的触发和观察步骤。'],
+  ['For a platform key on a tenant-scoped operation, pass the authorized target as `tenant_id`.', '使用平台 key 调用租户范围内的接口时，通过 `tenant_id` 传入已授权的目标租户。'],
   ['[Open this operation in the rich API reference]', '[在 API 浏览器中查看此接口]'],
   ['[Calling the API]', '[API 调用指南]'], ['[Rich API reference]', '[API 浏览器]'], ['[Download OpenAPI]', '[下载原始 OpenAPI]'],
   ['Account endpoints use human sessions, not API keys. Set `ORBITJOB_ORIGIN` to the exact configured Console origin. Obtain a private cookie jar through login and read the CSRF token from the same-origin session endpoint before authenticated writes. Setup, invitation and reset capabilities have separate prerequisites; see the [account guide]', '账户接口使用个人会话。将 `ORBITJOB_ORIGIN` 设置为配置中的确切 Console 源地址。通过登录获取私有 Cookie 文件；在进行认证写入前，从同源会话接口读取 CSRF token。首次设置、邀请和密码重置令牌各有前提要求，见[账户指南]'],
@@ -80,7 +88,6 @@ export function chineseReferenceText(markdown) {
     if (inFence) return line;
     let text = line;
     for (const [english, chinese] of [...labels].sort((a, b) => b[0].length - a[0].length)) text = text.replaceAll(english, chinese);
-    text = text.replace(/^(\d+) HTTP operations\. Every operation and schema below is generated from the service contract and included in site search\.$/, '$1 个 HTTP 操作。以下接口和 Schema 均由服务端契约生成，并已纳入文档搜索。');
     text = text.replace(/^Required\. /, '必填。').replace(/^Optional\. /, '选填。');
     return text;
   }).join('\n');

@@ -1,38 +1,32 @@
-# Documentation maintenance
+# Maintain the documentation site
 
-The static site publishes English and Simplified Chinese topics and HTTP, CRD
-and chart references. It is independent of the installed Console and accepts no
-installation credentials. English uses the configured site base. Chinese uses
-`/zh-cn/` beneath that base.
+Edit the source for the page you want to change, then build the site and
+follow the changed links in the browser. The site publishes English and
+Simplified Chinese guides, plus references generated from OpenAPI, the chart
+and Kubernetes resource schemas. Use an installed Console or API for any
+procedure that needs credentials or changes an installation.
 
 ## Content and navigation
 
-Maintain complete topics in the repository's Markdown files. The topic list in
-[guide-sources.mjs](../site/scripts/guide-sources.mjs) assigns each source one
-page identity and section. The build reads the complete topic; it does not
-extract README excerpts or split USAGE headings. README is the repository entry
-and USAGE is the task index. The site has a separate homepage for reader paths.
+Find the source in [guide-sources.mjs](../site/scripts/guide-sources.mjs).
+Each entry publishes one Markdown file as one topic. Keep the first heading
+as an H1. Link between sources with relative Markdown paths and check fragment
+links when changing a heading. Common symptom shortcuts also point to headings.
+Check their targets in both languages before publication.
 
-Choose the content type before writing:
+Start a procedure with the required inputs and access. Put each command
+after its prerequisites, and show how to tell whether it worked. Tutorials
+should follow an example through to its result and cleanup. Use concepts to
+explain why the system behaves as it does and references to look up accepted
+values, defaults and errors. Check claims against the parser, handler, chart
+or other implementation that enforces them. Use an isolated installation to
+verify operations that depend on running services.
 
-- A task gives the permissions, inputs, ordered actions, success condition and
-  failure handling for one result.
-- A tutorial joins steps into a runnable example and includes cleanup.
-- A concept explains behavior, relationships and limits, with links to operations.
-- A reference specifies fields, commands, constraints or error behavior.
-
-Use relative Markdown links between maintained sources. Give each topic one H1,
-use descriptive headings and keep prerequisites before the steps that need them.
-The generator maps published topics to site routes and links other repository
-files to the development branch. Check the destination when changing a heading.
-New routes follow the topic hierarchy; unpublished legacy routes are not kept.
-
-Product behavior must be checked against its implementation. Configuration comes
-from its parser, chart, schema or manifest; API behavior comes from the owning
-handler and validation; operational claims require the corresponding environment
-checks. Existing prose and code comments can both be stale. Record unresolved
-behavior in [known issues](known-issues.md), and distinguish current evidence
-from historical observations in [verification](verification.md).
+English uses the selected site base. Chinese is under `/zh-cn/` within that
+base. The language-specific `/docs/` routes redirect to their home pages.
+Cloudflare and the GitHub documentation workflow link to repository files at
+the build commit. Local builds default to `dev` unless you supply a source
+SHA. Edit links always open the source on `dev`.
 
 ## Local checks
 
@@ -47,12 +41,11 @@ npm --prefix site exec -- playwright install chromium
 npm --prefix site run test:browser
 ```
 
-The production build runs script tests, prepares the topic and API sources,
-builds Astro and Pagefind, assembles the artifact and checks pages, schemas,
-operation coverage, language, local links and repository targets. The browser
-suite checks navigation, request examples, keyboard search, code copying,
-responsive layout and API-explorer failure recovery. These checks do not execute
-an installation guide or establish universal accessibility conformance.
+The build checks the translation review baseline, generates the references
+and search index, then validates the output under `site/dist/`. Use the
+browser suite to check navigation, code copying, search and the API explorer.
+Run changed installation or API examples separately in their stated
+environment.
 
 Preview the production artifact:
 
@@ -68,17 +61,18 @@ SITE_BASE=/preview npm --prefix site run build
 SITE_BASE=/preview npm --prefix site run test:browser
 ```
 
-Generated Markdown under `site/src/content/docs/generated` and
-`site/src/content/docs/zh-cn/generated`, catalogs, OpenAPI JSON, search indexes
-and `site/dist` are build outputs. Edit their owning inputs, then regenerate.
-An existing output check does not rebuild changed inputs.
+Edit the Markdown, schema or generator that supplies the page. Rebuild after
+editing. Checking existing output only validates the files already on disk.
+The generated content, catalogs, OpenAPI JSON, search indexes and `site/dist/`
+are recreated by the build.
 
 ## HTTP reference and downloadable assistant
 
-The HTTP contract is generated from route registration and models. Distributed
-CRD schemas and Helm defaults have separate generated references; their fields
-do not replace semantic checks or installation prerequisites. Regenerate after
-changing those inputs. For HTTP changes:
+Update HTTP descriptions and examples where the route and model are defined.
+Check the handler for authentication, permissions, validation and actual
+responses. The build reads chart defaults and CRD schemas for the Helm and
+Kubernetes references. Put rules the schema cannot express in the relevant
+task or reference. After an HTTP source change, run:
 
 ```bash
 make openapi-gen
@@ -87,18 +81,15 @@ npm --prefix web run generate
 npm --prefix site run build
 ```
 
-Review descriptions, authentication, permission requirements, examples and error
-responses against actual handlers. A fresh generated file only establishes
-agreement with its generator. The site emits a searchable operation/schema
-reference and a locally bundled API explorer. The explorer disables request
-execution, credential entry and external services.
+Readers can search the operation pages or browse the API explorer. To send
+a request, use the installed API and a local client. The explorer provides
+reference text without request execution or credential entry.
 
-The Console's workload-assistant package also includes current documentation,
-CRDs and OpenAPI. Update its generator's source list when adding a topic required
-for workload authoring; regenerate with `npm --prefix web run generate` and check
-with `npm --prefix web run types:check`. Keep packaged relative links and source
-hashes consistent. Edit the assistant instructions only when their workflow or
-supported fields change.
+The Console's workload-assistant download includes selected English guides,
+CRDs and OpenAPI. Use `npm --prefix web run generate` when one of these inputs
+changes, and check the generated files with `npm --prefix web run types:check`.
+Add to the generator's source list when a new page is necessary for workload
+authoring. Check that relative links still work after extraction.
 
 ## Chinese maintenance
 
@@ -136,23 +127,21 @@ materials and are excluded from publication.
 
 ## CI and publication
 
-The shared Documentation verification workflow runs for a manual GitHub Pages
-deployment or a formal release. With read-only repository permissions, it
-checks out and confirms the requested full commit SHA, checks OpenAPI freshness,
-builds the site and runs browser checks. Failed browser diagnostics are
-retained for seven days.
-
-Formal releases require these checks before installation verification and image
-publication. The release check uses the GitHub Pages build configuration.
-Only site publication builds import benchmark history from a separate branch.
+GitHub Actions runs the shared documentation checks for a manual GitHub
+Pages deployment or a formal release. It verifies the requested commit,
+checks OpenAPI, builds the site and runs browser tests. Formal releases
+require this result before installation verification and image publication.
+Cloudflare runs its own build when deploying a configured branch.
 
 ### GitHub Pages
 
-To publish to GitHub Pages, open the **Documentation** workflow in GitHub
-Actions, select **Run workflow**, choose `main` and start the run. The workflow
-builds and verifies the site at the selected commit using the `/orbitjob` base.
-It retains the verified artifact for one day. A separate job uses Pages write
-permissions to deploy the artifact.
+This deployment path requires GitHub Pages to be enabled with
+**Settings → Pages → Build and deployment → Source** set to **GitHub Actions**.
+The repository's GitHub Pages site is currently unavailable. When Pages is
+enabled, open **Documentation** in GitHub Actions, select **Run workflow** and
+choose `main`. The workflow verifies the selected commit with the
+`/orbitjob` base and deploys the verified artifact. Open the deployment URL
+from the successful run and check the changed page.
 
 ### Cloudflare Pages
 
@@ -178,24 +167,24 @@ Production only so that preview builds use Cloudflare's `CF_PAGES_URL` for
 canonical links. The script sets `SITE_BASE=/`, so the artifact is served from
 the domain root.
 
-Cloudflare automatically builds and deploys the site on pushes to the
-production branch and publishes a preview on pushes to `dev`. Open the `dev`
-preview to verify documentation changes before merging them into `main`.
+With this configuration, Cloudflare deploys the production site after
+successful builds of the production branch. The current public
+[development documentation preview](https://dev.orbitjob.pages.dev/) is built
+from `dev`. After a successful preview deployment, use it to verify changes
+before merging them into `main`.
 Cloudflare runs the site build and its artifact checks independently of GitHub
 Actions. Before announcing a public URL, confirm the deployment result on that
 host and open the published site.
 
 ### Benchmark history
 
-Both hosts import the available `dev/bench/` archive from the `gh-pages` branch
+Builds for either host import the available `dev/bench/` archive from the `gh-pages` branch
 at build time. To include the newest measurements on GitHub Pages, wait until
 Benchmark succeeds before starting the manual deployment. If a Cloudflare build
 fetched the archive before Benchmark completed, retry the current production
 deployment after Benchmark succeeds or wait for the next build.
 
-To include an existing archive when running `npm --prefix site run build`
-locally, set `BENCHMARK_ARCHIVE` to the directory containing only the benchmark
-`index.html` and `data.js` files. The measurements retain their original source,
-hardware and configuration limits. A site build
-reuses recorded measurements without running benchmarks. Source changes remain
-reviewable independently of publication.
+To include the archive in a local build, set `BENCHMARK_ARCHIVE` to the
+directory containing its two files, `index.html` and `data.js`. The site
+reuses the recorded measurements. To repeat a measurement, use the
+[benchmark instructions](../CONTRIBUTING.md#benchmarks) at its source revision.

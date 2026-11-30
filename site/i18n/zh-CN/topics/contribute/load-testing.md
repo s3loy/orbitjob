@@ -1,36 +1,36 @@
 # 负载测试
 
-针对隔离 Kubernetes 安装运行受控 ScheduledJob 语料。负载工具生成声明、准备租户和命名空间、驱动手动触发、注入已配置故障，并验证独立执行证据。应读取该次运行的精确结论；工作流完成或负载档位名为 `standard`，都不能证明通过适用性验证。
+在已安装 OrbitJob 的集群上，可用负载测试测量定时和手动触发的作业。先用 `smoke` 检查环境和证据采集流程。需要判定安装是否满足指定负载的验收要求时，使用 `standard`。验证程序将每次运行的结论写入 `result.json`。
 
-负载测试是运维人员运行的证据收集，本身不阻止合并。测试会修改安装状态，并可能停止控制平面或数据库组件。使用专用安装，每次只运行一个负载档位，并在清理前保留制品。
+请使用专用安装。准备过程会创建租户并重启 Operator，故障测试还可能停止应用或数据库组件。每次只运行一套配置，清理前先保存本次结果。
 
-## 负载档位与配置
+## 负载配置
 
-| `test/load/config/` 下的配置 | `--profile` | 虚拟调度时间 | 请求适用性验证 | 时间范围内的故障 |
+| 配置文件（位于 `test/load/config/`） | `--profile` | 虚拟调度时长 | 是否要求负载验收 | 调度时段内注入的故障 |
 |---|---|---|---|---|
 | `smoke.yaml` | `smoke` | 30 分钟 | 否 | 无 |
-| `smoke-faults.yaml` | `smoke` | 30 分钟 | 否 | 25m 时 Operator，27m 时 PostgreSQL |
-| `standard.yaml` | `standard` | 4 小时 | 是，至少 10,000 次符合条件的运行 | 180m 时 Scheduler，190m 时 Operator，210m 时 Admin，220m 时 PostgreSQL |
-| `standard-dynamic.yaml` | `standard` | 节奏延长前为 4 小时 | 是，至少 10,000 次符合条件的运行 | 标准计划 |
-| `long.yaml` | `long` | 8 小时 | 否 | 370m 时 Scheduler，390m 时 Operator，400m 时 Admin，410m 时 PostgreSQL |
+| `smoke-faults.yaml` | `smoke` | 30 分钟 | 否 | 第 25 分钟为 Operator，第 27 分钟为 PostgreSQL |
+| `standard.yaml` | `standard` | 4 小时 | 是，至少 10,000 次符合条件的执行 | 第 180 分钟为 Scheduler，第 190 分钟为 Operator，第 210 分钟为 Admin，第 220 分钟为 PostgreSQL |
+| `standard-dynamic.yaml` | `standard` | 4 小时，动态调速可延长耗时 | 是，至少 10,000 次符合条件的执行 | 与标准配置相同 |
+| `long.yaml` | `long` | 8 小时 | 否 | 第 370 分钟为 Scheduler，第 390 分钟为 Operator，第 400 分钟为 Admin，第 410 分钟为 PostgreSQL |
 
-标志必须与配置内部的 `profile` 一致；文件名不是负载档位标识符。standard 要求干净的源码和配置树，以及至少 10 CPU / 8 GiB Docker 容量。smoke 要求 6 CPU / 8 GiB；long 使用 10 CPU / 8 GiB。这些检查读取配置的 Docker 容量，不测量整个运行期间实际可用资源。
+将文件中的 `profile` 值传给 `--profile`。预检会检查 Docker 配置的资源上限。冒烟测试至少需要 6 个 CPU 和 8 GiB 内存，标准测试和长时间测试至少需要 10 个 CPU 和 8 GiB 内存。标准测试还要求 Git 工作区干净。
 
-所有提供的配置都在四个生成租户中声明 1,200 个定义：280 个数据处理、220 个数据库、240 个 HTTP/Webhook、140 个运维、220 个失败和 100 个外部探测定义。产品触发类型包括 840 个 manual 和 360 个 cron；来源标签在 manual 范围内包含 120 个 Webhook 案例。安装支持 Function 或 Workflow，并不意味着 ScheduledJob 工作负载验证了它们的执行。
+随仓库提供的配置在四个租户中共创建 1,200 个 ScheduledJob。其中 360 个用 cron 调度，其余 840 个手动触发，包括 120 个 webhook 用例。用例涵盖数据处理、SQL、HTTP、运维检查和预期失败场景。这里测量的对象是 ScheduledJob。函数和工作流的执行方式见[函数和工作流指南](tasks/functions-and-workflows.md)。
 
-生成器将真实租户 ULID 持久保存在 `tenant-ids.json`；prepare、run 和 verify 必须复用该映射。新运行 ID 获得独立租户和声明身份摘要。`default` 这类 slug 不是租户 ID。显式租户 ID 配置仍受工具验证和所有权检查约束。
+保存本次运行生成的 `tenant-ids.json`。准备、执行和验证阶段都使用其中的租户 ULID 定位同一批工作负载。使用新的运行 ID 会生成不同的租户和声明标识。
 
-静态 standard 使用十分钟 cron 间隔。smoke 和 long 使用每小时 cron。动态 standard 根据已检查资源计算速率和活动上限，再依据 Prometheus 调整触发节奏。当前 `run` 标志 `--prometheus-url` 默认为 `http://localhost:9090`；使用其他端点时应显式设置该标志。Prometheus 失败会冻结节奏并发出警告，不会使运行失败。不要仅根据配置文件推断存在实时反馈。
+静态标准配置每十分钟调度一次 cron 作业，冒烟和长时间测试每小时调度一次。动态标准配置依据 Prometheus 指标调整速率。若转发地址与默认的 `http://localhost:9090` 不同，请设置 `--prometheus-url`。Prometheus 不可用时，工具会记录警告并沿用上一次的速率设置。分析动态测试结果前请检查这些警告。
 
 ## 开始前
 
-按[本地开发](local-deployment.md)在专用集群安装当前源码。负载工具假定使用仓库本地 PostgreSQL Deployment `orbitjob-postgres`、数据库和用户 `orbitjob` / `postgres`，并能在该 Pod 内访问 `psql`。其准备、重置和故障路径不是通用外部数据库测试工具。
+按[本地开发](local-deployment.md)的步骤在专用集群中安装当前源码。负载工具要求使用仓库本地部署的 PostgreSQL：Deployment 名为 `orbitjob-postgres`，数据库为 `orbitjob`，用户为 `postgres`，且 Pod 内可以运行 `psql`。准备环境、重置数据和注入故障都依赖此部署方式。
 
-获取集群管理权限和安装引导 API key。工具创建租户和命名空间、扩展 Operator 映射、应用 CR、创建租户 API key，并可能重启组件或使其故障。它直接更新 Operator 映射，不会建立具有对应 Admin、准入、归档映射和策略的完整生产租户安装。下文额外测试夹具授权提供手动触发 CR 接口。不要将此流程用于生产租户接入或网络隔离适用性验证。
+准备好集群管理员权限和安装时生成的初始化 API 密钥。准备程序会扩展 Operator 的命名空间映射，并直接在集群中部署测试资源。请按下文授权 Admin API 在测试命名空间中创建运行请求。常规租户应按[工作区管理](accounts.md)和 Chart 的命名空间映射配置。
 
-安装 Docker、kind、kubectl、Helm、Go、curl、Git、OpenSSL 和 Bash。整个运行期间保持主机唤醒。macOS 上，引擎使用绑定进程的 `caffeinate -i -s` 断言，standard 预检要求交流电源。其他平台需要自行安排禁止挂起。挂起会拉长调度并使延迟测量失效。动态节奏和故障恢复可能使实际耗时超过配置的虚拟调度时间。
+安装 Docker、kind、kubectl、Helm、Go、curl、Git、OpenSSL 和 Bash。测试期间主机须保持唤醒。在 macOS 上，测试引擎通过 `caffeinate -i -s` 在进程运行期间阻止休眠，标准配置的预检还要求接入交流电源。其他平台请自行配置防止休眠。休眠会推迟调度，使延迟测量失效。动态调速和故障恢复也可能让实际运行时间超过虚拟调度时长。
 
-从选定仓库根目录运行所有命令。为完整流程设置一个配置和运行身份：
+以下命令均在所选源码仓库的根目录执行。整个过程使用同一套配置和运行标识：
 
 ```bash
 export CONFIG=test/load/config/smoke.yaml
@@ -42,9 +42,9 @@ export ORBITJOB_API_URL=http://localhost:18080
 kubectl config current-context
 ```
 
-适用性验证应配套使用 `standard` / `test/load/config/standard.yaml`。执行开始后绝不能复用运行 ID。运行制品包含明文 API key；`test/load/runs/` 被 Git 忽略，生成的含敏感数据文件使用私有权限。不要将制品放入公开日志。
+执行修改集群的命令前，请确认当前上下文指向专用安装。每次执行都使用新的 `RUN_ID`。下文以冒烟测试为例，正式验收请选择 `standard` 和 `test/load/config/standard.yaml`。`test/load/runs/` 中包含明文测试密钥，请私下保存这些文件，勿将其写入报告或公开日志。
 
-## 1. 验证与生成
+## 1. 预检并生成测试定义
 
 ```bash
 go run ./scripts/loadtest preflight --config "$CONFIG" \
@@ -53,13 +53,13 @@ go run ./scripts/loadtest generate --config "$CONFIG" \
   --images test/load/config/images.lock.yaml --profile "$PROFILE" --run-id "$RUN_ID"
 ```
 
-预检检查配置、含六个条目且按摘要固定镜像版本的锁文件、必需工具、Docker 容量、档位规则、要求时的源码干净状态，以及静态最小实例可行性。当前实现即使未提供 `--check-only` 也不会拉取镜像或修改集群；应独立确保节点能够获取锁定镜像。`--images-only` 仅验证镜像锁，不能证明环境就绪。
+预检会核对本机工具、Docker 资源、负载配置和镜像摘要锁定文件。对于静态验收配置，还会估算调度计划能否达到最低执行次数。预检只校验锁定文件本身，继续前请另行确认节点可以拉取其中的镜像。
 
-生成会写入 `generated/definitions.json`、类别摘要、租户 ID 和独立故障恢复金丝雀。准备前应审查生成的工作负载。金丝雀不计入提供的工作负载、覆盖率和最小实例数。配置、镜像或语料错误会在此阶段、集群变更前停止。
+生成完成后，请查看 `test/load/runs/$RUN_ID/generated/definitions.json` 和分类汇总。用于探测恢复情况的作业单独生成，不计入负载规模和验收所需的最低执行次数。
 
-## 2. 准备共享测试夹具与访问
+## 2. 部署共享测试资源并配置访问
 
-对于默认命名空间，Make 目标部署测试夹具基础设施：
+使用默认命名空间时，通过 Make 目标部署测试所需的基础设施：
 
 ```bash
 make loadtest-prepare
@@ -67,27 +67,27 @@ kubectl rollout status -n orbitjob-load deployment/load-fixture --timeout=5m
 kubectl rollout status -n orbitjob-load deployment/load-postgres --timeout=5m
 ```
 
-该目标创建共享负载和任务命名空间、运维 RBAC、HTTP/TLS 测试夹具和独立测试夹具 PostgreSQL，不创建该次运行的租户。对于自定义控制平面命名空间，应使用 `scripts/render-local-manifest.sh load-operations "$ORBITJOB_NAMESPACE"` 生成运维 RBAC，不要原样应用默认绑定。Go prepare 命令也会渲染该覆盖配置并应用基础设施。
+该目标会创建共享的负载和任务命名空间，配置运维操作所需的 RBAC，并部署 HTTP/TLS 测试服务和独立的测试用 PostgreSQL。各次运行的租户在后续步骤中创建。若控制平面使用自定义命名空间，请用 `scripts/render-local-manifest.sh load-operations "$ORBITJOB_NAMESPACE"` 生成对应的运维 RBAC，勿直接应用默认绑定。后面的 Go 准备命令也会按该命名空间生成配置并部署基础设施。
 
-两次运行之间如果测试夹具代码或生成证书发生变化，应重启 `deployment/load-fixture` 并等待，再开始下一次运行。应用 ConfigMap 或 Secret 不会重启已有测试夹具 Pod。绝不能在运行中重启测试夹具。计数器、去重集合和仅追加的观测日志（journal）均保存在进程内存中。单副本测试夹具的启动身份和观测日志序列是连续性证据。
+如果两次运行之间更改了测试服务代码或为其生成的证书，请在下一次运行前重启 `deployment/load-fixture` 并等待就绪。更新 ConfigMap 或 Secret 不会重启现有 Pod。测试期间须保持服务持续运行，因为计数器、去重集合和只追加事件日志均保存在进程内存中。验证程序依据这个单副本服务的启动标识和日志序号检查记录是否连续。
 
-在不同终端启动以下转发：
+另开三个终端，每个终端分别运行一条端口转发命令。三个终端都要使用专用集群的 kubeconfig。如果使用私有 kubeconfig，请在每个终端中设置它的绝对路径。命令使用本地开发上下文 `kind-orbitjob-dev`、控制平面命名空间 `orbitjob-system`、测试服务命名空间 `orbitjob-load` 和数据库命名空间 `orbitjob`。实际值如有不同，请替换为在原终端核实的上下文和命名空间。保持三个端口转发运行。
 
 ```bash
-kubectl port-forward -n "$ORBITJOB_NAMESPACE" svc/orbitjob-admin-api 18080:8080
+kubectl --context kind-orbitjob-dev -n orbitjob-system port-forward svc/orbitjob-admin-api 18080:8080
 ```
 
 ```bash
-kubectl port-forward -n orbitjob-load svc/load-fixture 18081:8080
+kubectl --context kind-orbitjob-dev -n orbitjob-load port-forward svc/load-fixture 18081:8080
 ```
 
 ```bash
-kubectl port-forward -n "$ORBITJOB_DB_NAMESPACE" deployment/orbitjob-postgres 15432:5432
+kubectl --context kind-orbitjob-dev -n orbitjob port-forward deployment/orbitjob-postgres 15432:5432
 ```
 
-确认每个转发成功绑定端口；如果已有其他进程监听，应停止。检查 `http://localhost:18080/healthz` 和 `http://localhost:18081/ledger` 返回 HTTP 200。这些检查是前提条件，不是执行证据。
+确认各端口均已成功绑定。如果端口被其他进程占用，请先停止后续操作。确认 `http://localhost:18080/healthz` 和 `http://localhost:18081/ledger` 均返回 HTTP 200。此处仅检查测试前提，作业执行结果需在后续步骤验证。
 
-加载凭据，不将值放入 argv：
+回到已设置运行 ID、命名空间和 API 地址的原终端，在仓库根目录加载凭据。后续命令均在此终端运行：
 
 ```bash
 export ORBITJOB_API_KEY="$(kubectl get secret bootstrap-api-key \
@@ -97,32 +97,24 @@ ORBITJOB_DSN="$(kubectl get secret orbitjob-database \
 export ORBITJOB_DSN="${ORBITJOB_DSN/orbitjob-postgres.${ORBITJOB_DB_NAMESPACE}.svc:5432/127.0.0.1:15432}"
 ```
 
-上述端点替换方式适用于本地安装的 DSN。如果经过自定义，应私下检查实际端点。admin 登录账户使用事务局部租户上下文提供修订版本范围内的证据读取；引导所有者不能作为可互换的读取身份。
+上述地址替换适用于本地安装的 DSN。如果自定义了数据库地址，请私下核对实际值。验证程序使用 admin 数据库账号，在事务内设置当前租户，读取指定修订版本的执行记录。初始化使用的数据库所有者账号不能代替该读取账号。
 
-对于动态 standard，安装并检查[监控](operations/monitoring.md)，然后保持其 Prometheus 在 9090 上的转发。静态档位不使用 Prometheus 反馈。
+使用动态标准配置时，请先安装并检查[监控组件](operations/monitoring.md)，并保持 Prometheus 在 9090 端口的转发。静态配置不读取 Prometheus 反馈。
 
-## 3. 准备运行
+## 3. 准备本次运行
 
 ```bash
 go run ./scripts/loadtest prepare --config "$CONFIG" --profile "$PROFILE" \
   --run-id "$RUN_ID" --api-url "$ORBITJOB_API_URL"
 ```
 
-准备执行以下变更：
+等待准备完成后再执行测试。工具会为每个已保存的租户创建一个 `orbitjob-tasks-<tenant-id>` 命名空间，扩展 `OPERATOR_NAMESPACE_TENANTS`，并在映射变化时重启 Operator。工具还会等待各 ScheduledJob 的修订版本生效，并将版本信息与触发和验证所需的测试密钥一并保存。
 
-1. 在安装数据库中，使用持久化 ID 初始化自有租户行。
-2. 为每个租户创建一个带标签的 `orbitjob-tasks-<tenant-id>` 命名空间，并配置适用于生成语料的 LimitRange 和配额。
-3. 扩展 `OPERATOR_NAMESPACE_TENANTS`，保留已有映射，并在该映射表改变时重启 Operator。
-4. 应用 ScheduledJob 声明，等待每个实际活动修订版本，并保存案例到修订版本和命名空间的记录。
-5. 使用 `TenantAdminAccess` 预设创建或复用租户 API key，并解析独立恢复金丝雀身份。
+如果在执行前中断准备，可使用相同的运行 ID 重试，沿用仍有效的密钥和未改变的修订版本。执行开始后，重新测试需要新的运行 ID。请保留生成的 Operator Role。Operator 需要对 Pod 的 `patch` 权限，才能在终止记录持久化后释放 finalizer。
 
-尚未开始执行的准备可以重试。未改变的声明保留修订版本，有效的已记录 API key 继续复用。执行一旦开始，准备将拒绝该运行 ID。如果 reset 删除了尚未开始运行的集群状态，准备必须在使用前刷新修订版本和 API key 记录。
+### 授予发布测试运行请求的权限
 
-生成的 Operator Role 包含 Pod `patch` 权限，以便 Operator 在持久化终止证据后释放受保护的终结器。缺少该授权时，终态投影和清理可能持续阻塞。
-
-### 授予测试夹具触发发布权限
-
-这些命名空间在 Chart 安装后创建。仅向 Admin API 授予这些工具自有命名空间中的测试夹具 CR 发布接口权限：
+测试命名空间是在 Chart 安装后创建的。请仅在工具创建的这些命名空间中，授予 Admin API 发布测试用运行 CR 所需的权限：
 
 ```bash
 for namespace in $(kubectl get namespace \
@@ -151,9 +143,9 @@ MANIFEST
 done
 ```
 
-缺少这些授权时，API 接收触发后，手动发布仍可能失败。此循环是受所有权标签限制的测试夹具基础设施；正常安装命名空间变更应放入已审查 Helm values。
+缺少上述授权时，即使 API 已收到手动触发请求，也可能无法创建对应的运行资源。该循环按归属标签筛选测试命名空间。常规安装的命名空间变更应通过经过审查的 Helm values 配置。
 
-## 4. 执行
+## 4. 执行测试
 
 ```bash
 go run ./scripts/loadtest run --config "$CONFIG" --profile "$PROFILE" \
@@ -161,79 +153,77 @@ go run ./scripts/loadtest run --config "$CONFIG" --profile "$PROFILE" \
   --fixture-url http://localhost:18081
 ```
 
-故障恢复使用导出的 `ORBITJOB_DSN`。动态调优还使用 `--prometheus-url`；`--tune-deployments` 显式修改 Admin API 的触发速率环境并重启组件。该标志要求动态配置。选择修改 Deployment 前，应先审查 `--dry-run-tuning` 输出。
+故障恢复使用先前导出的 `ORBITJOB_DSN`。动态调速还使用 `--prometheus-url`。在动态配置下，显式启用 `--tune-deployments` 会修改 Admin API 控制触发速率的环境变量并重启组件。启用前请查看 `--dry-run-tuning` 的输出。
 
-引擎持久保存执行配置哈希、源码提交和脏状态、计划故障、最终计数器，以及每个已接受手动触发的一份身份回执。HTTP 200/201 必须包含完整运行身份；HTTP 409 属于拒绝。幂等重放返回相同的已接受身份。
+工具记录源码提交、工作区是否有改动、配置哈希以及每个已受理的手动触发请求的标识。即便 HTTP 返回 200 或 201，也只有在响应中取得完整标识后才计为受理。验证程序用这些回执将请求与 Run 对应。对于取消场景，工具会另发 API 请求，并在随后检查执行终态。
 
-预期取消的场景由生成器通过 API 取消，不由工作负载正文自行取消。测试夹具工作负载运行时间足够长，以便请求到达。取消被接受后，仍需要 Operator 提供物理停止和终态台账证据。
+故障注入与调速共用虚拟阶段时钟。注入器会在限定时间内执行恢复，再写入最终统计。PostgreSQL 故障测试跟踪一个属于本次测试、在故障发生时已在执行的探测作业，并在稍后检查新作业的执行情况。验证 Scheduler 恢复需要实际的 SLI/SLO 评估记录。验证 Admin 和 Operator 恢复时，还须核对独立探测作业的具体来源、修订版本、执行台账、Kubernetes 对象和事件日志记录的实际效果。组件就绪本身不足以确认业务恢复。四类故障均不覆盖租约丢失或任意网络分区。
 
-故障使用与节奏相同的虚拟阶段时钟。注入器在写入最终统计前执行有界恢复。PostgreSQL 故障在中断前后观测进行中的自有金丝雀，并在之后探测新工作。Scheduler 恢复需要真实 SLI/SLO 求值证据；Admin 和 Operator 恢复需要独立金丝雀精确的来源、修订版本、台账、Kubernetes 对象和观测日志中的效果记录。仅 Deployment 就绪不能证明业务恢复。Lease 丢失和任意网络分区不属于这四种故障类型。
+中断运行时只会保留截至中断时的证据。清理或再次测试前，请检查组件的实际状态及故障恢复记录。请使用新的运行 ID，保留已中断运行的记录。
 
-中断运行会保留截断证据。清理或开始另一运行前，应检查实际组件状态和故障恢复记录。不要复用运行 ID 来覆盖被中断执行。
+## 5. 等待执行结束并验证
 
-## 5. 收敛检查与验证
-
-调度结束时，最后接受的 Job 可能仍在执行。对当前运行的已投影台账采样：
+调度结束时，最后受理的作业可能仍在执行。查询本次运行已写入执行台账的状态：
 
 ```bash
 go run ./scripts/loadtest settle --run-id "$RUN_ID"
 ```
 
-`settle` 执行一次有界采样并打印非终态计数，不是等待命令。失败或格式错误的采样属于未知，绝不能视为零。租户没有观测到匹配行属于证据缺口。采样计数为零不能证明所有 CR 已投影，也不能证明未来 cron 调度项不会启动；应及时收集验证，同时保留该次运行来源。
+`settle` 每次查询并返回当时尚未进入终态的 Run 数量。等待完成期间可重复执行。如果查询失败，或有租户查不到相应记录，该次计数为未知。即便计数为零，仍需尽快执行验证，检查未写入台账的运行，并单独核对 cron 调度产生的执行。
 
-使用原始配置运行验证器：
+使用原配置运行验证程序：
 
 ```bash
 go run ./scripts/loadtest verify --run-id "$RUN_ID" --config "$CONFIG" \
   --api-url "$ORBITJOB_API_URL" --fixture-url http://localhost:18081
 ```
 
-验证器在收集证据前核对生成定义、修订版本、租户 API key、命名空间、执行统计和已接受回执。它读取租户范围数据库行、JobRun 身份、API 隔离探针、测试夹具观测日志和特定故障来源。每个已接受手动回执必须恰好对应一个手动台账行；cron 活动不能补足该缺口。验证器检查重复成功 Attempt、重复幂等副作用、终态回退、预期终态和完整 JobRun 身份。
+验证程序先检查各项输入是否属于同一次运行，然后将每份已受理的手动触发回执与唯一一条手动执行台账记录及原始 JobRun 对应，并按场景核对实际终态。检查项还包括同一运行是否有多次成功的 Attempt、是否重复产生执行效果、终态是否回退，以及租户是否隔离。验证完成前，请保留租户映射、Kubernetes 资源和测试服务的事件日志。
 
-测试夹具观测日志独立于去重集合。启动身份和完整序列区间必须保持完整；重启会丢失证据，不能证明没有重复副作用。故障检查点将注入、恢复、就绪、提交和观测绑定到同一运行、故障和金丝雀。独立数据库时钟采样界定计时不确定性。来源不受支持或缺失时，不能产生 PASS。
+测试服务的事件日志和去重集合相互独立。验证需要启动标识一致、相应区间内的日志序号连续。若服务重启，日志丢失后便无法据此判断是否出现重复效果。故障检查点用于确认注入、恢复、就绪、提交和观测都对应同一次运行、同一次故障和同一个探测作业。独立采集的数据库时钟样本用于确定时间误差范围。证据缺失或来源不受支持时，验证无法判定为通过。
 
-## 6. 读取与保留结果
+## 6. 查看并保存结果
 
 ```bash
 go run ./scripts/loadtest report --run-id "$RUN_ID"
 ```
 
-命令在 `result.json`、`run-record.json` 和 `run-stats.json` 旁写入 `report.md` 和 `checksums.txt`。它拒绝缺失、损坏或身份不一致的制品。非适用性验证报告以 `NON-STANDARD RUN - NOT A RELEASE QUALIFICATION` 开头。
+命令将 `report.md` 和 `checksums.txt` 写到 `result.json`、`run-record.json`、`run-stats.json` 所在目录。若结果文件缺少标识，或标识损坏、相互不一致，命令会报错。非验收测试的报告首行为 `NON-STANDARD RUN - NOT A RELEASE QUALIFICATION`。
 
 | 结论 | 含义 |
 |---|---|
-| `PASS` | 此次已记录运行及其范围所需检查通过；smoke 和 long 仍不属于适用性验证运行 |
-| `FAIL` | 已检查正确性或恢复条件失败，或适用性验证运行未达到符合条件运行的最低数量 |
-| `INCONCLUSIVE` | 证据缺失或不完整、工作负载被拒绝或跳过、截断、进行中的运行、覆盖缺口或不受支持的恢复观测，阻止得出请求的结论 |
+| `PASS` | 本次记录范围内的必查项均通过。冒烟和长时间测试仍不用于发布验收。 |
+| `FAIL` | 正确性或恢复检查失败，或验收测试中符合条件的执行次数未达到下限。 |
+| `INCONCLUSIVE` | 证据不全、负载被拒绝或跳过、执行中断、仍有运行未结束、覆盖不足或恢复观测方式不受支持，因而无法得出所需结论。 |
 
-适用性验证还要求每个已创建定义均有观测到的运行，并至少有 10,000 次符合条件的终态运行及其所需 CR 证据。smoke 可以有部分语料定义未触发而不违反覆盖规则；但 Attempt、状态转换、租户探针或观测日志证据为空时，仍无法形成完整结论。
+负载验收还要求每个创建的定义都有实际运行记录，并且至少有 10,000 次执行到达终态、符合计数条件且具备相应的 CR 证据。冒烟测试允许部分测试定义未被触发；但如果缺少执行尝试、状态转换、租户探测或事件日志记录，仍无法得出完整结论。
 
-由于 cron 声明独立运行，运行总数可能超过提供的手动触发数。预期失败场景应以 `Failed` 结束；仅该计数不代表产品失败。应将实际终态结果与每个场景声明的预期比较。不要使用旧报告或较新检出来重新标记历史执行源码或不完整证据。
+查看统计总数时请一并核对各场景的结果。除手动触发外，调度也会产生 Run；预期失败的作业应进入 `Failed`。结论仅适用于本次记录的源码和配置。
 
-语料包括 JSON 哈希、SQL 成功和无效 SQL、DNS、令牌缺失、HTTP 分页和下载、Webhook、重试、超时、TLS 握手，以及显式失败和取消。渲染的工作负载 Pod 禁用投影 ServiceAccount 令牌。HTTPS 测试夹具使用生成的自签名证书，客户端使用 `--insecure`；这些案例测试握手，不验证证书链。报告结果时应保留这些限制。
+用例包括 JSON 哈希计算、有效及无效 SQL、DNS、令牌缺失、HTTP 分页与下载、webhook、重试、超时、TLS 握手，以及显式失败和取消。生成的工作负载 Pod 会禁用 ServiceAccount 令牌投射。HTTPS 测试服务使用生成的自签名证书，客户端使用 `--insecure`，因此这些用例只检查握手，不检查证书链。报告结果时应说明这些限制。
 
-## 便捷命令
+## 快捷命令
 
-`scripts/loadtest-ci.sh smoke` 或 `standard` 自动执行本地测试夹具、转发、重置、生成、准备、触发授权、运行、收敛检查、验证和报告流程。开始前，它会重置所有已明确确认所有权的既往负载租户，因此仅可在专用安装中、保留所需证据后使用。它仅接受这两个负载档位，不接受任意配置变体。其 settle 循环以 15 秒间隔最多采样 60 次，等待到期后仍会运行独立验证器。它不会将未知的收敛检查状态转换为成功。
+`scripts/loadtest-ci.sh smoke` 或 `standard` 会自动部署本地测试资源、转发端口、重置状态、生成并准备负载、授予触发权限、执行、等待结束、验证并生成报告。脚本在测试开始前会重置所有已确认属于负载工具的旧测试租户，因此请先保存所需记录，并仅在专用安装中使用。脚本只接受上述两种配置，不支持任意配置文件变体。等待结束时，它每隔 15 秒采样一次，最多采样 60 次。等待期满仍会执行独立验证，等待状态未知不会计为成功。
 
-`make loadtest-smoke` 和 `make loadtest-long` 仅运行预检。`make loadtest-full` 运行 standard 预检和生成，随后要求手动审查；不会执行四小时适用性验证。
+`make loadtest-smoke` 和 `make loadtest-long` 仅执行预检。`make loadtest-full` 完成标准配置预检和测试定义生成后，需人工审查，不会启动四小时的验收测试。
 
-## 重置与清理
+## 重置和清理
 
-保留报告和所需私有制品后，使用以下命令删除自有在线负载状态：
+保存报告及仍需保留的私有证据。以下命令会重置选定安装中所有属于负载工具的测试租户和命名空间。请先核对上下文，确认没有其他运行正在使用这套安装：
 
 ```bash
 go run ./scripts/loadtest reset --confirm
 ```
 
-Reset 发现带标签的负载命名空间，删除并等待其中工作负载停止，然后以事务方式清除自有数据库状态。租户所有权同时要求 `load-` slug 和元数据标记 `orbitjob.io/managed-by=orbitjob-loadtest`；仅名称不构成删除授权。未标记历史测试夹具需要手动审查。任何命名空间删除或 SQL 失败都会停止重置；不要通过强制移除证据终结器来完成重置。
+重置命令按标签查找并删除负载命名空间，等待其中的工作负载停止后，再通过事务清除属于测试的数据库状态。只有 slug 以 `load-` 开头且元数据带有 `orbitjob.io/managed-by=orbitjob-loadtest` 标记的租户才能清理。缺少标记的旧测试数据须人工核对。若删除命名空间或执行 SQL 失败，重置会停止。请保留证据 finalizer，排查失败原因。
 
-Reset 不删除共享测试夹具、监控或本地制品。它保留已删除命名空间的 Operator 映射条目；这些条目不再解析该处的在线工作。新运行添加自身持久化租户。应将这种测试夹具行为与持续维护的生产 values 分开。
+重置会保留共享测试资源、监控和本地结果文件。已删除命名空间对应的 Operator 映射仍在，但该命名空间中已无工作负载可处理。下一次运行会添加该次保存的租户。此行为只适用于测试环境，与生产环境通过 Helm values 维护映射的流程不同。
 
-仅在不再需要时删除某次运行的本地制品：
+确认无需再保留某一次运行的本地文件后，可执行：
 
 ```bash
 go run ./scripts/loadtest clean --run-id "$RUN_ID" --confirm
 ```
 
-`clean` 仅删除该运行目录。仅停止为该次运行启动的转发。审查所有权并保留所需执行证据后，单独删除共享测试夹具清单或隔离集群。
+`clean` 只删除指定运行的目录。请只停止为本次运行启动的端口转发。若还要移除共享测试资源或整个专用集群，请先核对归属并保存所需的执行证据，再单独清理。

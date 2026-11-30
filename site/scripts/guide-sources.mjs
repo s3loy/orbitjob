@@ -2,25 +2,25 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 export const groups = [
-  ['getting-started', 'Getting started', 'Choose a path and prepare for your first execution.'],
-  ['concepts', 'Concepts', 'Understand execution, ownership and authorization.'],
-  ['tasks', 'Tasks', 'Complete a specific operation on your installation.'],
-  ['tutorials', 'Tutorials', 'Work through a complete example.'],
-  ['reference', 'Reference', 'Look up interfaces, fields and configuration.'],
-  ['setup', 'Installation', 'Prepare and install a consistent set of components.'],
-  ['operations', 'Operations', 'Observe, upgrade and recover an installation.'],
-  ['contribute', 'Contributing', 'Build, test and maintain the project.'],
+  ['getting-started', 'Getting started', 'Run an existing job or create a small example.'],
+  ['concepts', 'Concepts', 'How OrbitJob runs work, records outcomes and grants access.'],
+  ['tasks', 'Tasks', 'Create jobs, follow runs, read output and manage access.'],
+  ['tutorials', 'Tutorials', 'Run a job in the Console and inspect its result.'],
+  ['reference', 'Reference', 'Look up API operations, fields, commands and defaults.'],
+  ['setup', 'Installation', 'Check prerequisites and install OrbitJob on Kubernetes.'],
+  ['operations', 'Operations', 'Monitor, troubleshoot, back up and upgrade an installation.'],
+  ['contribute', 'Contributing', 'Build locally, run checks and contribute changes.'],
 ].map(([id, title, description]) => ({ id, title, description }));
 
 export const chineseGroups = {
-  'getting-started': ['开始使用', '选择使用路径，准备首次执行。'],
-  concepts: ['概念', '理解执行行为、资源归属和授权边界。'],
-  tasks: ['任务', '完成安装环境中的具体操作。'],
-  tutorials: ['教程', '按步骤完成一个完整示例。'],
-  reference: ['参考', '查询接口、字段和配置约束。'],
-  setup: ['安装', '准备环境并安装版本一致的组件。'],
-  operations: ['运维', '观察、升级和恢复安装环境。'],
-  contribute: ['参与贡献', '构建、测试并维护项目。'],
+  'getting-started': ['开始使用', '运行团队提供的作业，或创建一个示例作业。'],
+  concepts: ['概念', '了解 OrbitJob 如何执行工作负载、记录结果和检查访问权限。'],
+  tasks: ['任务', '创建作业、跟踪执行、读取日志和管理权限。'],
+  tutorials: ['教程', '在 Console 中运行作业并查看结果。'],
+  reference: ['参考', '查阅接口、字段、命令和默认值。'],
+  setup: ['安装', '核对集群前提，在 Kubernetes 上安装 OrbitJob。'],
+  operations: ['运维', '监控、排查、备份和升级安装环境。'],
+  contribute: ['参与贡献', '在本地构建和测试，为项目提交变更。'],
 };
 
 // Topic identities remain independent of source filenames and headings.
@@ -41,7 +41,7 @@ export const guides = [
   ['docs/setup/prerequisites.md', 'setup/prerequisites'],
   ['docs/setup/installation.md', 'setup/installation'],
   ['docs/accounts.md', 'operations/accounts'],
-  ...['upgrading', 'backup-and-recovery', 'monitoring', 'troubleshooting'].map(id => [`docs/operations/${id}.md`, `operations/${id}`]),
+  ...['upgrading', 'backup-and-recovery', 'monitoring', 'troubleshooting', 'registry-mirrors'].map(id => [`docs/operations/${id}.md`, `operations/${id}`]),
   ['docs/known-issues.md', 'operations/limitations'],
   ['docs/local-maintenance.md', 'operations/maintenance'],
   ['CONTRIBUTING.md', 'contribute/overview'],
@@ -66,15 +66,10 @@ export function validateGuides(entries = guides) {
 
 export function rewriteLinks(text, source, routes, base, sourceRef = 'dev') {
   let fence;
-  return text.split('\n').map(line => {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if (marker) {
-      if (!fence) fence = { marker: marker[1][0], length: marker[1].length };
-      else if (marker[1][0] === fence.marker && marker[1].length >= fence.length && !marker[2].trim()) fence = undefined;
-      return line;
-    }
-    if (fence) return line;
-    return line.replace(/(`+)[^`]*\1|(!?\[[^\]\n]+\])\(([^\s)]+)\)/g, (match, code, label, target) => {
+  const output = [], prose = [];
+  const flush = () => {
+    if (!prose.length) return;
+    output.push(prose.join('\n').replace(/(`+)[^`]*?\1|(!?\[[^\]]+\])\(([^\s)]+)\)/g, (match, code, label, target) => {
       if (code || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(target)) return match;
       const position = target.search(/[?#]/);
       const file = position < 0 ? target : target.slice(0, position);
@@ -84,6 +79,23 @@ export function rewriteLinks(text, source, routes, base, sourceRef = 'dev') {
       if (routes.has(resolved)) return `${label}(${routes.get(resolved)}${suffix})`;
       if (resolved === 'api/openapi.yaml') return `${label}(${base}/openapi.json)`;
       return `${label}(https://github.com/s3loy/orbitjob/blob/${sourceRef}/${resolved}${suffix})`;
-    });
-  }).join('\n');
+    }));
+    prose.length = 0;
+  };
+  for (const line of text.split('\n')) {
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (marker) {
+      flush();
+      if (!fence) fence = { marker: marker[1][0], length: marker[1].length };
+      else if (marker[1][0] === fence.marker && marker[1].length >= fence.length && !marker[2].trim()) fence = undefined;
+      output.push(line);
+    } else if (fence || !line.trim()) {
+      flush();
+      output.push(line);
+    } else {
+      prose.push(line);
+    }
+  }
+  flush();
+  return output.join('\n');
 }

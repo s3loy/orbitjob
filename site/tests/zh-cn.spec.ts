@@ -14,17 +14,31 @@ test('Chinese entry, installation, benchmarks and language switching retain thei
   await expect(page.getByRole('heading', { level: 1, name: 'OrbitJob 文档', exact: true })).toBeVisible();
   await expect(page.locator('a[href*="/demo/"]')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('documentation-zh-desktop.png') });
+  await page.getByRole('link', { name: '获取对应的 Chart 和镜像', exact: true }).click();
+  await expect(page).toHaveURL(path('docs/contribute/ci/#installation-and-image-publication'));
+  await expect(page.locator('main #installation-and-image-publication')).toBeInViewport();
+  await page.goBack();
+  await page.getByRole('link', { name: '在 Workflow 中运行多个作业', exact: true }).click();
+  await expect(page).toHaveURL(path('docs/tasks/functions-and-workflows/#create-and-run-a-workflow'));
+  await expect(page.locator('main #create-and-run-a-workflow')).toBeInViewport();
+  await page.goBack();
   await page.getByRole('link', { name: '安装 OrbitJob', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${base}/zh-cn/docs/setup/prerequisites/`));
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/\p{Script=Han}/u);
-  await page.goto(path('benchmarks/'));
+  const sidebar = page.locator('#starlight__sidebar');
+  await sidebar.locator('summary').filter({ hasText: /^参与贡献$/ }).click();
+  await sidebar.getByRole('link', { name: '基准测试', exact: true }).click();
+  await expect(page).toHaveURL(path('benchmarks/'));
   await expect(page.getByRole('heading', { level: 1, name: '基准测试', exact: true })).toBeVisible();
   expect(await page.locator(`main a[href^="${base}/zh-cn/docs/contribute/load-testing/"]`).count()).toBeGreaterThan(0);
-  await page.getByRole('combobox', { name: '选择语言', exact: true }).selectOption({ label: 'English' });
+  await page.getByRole('link', { name: 'English', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${base}/benchmarks/$`));
   await expect(page.getByRole('heading', { level: 1, name: 'Benchmark process', exact: true })).toBeVisible();
-  await page.getByRole('combobox', { name: 'Select language', exact: true }).selectOption({ label: '简体中文' });
+  await page.getByRole('link', { name: '简体中文', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${base}/zh-cn/benchmarks/$`));
+  await page.getByRole('link', { name: '复测一条基准结果', exact: true }).click();
+  await expect(page).toHaveURL(path('docs/contribute/overview/#benchmarks'));
+  await expect(page.locator('main #benchmarks')).toBeInViewport();
 });
 
 test('Chinese operation and schema keep exact permissions, IDs and copyable request syntax', async ({ page, context }, testInfo) => {
@@ -42,7 +56,10 @@ test('Chinese operation and schema keep exact permissions, IDs and copyable requ
   await page.screenshot({ path: testInfo.outputPath('api-operation-zh-desktop.png') });
   const command = content.locator('.expressive-code').filter({ hasText: 'curl --request POST' });
   await command.getByRole('button', { name: '复制到剪贴板', exact: true }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('$ORBITJOB_API/api/v1/jobs/$ID/trigger');
+  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+  expect(clipboard).toContain('$ORBITJOB_API_URL/api/v1/jobs/$ID/trigger');
+  expect(clipboard).toContain('X-OrbitJob-Idempotency-Key: ${REQUEST_KEY:?}');
+  expect(clipboard).toContain('--url-query "tenant_id=$ORBITJOB_TENANT_ID"');
   await content.getByRole('link', { name: 'TriggerResult', exact: true }).first().click();
   await expect(page).toHaveURL(new RegExp(`${base}/zh-cn/docs/reference/http/schemas/triggerresult/`));
   await expect(page.getByRole('heading', { name: '字段', exact: true })).toBeVisible();
@@ -148,21 +165,60 @@ test('topic language switching preserves the page, query and English heading ide
   const id = await heading.getAttribute('id');
   expect(id).toBeTruthy();
   await page.goto(`${base}/docs/tutorials/first-job/?source=review#${id}`);
-  await page.getByRole('combobox', { name: 'Select language', exact: true }).selectOption({ label: '简体中文' });
+  await page.getByRole('link', { name: '简体中文', exact: true }).click();
   await expect(page).toHaveURL(`${base}/zh-cn/docs/tutorials/first-job/?source=review#${id}`);
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
   await expect(page.locator(`[id="${id}"]`).first()).toBeInViewport();
   const breadcrumb = page.getByRole('navigation', { name: '面包屑导航' });
   await expect(breadcrumb).toContainText('教程');
   await expect(breadcrumb.locator(`a[href="${base}/zh-cn/docs/tutorials/"]`)).toHaveCount(1);
-  await page.getByRole('combobox', { name: '选择语言', exact: true }).selectOption({ label: 'English' });
+  await page.getByRole('link', { name: 'English', exact: true }).click();
   await expect(page).toHaveURL(`${base}/docs/tutorials/first-job/?source=review#${id}`);
+});
+
+test('benchmark language link works before any JavaScript module loads', async ({ page }, testInfo) => {
+  await page.route('**/_astro/**', route => route.request().resourceType() === 'script' ? route.abort() : route.continue());
+  await page.goto(`${base}/benchmarks/?source=review`);
+  const link = page.getByRole('link', { name: '简体中文', exact: true });
+  await expect(link).toHaveAttribute('lang', 'zh-CN');
+  await expect(link).toHaveAttribute('hreflang', 'zh-CN');
+  await page.getByRole('combobox', { name: /theme/i }).focus();
+  await page.keyboard.press('Tab');
+  await expect(link).toBeFocused();
+  await expect(link).toHaveCSS('outline-style', 'solid');
+  await page.screenshot({ path: testInfo.outputPath('language-keyboard-focus.png') });
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(path('benchmarks/?source=review'));
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+});
+
+test.describe('With JavaScript disabled', () => {
+  test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 740 } });
+
+  test('mobile menu switches to the matching page and back', async ({ page }, testInfo) => {
+    await page.goto(`${base}/benchmarks/`);
+    const sidebar = page.locator('#starlight__sidebar');
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    const chinese = sidebar.getByRole('link', { name: '简体中文', exact: true });
+    await expect(chinese).toHaveAttribute('href', path('benchmarks/'));
+    await chinese.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('language-mobile320.png') });
+    await chinese.click();
+    await expect(page).toHaveURL(path('benchmarks/'));
+    await page.getByRole('button', { name: '菜单', exact: true }).click();
+    const english = sidebar.getByRole('link', { name: 'English', exact: true });
+    await expect(english).toHaveAttribute('href', `${base}/benchmarks/`);
+    await english.click();
+    await expect(page).toHaveURL(`${base}/benchmarks/`);
+  });
 });
 
 for (const [query, route] of [
   ['取消', 'tasks/cancel-a-run'],
   ['安装前提', 'setup/prerequisites'],
   ['读取执行日志', 'tasks/read-logs'],
+  ['错误预算', 'tasks/checks-and-slos'],
 ]) {
   test(`Chinese search finds ${query} and keeps every result in the Chinese site`, async ({ page }) => {
     await page.goto(path());

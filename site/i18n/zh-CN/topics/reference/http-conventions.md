@@ -1,8 +1,6 @@
 # HTTP 客户端约定
 
-向安装实例的 Admin API 源地址发送请求。其 `/openapi.json` 描述已部署契约。
-[调用任务](../tasks/call-api.md)提供从请求到结果的示例；各操作参考声明参数、
-独立授权、请求体和响应。
+从安装实例的 Admin API 地址获取 `/openapi.json`，即可查看该实例开放的操作，以及每项操作所需的参数和权限。[API 调用指南](../tasks/call-api.md)演示如何触发作业并查找对应的 Run。
 
 ## 标识符与 JSON 整数
 
@@ -26,7 +24,7 @@ Python JSON 整数也保留该精度。
 | Workflow 历史 `id` | 工作流台账数字 ID，与定义 ID 和子 Run ID 不同。 |
 | `occurrence_key` | 回执关联身份；不是台账 ID 或 Function 历史 UUID。 |
 
-对应台账行可见前，触发可能已经被接受。保留来源和触发身份，并继续有界观察；
+对应台账行可见前，触发可能已经被接受。保留来源和触发身份，并在设定的时限内继续查询；
 请参阅[触发并观察](../tasks/trigger-and-observe.md)。
 
 ## 过滤器与时间窗口
@@ -38,11 +36,13 @@ Python JSON 整数也保留该精度。
 最多九位小数。相同或逆序的边界窗口会被拒绝。历史按时间戳降序排序，时间相同
 时按 ID 降序排序。
 
-查询值使用 URL 编码。例如：
+按[开始前](../tasks/call-api.md#before-you-begin)的说明设置 API URL、租户 ID 和密钥。
+查询值应进行 URL 编码。以下实例摘要请求展示了该用法。
 
 ```bash
 curl --silent --show-error --fail-with-body --get \
   -H "Authorization: Bearer $ORBITJOB_API_KEY" \
+  --data-urlencode "tenant_id=$ORBITJOB_TENANT_ID" \
   --data-urlencode 'phase=Succeeded' \
   --data-urlencode 'created_from=2026-11-01T00:00:00Z' \
   --data-urlencode 'created_before=2026-11-16T00:00:00Z' \
@@ -54,14 +54,11 @@ curl --silent --show-error --fail-with-body --get \
 
 ## 分页
 
-普通偏移分页集合使用声明的 `limit` 和 `offset` 参数。显式发送正数 limit 和
-非负 offset；普通页面最多 100 项。多数列表响应包含 `items`，不包含 `total`
-或 `has_more`。按收到的项目数推进 offset，遇到不足一页时停止；完整一页可能
-需要最后再请求一次空页。
+对于使用偏移量分页的列表，从 `offset=0` 开始，将 `limit` 设为正整数，且不超过接口规定的上限（通常为 100）。多数列表响应在 `items` 中返回本页条目，不提供总数。将本页实际条目数加到偏移量上，即可请求下一页。当返回条目数少于请求数时停止。如果最后一页恰好满页，还需再请求一次，收到空页后停止。
 
 工作区目录默认返回 20 项，并为可见匹配包含 `has_more`，不披露全局总数。
 日志归档使用自身游标和 `has_more` 协议；应跟随返回游标，不应用偏移规则。
-并发写入可能使偏移页移动。使用稳定 ID 去重，并通过有界时间窗口进行可重复的
+并发写入可能使偏移页移动。使用稳定 ID 去重，并限定查询时间范围，以便重复进行
 历史调查。
 
 ## 认证、错误与诊断
@@ -75,6 +72,12 @@ curl --silent --show-error --fail-with-body --get \
 校验、冲突、限流和服务不可用需要分别处理；请参阅
 [调用 API](../tasks/call-api.md#handle-failures)。
 
-服务转发 `X-Trace-ID`，缺失时生成，并在响应中回显。向运维人员求助时保留该
-请求头、状态和错误代码。凭据、能力令牌和敏感响应体不得进入共享请求日志。操作
-支持核对时，重试必须保留其原始身份、主体和范围。
+凭据、能力令牌和敏感响应体不得进入共享请求日志。操作支持核对时，重试必须保留
+其原始标识、主体和范围。
+
+### 响应头
+
+| 响应头 | 客户端处理 |
+| --- | --- |
+| `X-Trace-ID` | 服务回显请求提供的追踪 ID，请求未提供时生成。排查问题时同时保留追踪 ID、响应状态和错误代码。 |
+| `Retry-After` | 响应包含此头时，至少等待指定秒数再重试。限制重试次数或总时长，重放修改请求时保留其原始标识。 |

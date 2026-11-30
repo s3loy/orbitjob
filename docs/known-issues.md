@@ -1,10 +1,19 @@
 # Known issues and verification gaps
 
-This page records implementation gaps and operating constraints.
-[Project status](status.md) describes implemented capabilities;
-[verification](verification.md) records tested behavior and qualification limits.
+Check these limits when planning an installation, interpreting a Run with an
+unknown outcome or deciding which recovery scenarios to test. For results from
+a particular build or cluster, read the [verification record](verification.md).
+The [project status](status.md) describes the capabilities available in source.
 
 ## Current implementation gaps
+
+### Check results can lack observed response data
+
+The stored configuration and final Run phase can outlast probe output. Use
+the execution link on a Check result when the matching Run is retained and
+accessible. Probe error output can help identify transport failures. An
+empty result payload or an absent log cannot establish the HTTP status the
+endpoint returned. See [Create and observe a Check](tasks/checks-and-slos.md#create-and-observe-a-check).
 
 ### Fault qualification requires complete installed recovery evidence
 
@@ -28,12 +37,60 @@ Installation duration depends on downloads, image builds and host resources.
 See [verification](verification.md) for installation checks and
 [product requirements](prd.md) for onboarding scope.
 
+### Viewers confirm workspace access in the Console
+
+The Console displays the assigned workspace and role for a signed-in Viewer.
+Deployment identity, including the Helm release, Chart version and cluster,
+is available through the installation maintainer's gateway and release checks.
+See [Confirm a team Console handoff](setup/installation.md#confirm-a-team-console-handoff)
+for the recipient and maintainer steps.
+
+### Workspaces without an active administrator
+
+Installation-wide account disablement revokes that account's sessions and keeps
+its membership records. If the disabled account was the only administrator of
+an active workspace, an installation administrator can still see workspace
+metadata. Managing its members requires an active administrator membership in
+that workspace. Re-enabling the disabled account restores its existing
+membership when the account holder signs in again.
+
+For a workspace that already lost its last administrator through a membership
+change on an earlier version, the current Console has no membership recovery
+action. Use the [workspace handoff](tasks/manage-access.md#hand-off-workspace-administration)
+before regular account offboarding.
+
+### Group-filtered browse links cover Checks
+
+The Console can open a group's Checks list from **Administration → Resource
+groups**. The other monitoring lists and the Functions list continue to use
+their existing workspace or credential scope. A policy limited to a group
+can therefore allow an individual record while the ordinary workspace list
+is denied. See [the group Check handoff](tasks/manage-access.md#hand-off-a-resource-groups-checks).
+
+### Job creation access depends on the target definition
+
+In a workspace with an execution namespace, the Jobs page offers a draft
+editor before the author chooses a namespace and name. The cluster check
+evaluates `job:Apply` for the chosen definition. A workspace-wide capability
+probe cannot establish access to a particular definition because a policy
+can grant access to that definition alone. See
+[Job authoring grants](accounts.md#grant-job-authoring-access).
+
+### Job detail links can expire after an update
+
+A Job detail URL identifies the active revision's numeric ID. After a new
+revision becomes active, an earlier URL can return HTTP 404 for a Job that
+still exists in the workspace. Open **Jobs** in the same workspace, search
+for the original Job name, verify the namespace and inspect **Definition →
+Definition identity** for the active revision. See [the browser verification](verification.md#reviewing-a-shared-job-update-2026-11-27).
+
 ### Execution evidence can remain irrecoverable
 
-Missing bound Jobs become nonterminal ExecutionUnknown. Empty Pod inventories,
-node loss and force deletion do not establish physical process termination.
-Unknown and CancelUnknown retain their Forbid slot and are excluded from normal
-history pruning. There is no force-release API; prolonged uncertainty
+When a bound Job disappears without trustworthy stop evidence, the Run can
+enter `ExecutionUnknown`. An empty Pod list, a lost node or forced deletion
+can leave the original process unaccounted for. Runs in `ExecutionUnknown` or
+`CancelUnknown` remain nonterminal, hold their Forbid slot and stay outside
+normal history pruning. There is no force-release API; prolonged uncertainty
 may require manual isolation and a separately reviewed recovery procedure.
 
 New workload Pods retain container exit evidence until the Operator commits it.
@@ -46,7 +103,8 @@ during upgrade.
 A terminal Pod without trustworthy container exit status remains unknown even
 when Kubernetes reports a Job failure. This includes an unscheduled Pod marked
 Failed during cleanup. Its evidence hold remains until a separately reviewed
-recovery establishes what can safely be removed.
+recovery establishes what can safely be removed. See the
+[installed scheduling and deadline check](verification.md#investigating-a-pod-that-could-not-be-scheduled-2026-11-27).
 
 ### Schedule adherence has no dedicated SLI derivation
 
@@ -55,6 +113,51 @@ criteria do not derive a dedicated schedule-adherence
 indicator. Existing status/duration SLIs do not fully measure schedule adherence.
 The vocabulary is defined in `internal/core/domain/sli/create_input.go` and
 `criteria.go`; `scheduled_for` is not itself an adherence evaluation.
+
+### An absent Job Run has no per-occurrence scheduling decision
+
+The Run history exposes planned times recorded on admitted occurrences.
+If an expected time has no Run, the current pause and missed-start policy
+offer context for investigation. They do not establish a past skip, pause
+or a missed scheduling window. Follow the
+[scheduled delivery investigation](tasks/manage-jobs.md#investigate-a-missing-scheduled-delivery)
+before starting substitute work.
+
+### Historical Job reproduction requires its reviewed inputs
+
+A manual Job trigger uses an active revision selected in the confirmation.
+Run history retains the revision and available execution evidence of earlier
+work. To reproduce an old delivery, reconcile the required configuration and
+input version through the authoring workflow. See
+[the failed delivery procedure](tasks/manage-jobs.md#review-a-new-run-after-a-failed-delivery).
+
+### Job resource requests cover CPU, memory and temporary storage
+
+ScheduledJob definitions accept those three resource types. The form exposes
+their requests and limits. YAML import and the workload API reject GPU and
+other Kubernetes extended resource requests before an Attempt is created.
+Kubernetes checks node capacity during scheduling. See
+[configure execution behavior](tasks/manage-jobs.md#configure-execution-behavior).
+
+### Workflow cancellation starts at the ledger
+
+An accepted WorkflowRun can remain pending before the Operator records its
+parent run, for example while a referenced Job has no eligible revision. The
+receipt can show the Operator's blocking reason before a ledger run exists.
+A missing or unavailable observation leaves the outcome unconfirmed.
+Console cancellation requires a parent run ID. Use the
+[pending Workflow procedure](tasks/functions-and-workflows.md#observe-a-pending-workflow)
+to inspect the original request before considering replacement work.
+
+### Function receipt linkage requires retained ledger evidence
+
+The terminal Function invocation lookup requires a retained history row
+and a unique ledger association under the same Function. If that association
+is missing or ambiguous, the receipt cannot identify a terminal detail or
+logs page. On older servers without the exact filter, the Console checks up
+to 50 pages of 20 terminal records per observation. See
+[Find the invocation](tasks/functions-and-workflows.md#manage-and-invoke-a-function)
+for the separate live and terminal reads.
 
 ### SLI retirement preserves unresolved history
 
@@ -81,17 +184,17 @@ Preserve its data for explicit review. See
   Follow the [database migration procedure](database-setup.md#migration-execution-and-compatibility)
   before deploying the matching application.
 
-- **Account rollout requires installed acceptance.** The personal-account
-  candidate includes migration 0027, session-origin configuration and the
-  out-of-band setup/recovery tool. PostgreSQL and browser-fixture checks do not
-  establish an upgraded installation. Preserve the original API-key and migration
-  input channels, stop old writers and verify human sessions, existing automation
-  and retained history after the coordinated cutover.
+- **Account rollout requires an installation check.** Personal accounts require
+  migration 0027, the correct Console origin and the out-of-band setup and
+  recovery tool. Direct account provisioning and member assignment require
+  migration 0030 and its matching Admin image. Preserve the original API-key
+  and migration input channels, stop old writers and verify human sessions,
+  existing automation and retained history after the coordinated cutover.
 - **Existing installations require their own maintenance verification.** Native
   kind network-policy enforcement and a bounded collector filesystem were
   exercised in a disposable cluster. An installation's verified flags
   must remain unset until its own traffic, mount, capacity and restart checks
-  pass. Host backing-filesystem space must meet the 40-GiB prerequisite. Follow
+  pass. On Docker Desktop, the host backing filesystem also needs 40 GiB free. Follow
   [local maintenance](local-maintenance.md) before scheduling the change.
 
 - **Settling observes the projected JobRun ledger.** The hosted runner now uses
@@ -124,6 +227,11 @@ Preserve its data for explicit review. See
 - **Namespace onboarding is explicit.** Workload namespaces must be in
   `operator.namespaceTenants` and receive the matching RBAC. A new tenant row
   alone does not provision a namespace or expand operator authority.
+- **A deployed image may be available only on its source node.** A bare
+  runtime image ID can identify a local image object without a pullable
+  repository digest. Verify each image against a registry reference or a
+  transferable archive before claiming an installation is reproducible. See
+  [deployed image evidence](operations/troubleshooting.md#record-deployed-image-identities).
 - **External work can repeat.** Job backoff and platform retries can execute
   workload code again and repeat external effects. Workloads must make repeated
   effects safe through idempotency where needed. Work can also fail before
@@ -138,6 +246,19 @@ recovery, production resilience or general Job/Pod garbage-collection timing.
 Upgrade, rollback and backup recovery must be verified for the actual source,
 database history and deployment configuration involved. See
 [verification](verification.md) for completed checks and outstanding scenarios.
+
+The 2026-11-30 local v0.3.0 candidate checks did not start the installation
+lifecycle, complete installed Console suite or upgrade from the published
+v0.2.1 release because the local host did not meet the documented Docker
+resource requirements. These results are still unverified, rather than failed
+installation results. See the
+[local verification record](verification.md#local-v030-candidate-repair-and-qualification-2026-11-30).
+
+In one local kind Function run, the task container exited 0 before its Job's
+configured deadline. The Job later reported `DeadlineExceeded`, and the
+invocation recorded the Job's failed outcome. The cause of the delayed Job
+condition remains unverified. See the
+[Function pause handoff evidence](verification.md#checking-a-function-paused-during-an-invocation-handoff-2026-11-27).
 
 Load profile durations and hosted choices are defined in
 [test/load/config/](../test/load/config/) and the

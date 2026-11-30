@@ -1,23 +1,22 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
+import { schemaConstraints } from './schema-constraints.mjs';
 import { alignHeadingIDs } from './translation.mjs';
 const cell = value => String(value ?? '').replaceAll('|','\\|').replaceAll('\n',' ');
 
-export async function generateConfiguration({ repo, output, base, locale = '' }) {
+export async function generateConfiguration({ repo, output, base, locale = '', sourceRef = 'dev', englishOutput = path.join(repo, 'site/src/content/docs/generated') }) {
   const zh = locale === 'zh-cn';
   const pages = [];
   async function write(id,title,body) {
     if (zh) {
-      const englishFile = path.join(repo, 'site/src/content/docs/generated', `${id}.md`);
+      const englishFile = path.join(englishOutput, `${id}.md`);
       const english = (await readFile(englishFile, 'utf8')).replace(/^---\n[\s\S]*?\n---\n/, '').trim();
       let fence = false;
       body = body.split('\n').map(line => {
         if (line.startsWith('```')) { fence = !fence; return line; }
         if (fence) return line;
         return line
-          .replace('Use these defaults with the matching chart. Empty values can require installation-specific input; a rendered chart does not establish database, storage or network readiness. See [configuration]', '请将这些默认值与对应版本的 Chart 配合使用。空值可能需要按安装环境填写；Chart 渲染成功不能证明数据库、存储或网络已经就绪。见[配置参考]')
-          .replace(' and [installation]', '和[安装指南]')
           .replace('| Value | Distributed default |', '| 配置项 | 分发默认值 |')
           .replace('## Complete values', '## 完整配置值')
           .replace(' · namespace-scoped ', ' · 命名空间级资源 ')
@@ -25,7 +24,6 @@ export async function generateConfiguration({ repo, output, base, locale = '' })
           .replace(' before authoring definitions. Run resources are normally created through the authorized trigger API.', '。执行资源通常由经过授权的触发 API 创建。')
           .replace('| Field | Type | Required | Constraint or description |', '| 字段 | 类型 | 必填 | 约束或说明 |')
           .replaceAll('| Yes |', '| 是 |').replaceAll('| No |', '| 否 |')
-          .replaceAll('Allowed: ', '允许值：')
           .replace('## Complete distributed schema', '## 完整分发 Schema')
           .replace('[Source CRD]', '[源 CRD]');
       }).join('\n');
@@ -47,7 +45,30 @@ export async function generateConfiguration({ repo, output, base, locale = '' })
     }
   }
   values(chart);
-  await write('reference/helm-values','Helm values', 'Use these defaults with the matching chart. Empty values can require installation-specific input; a rendered chart does not establish database, storage or network readiness. See [configuration]('+base+'/docs/reference/configuration/) and [installation]('+base+'/docs/setup/installation/).\n\n| Value | Distributed default |\n| --- | --- |\n'+rows+'\n## Complete values\n\n```yaml\n'+stringify(chart)+'```');
+  const configuration = `${base}/docs/reference/configuration/`;
+  const installation = `${base}/docs/setup/installation/`;
+  const helmIntro = zh
+    ? `下表列出当前 Chart 版本的默认值。按实际环境填写镜像地址、Secret 等设置，安装时检查数据库连通性、存储和网络访问。操作步骤见[配置参考](${configuration})和[安装指南](${installation})。`
+    : `These are the defaults for this chart version. Supply installation-specific settings such as image references and Secrets, then check database connectivity, storage and network access during installation. See [configuration](${configuration}) and [installation](${installation}).`;
+  await write('reference/helm-values','Helm values', helmIntro+'\n\n| Value | Distributed default |\n| --- | --- |\n'+rows+'\n## Complete values\n\n```yaml\n'+stringify(chart)+'```');
+  function fieldType(field) {
+    if (field.type === 'array') return `${zh ? '数组，元素类型为 ' : 'array of '}${fieldType(field.items || {})}`;
+    return [field.type, field.format].filter(Boolean).join(' / ');
+  }
+
+  function fieldDescription(field) {
+    const parts = [field.description, schemaConstraints(field, zh)];
+    const itemConstraints = field.items && schemaConstraints(field.items, zh);
+    if (itemConstraints) parts.push(`${zh ? '元素约束' : 'Item constraints'} · ${itemConstraints}`);
+    const mapValues = field.additionalProperties;
+    if (mapValues?.type) parts.push(`${zh ? '映射值类型' : 'Map value type'} ${fieldType(mapValues)}${zh ? '。' : '.'} ${schemaConstraints(mapValues, zh)}`.trimEnd());
+    for (const validation of field['x-kubernetes-validations'] || []) {
+      if (zh && validation.message === 'Only cpu, memory and ephemeral-storage are supported') parts.push('仅支持 `cpu`、`memory` 和 `ephemeral-storage`。');
+      else if (validation.message) parts.push(`${validation.message}.`);
+    }
+    return parts.filter(Boolean).join(' ');
+  }
+
   for (const resource of ['scheduledjobs','jobruns','workflowjobs','workflowruns']) {
     const source = `charts/orbitjob/crds/workloads.orbitjob.io_${resource}.yaml`;
     const crd = parse(await readFile(path.join(repo,source),'utf8'));
@@ -56,14 +77,14 @@ export async function generateConfiguration({ repo, output, base, locale = '' })
     function schema(value,prefix='') {
       for (const [name,item] of Object.entries(value.properties || {})) {
         const key = prefix ? `${prefix}.${name}` : name;
-        fields += `| \`${key}\` | ${cell(item.type || '')} | ${value.required?.includes(name) ? 'Yes' : 'No'} | ${cell(item.enum ? 'Allowed: '+item.enum.join(', ') : item.description || '')} |\n`;
+        fields += `| \`${key}\` | ${cell(fieldType(item))} | ${value.required?.includes(name) ? 'Yes' : 'No'} | ${cell(fieldDescription(item))} |\n`;
         schema(item,key);
         if (item.items) schema(item.items,`${key}[]`);
       }
     }
     schema(version.schema.openAPIV3Schema);
     const kind=crd.spec.names.kind;
-    await write(`reference/kubernetes/${resource}`,kind+' schema', `\`workloads.orbitjob.io/v1alpha1\` · namespace-scoped \`${resource}\`.\n\nRequired means required within the containing object. Admission and reconciliation enforce additional semantic and permission checks. Read the [workload resource reference](${base}/docs/reference/workload-resources/) before authoring definitions. Run resources are normally created through the authorized trigger API.\n\n| Field | Type | Required | Constraint or description |\n| --- | --- | --- | --- |\n${fields}\n## Complete distributed schema\n\n\`\`\`yaml\n${stringify(version.schema.openAPIV3Schema)}\`\`\`\n\n[Source CRD](https://github.com/s3loy/orbitjob/blob/dev/${source})`);
+    await write(`reference/kubernetes/${resource}`,kind+' schema', `\`workloads.orbitjob.io/v1alpha1\` · namespace-scoped \`${resource}\`.\n\nRequired means required within the containing object. Admission and reconciliation enforce additional semantic and permission checks. Read the [workload resource reference](${base}/docs/reference/workload-resources/) before authoring definitions. Run resources are normally created through the authorized trigger API.\n\n| Field | Type | Required | Constraint or description |\n| --- | --- | --- | --- |\n${fields}\n## Complete distributed schema\n\n\`\`\`yaml\n${stringify(version.schema.openAPIV3Schema)}\`\`\`\n\n[Source CRD](https://github.com/s3loy/orbitjob/blob/${sourceRef}/${source})`);
   }
   return pages;
 }

@@ -12,24 +12,27 @@ current capabilities. Release availability is recorded in the
 | Execution | ScheduledJob cron and manual execution, immutable definition revisions, retries, deadlines, cancellation, run and attempt history |
 | Workflows | WorkflowJob DAGs, automatic and manual starts, dependency conditions, failure policies and cancellation fan-out |
 | Functions | Versioned definition management, invocation, active revision synchronization and invocation history |
-| Reliability | Container-based HTTP checks, supported status/duration SLI criteria, SLO windows, error budgets and burn alerts |
-| Administration | Personal accounts, workspace memberships, revocable Console sessions, API keys, explicit policy grants, resource groups and authorized workspace discovery |
-| Personal accounts | Invite-only accounts, password authentication, revocable browser sessions, explicit workspace memberships and installation-administrator recovery |
-| Console | Same-origin management UI with guided task templates, Job runtime presets, configuration reuse, schedule generation and live draft explanations; guided Workflow authoring, Function management, execution history, retained logs and Administration |
+| Reliability | Container-based HTTP Checks with retained execution links for authorized readers, supported status/duration SLI criteria, SLO windows, error budgets and burn alerts |
+| Administration | Direct membership assignment to existing accounts, optional invitations, built-in permissions for review, operation and authoring, custom grants, active workspace administrator handoff, recent member access history, API keys and resource groups |
+| Personal accounts | An initial `admin` account on fresh Helm installs, administrator-provisioned accounts with one-time password setup, password authentication, revocable sessions, an optional recovery contact and installation-administrator recovery |
+| Console | Same-origin management UI with shared Job and Workflow authoring, Job schedule filtering, saved Workflow YAML for reuse, creation of reusable Jobs from a Workflow task, execution receipts, Run history filtering by trigger, exact Run ID lookup, versioned run history, retained logs and Function management |
 | Execution logs | Bounded stdout/stderr and lifecycle evidence retained independently of Job, Pod and run-resource cleanup; authorized reading and audited deletion |
 | Execution policy | Version 1 pins accepted CPU/memory/ephemeral-storage resources and requires retry-safety declaration before repeated execution |
 | Interfaces | Admin HTTP API, generated OpenAPI, Kubernetes CRDs and CLI |
-| Delivery | Helm installation with configurable Service exposure and optional same-origin Ingress, source builds and development-cluster tooling |
+| Delivery | Installation packages with version-matched Chart, image references, database configuration tools, offline instructions and checksums, Helm with configurable Service exposure and optional same-origin Ingress, source builds and development-cluster tooling |
 | Maintenance | Bounded tenant-scoped SLI replay-detail retirement, ledger-based execution-isolation inventory, and fault-recovery canaries with independent evidence checks |
 
 The [architecture](architecture.md) defines component responsibilities and
 trust boundaries. [Usage](../USAGE.md) describes supported operations;
 [execution logs](execution-logs.md) defines retention and capacity behavior.
 
-The [account guide](accounts.md) defines first-administrator setup, invitation,
-password and session handling. Global password reset requires an installation
-administrator; workspace administrators manage their own memberships and grants.
+The [account guide](accounts.md) defines first-administrator setup, account
+provisioning, member assignment, passwords and sessions. An installation
+administrator manages passwords. Workspace administrators manage memberships
+and grants in their own workspaces.
 Installation-administrator status does not imply workspace workload access.
+The [workspace handoff procedure](tasks/manage-access.md#set-up-a-workspace-for-a-team)
+covers creation, member access and the execution namespace check.
 
 ## Execution and isolation guarantees
 
@@ -68,8 +71,11 @@ for database schema, and OpenAPI for HTTP contracts. The
 define installation, credentials and migration procedures.
 
 Personal Console accounts require migration 0027 and its matching Admin image.
-Operators issue single-use setup or recovery links; ordinary users join through
-workspace invitations and sign in with their own accounts. Remembered sessions
+Migration 0030 adds direct provisioning and member assignment with the matching
+Admin image. Migration 0031 adds recent member access history with the matching
+Admin image. Installation administrators create accounts. Workspace
+administrators grant existing accounts access to their workspace. Operators
+can issue single-use installation setup or recovery links. Remembered sessions
 expire after seven days. Existing API keys retain their automation semantics and
 do not become personal accounts. See [account setup and access](accounts.md).
 
@@ -90,6 +96,11 @@ this source inventory does not establish deployment of those changes. Follow the
 [maintenance procedure](local-maintenance.md).
 
 ## Remaining limitations
+
+The v0.3.0 candidate still requires installed release qualification on its
+exact source revision. See the
+[2026-11-30 local verification](verification.md#local-v030-candidate-repair-and-qualification-2026-11-30)
+for the completed source checks and the installation evidence still required.
 
 Unknown execution can retain a concurrency slot indefinitely when termination
 cannot be proven. SLI retirement preserves incomplete plans and queryable missing

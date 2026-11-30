@@ -20,22 +20,23 @@ Generated from api/openapi.yaml. See openapi.yaml for request bodies, authorizat
 - `GET /api/v1/functions/{id}/runs` — List function invocations
 - `GET /api/v1/functions/{id}/runs/{run_id}` — Get one function invocation
 - `GET /api/v1/functions/{id}/runs/{run_id}/attempts/{attempt}/logs` — Read bounded retained task logs
-- `GET /api/v1/functions/{id}/runs/{run_id}/logs/archive` — read durable execution logs
-- `DELETE /api/v1/functions/{id}/runs/{run_id}/logs/archive` — delete durable execution logs
-- `GET /api/v1/functions/{id}/runs/{run_id}/logs/archive/download` — download durable execution logs
+- `GET /api/v1/functions/{id}/runs/{run_id}/logs/archive` — Read archived logs for a Function invocation
+- `DELETE /api/v1/functions/{id}/runs/{run_id}/logs/archive` — Request deletion of a Function invocation log archive
+- `GET /api/v1/functions/{id}/runs/{run_id}/logs/archive/download` — Download archived logs for a Function invocation
 - `GET /api/v1/instances` — List runs
 - `GET /api/v1/instances/summary` — Summarize matching runs
 - `GET /api/v1/instances/{run_id}` — Get one run
 - `GET /api/v1/instances/{run_id}/attempts` — List run attempts
 - `GET /api/v1/instances/{run_id}/attempts/{attempt}/logs` — Read bounded retained task logs
 - `POST /api/v1/instances/{run_id}/cancel` — Request a run cancel
-- `GET /api/v1/instances/{run_id}/logs/archive` — read durable execution logs
-- `DELETE /api/v1/instances/{run_id}/logs/archive` — delete durable execution logs
-- `GET /api/v1/instances/{run_id}/logs/archive/download` — download durable execution logs
+- `GET /api/v1/instances/{run_id}/logs/archive` — Read archived logs for a Job Run
+- `DELETE /api/v1/instances/{run_id}/logs/archive` — Request deletion of a Job Run log archive
+- `GET /api/v1/instances/{run_id}/logs/archive/download` — Download archived logs for a Job Run
 - `GET /api/v1/jobs` — List job definitions
 - `GET /api/v1/jobs/{id}` — Get one job definition
 - `GET /api/v1/jobs/{id}/execution-controls` — get source execution controls
 - `PATCH /api/v1/jobs/{id}/execution-controls` — update source execution controls
+- `GET /api/v1/jobs/{id}/trigger` — Recover a retained manual trigger identity
 - `POST /api/v1/jobs/{id}/trigger` — Trigger a manual run
 - `GET /api/v1/workflows` — List workflow definitions
 - `POST /api/v1/workflows/schedule-preview` — Preview upcoming Workflow schedule times

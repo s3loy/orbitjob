@@ -2,10 +2,10 @@
 
 # OrbitJob usage
 
-Use the guides below with the current source and matching component images.
-The Console runs at your installation's `/console/`; it is separate from the
-static documentation site. Obtain an installation address and the required
-workspace membership or API key before performing operations.
+If you already have workspace access, start with Run your first job (repository: `docs/tutorials/first-job.md`).
+Open the Console at your installation’s `/console/` address. For scripts, use
+the API address and a named key issued by your administrator. These guides
+describe the current source and its matching component images.
 
 ## Getting started
 
@@ -46,6 +46,7 @@ workspace membership or API key before performing operations.
 - Back up and recover (repository: `docs/operations/backup-and-recovery.md`)
 - Configure monitoring (repository: `docs/operations/monitoring.md`)
 - Troubleshoot an installation (repository: `docs/operations/troubleshooting.md`)
+- Select registry mirrors (repository: `docs/operations/registry-mirrors.md`)
 - Maintain a local installation (repository: `docs/local-maintenance.md`)
 - Read known limitations (repository: `docs/known-issues.md`)
 
@@ -59,7 +60,3 @@ workspace membership or API key before performing operations.
 - Implementation status (repository: `docs/status.md`)
 - Verification scope and history (repository: `docs/verification.md`)
 - Product requirements (repository: `docs/prd.md`)
-
-A definition, an accepted request and a completed execution are different
-states. Use the corresponding task guide for permission checks, request
-reconciliation, failure handling and result verification.

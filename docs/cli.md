@@ -1,13 +1,18 @@
 # The orbitjob CLI
 
-`orbitjob` calls the Admin API for job, run and Check operations, and uses
-kubectl for installation diagnostics. It never opens a database connection.
-Use the Console or API for authoring and administration beyond its command set.
+`orbitjob` lets you list jobs, trigger a revision, follow up on a Run and
+inspect Checks through the Admin API. Installation diagnostics also use
+`kubectl`. Neither path requires database credentials. Use the Console or
+Admin API to edit definitions and manage access.
 
 ## Install
 
-From the source checkout, use Go 1.27.4 or later, matching the minimum in
-[`go.mod`](../go.mod):
+For a packaged installation, [choose the CLI from its verified package](setup/installation.md#use-the-packaged-cli).
+`orbitjob version` prints the package version, source revision and source
+state recorded by the builder.
+
+For a source build, use a checkout with Go 1.27.4 or later. The following
+commands install the binary in the Go workspace's `bin` directory.
 
 ```sh
 mkdir -p "$(go env GOPATH)/bin"
@@ -16,7 +21,11 @@ go build -o "$(go env GOPATH)/bin/orbitjob" ./cmd/orbitjob
 
 Add that directory to `PATH`, or invoke the binary by its absolute path.
 API commands require the installation's API address and a named key with the
-relevant grants. `status` and the cluster portion of `doctor` also need kubectl
+relevant grants. For job and Run commands, use a tenant-bound key. With a
+platform key, use the [HTTP API](tasks/call-api.md) so you can specify the
+target `tenant_id`. The CLI has no tenant selector.
+
+`status` and the cluster portion of `doctor` also need kubectl
 and a kubeconfig identity allowed to inspect that installation.
 
 ## Configuration
@@ -35,25 +44,44 @@ The URL variables contain a base URL only; `ORBITJOB_API_KEY` contains the key.
 Use environment variables or your normal secret mechanism to keep key literals
 out of shared shell history.
 
-Cluster diagnostics use the current kubeconfig context. Their defaults are
-namespace `orbitjob-system`, release `orbitjob` and monitoring namespace
-`monitoring`. Select another installation with `--namespace`, `--release` and
-`--monitoring-namespace`. `status` does not use an API key even though it accepts
-the shared connection flags. `doctor` can read the installation bootstrap credential;
-run it only with installation authority, or provide the intended dedicated key
+Cluster diagnostics default to the current kubeconfig context, namespace
+`orbitjob-system`, release `orbitjob` and monitoring namespace `monitoring`.
+`status --context NAME` selects a context for the command and pins it across
+the checks. Omit the flag to pin the current context at startup. Select the
+release with `--namespace` and `--release`, and the monitoring installation with
+`--monitoring-namespace`. `status` uses the Kubernetes identity from kubeconfig
+for its checks. `doctor` uses the current context and can read the installation
+bootstrap credential. Run it only with installation authority or provide the intended dedicated key
 explicitly.
 
-For the repository's configured kind installation, `make kind-env` prints
-exports and a port-forward supplies local access:
+The Operator Lease line in `doctor` checks the recorded renewal and expiry
+against the observation clock. For a shift handoff, use the
+[batch handoff checks](operations/monitoring.md#hand-off-an-installation-before-a-batch)
+to record cluster and workload evidence separately.
 
-```sh
-source <(make kind-env)
-kubectl -n orbitjob-system port-forward svc/orbitjob-admin-api 18080:8080
+For a source-development kind installation, open an interactive Bash terminal
+and enter the context and release namespace. This command forwards the Admin
+Service on loopback.
+
+```bash
+(
+  set -e
+  kubectl config get-contexts -o name || exit 1
+  printf '%s' 'Local kind Kubernetes context: ' >&2
+  IFS= read -r LOCAL_CONTEXT || exit 1
+  printf '%s' 'Local OrbitJob release namespace: ' >&2
+  IFS= read -r LOCAL_NAMESPACE || exit 1
+  [[ -n $LOCAL_CONTEXT && $LOCAL_NAMESPACE =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || exit 1
+  kubectl --context "$LOCAL_CONTEXT" -n "$LOCAL_NAMESPACE" \
+    port-forward svc/orbitjob-admin-api 18080:8080
+) </dev/tty
 ```
 
-Keep the port-forward running. In another shell, load the same exports before
-calling API commands. [Local deployment](local-deployment.md) describes that
-source-development installation and its prerequisites.
+Keep the port-forward running. In another shell, use the
+[API connection prompts](tasks/call-api.md#before-you-begin) to enter the
+loopback origin `http://localhost:18080`, actual tenant ID and issued tenant
+key. [Local deployment](local-deployment.md) describes the source-development
+installation and its prerequisites.
 
 ## Commands
 
@@ -61,6 +89,9 @@ source-development installation and its prerequisites.
 |---|---|
 | `status` | Inspect installation objects through kubectl |
 | `doctor` | Run installation checks plus API authentication, Lease and RBAC checks |
+| `account initial-password` | Read the generated `admin` credential from a fresh Helm installation and save it to a private file |
+| `account setup` | Find the Admin deployment and issue a manual setup link for an unclaimed account database |
+| `account recover` | Find the Admin deployment and create an installation-administrator recovery link |
 | `jobs list` | `GET /api/v1/jobs` |
 | `jobs get ID` | `GET /api/v1/jobs/{id}` |
 | `jobs trigger ID` | `POST /api/v1/jobs/{id}/trigger` |
@@ -69,6 +100,17 @@ source-development installation and its prerequisites.
 | `runs cancel ID` | `POST /api/v1/instances/{id}/cancel` |
 | `checks list` | `GET /api/v1/checks` |
 | `checks get ID` | `GET /api/v1/checks/{id}` |
+
+Account commands use the current kubeconfig context and discover the
+installation namespace from its Admin deployment. An explicit Console
+`--origin` can identify one of several installations. If Kubernetes denies
+cluster-wide listing, the CLI tries the namespace selected in that context.
+Use `--namespace` from the Helm output if discovery remains unavailable or is
+ambiguous. `initial-password` requires permission to read the named Secret.
+`setup` and `recover` require permission to execute commands in the Admin Pod.
+The CLI writes the result to a private file and prints its path. See
+[Console accounts](accounts.md#create-the-first-administrator) for the
+first sign-in and recovery procedures.
 
 Job IDs are active revision IDs. Run IDs are numeric ledger instance IDs.
 Check IDs identify stored Check definitions. Use IDs from the corresponding
@@ -88,32 +130,16 @@ orbitjob checks list --status active
 
 ## Trigger and cancel
 
-Preserve a stable key for one intended trigger:
+Use [trigger and observe](tasks/trigger-and-observe.md#use-the-cli) to inspect
+the active revision before triggering and record a unique request key. Repeating
+the same retained target/request identity reconciles that occurrence. Requests
+without a key create independent identities. A lost response requires
+reconciliation with the original identity before requesting replacement work.
 
-```sh
-JOB_ID=42
-REQUEST_KEY='invoice-check-2026-11-16-001'
-orbitjob jobs trigger "$JOB_ID" --idempotency-key "$REQUEST_KEY" --json
-```
-
-Replace the ID with the intended active revision. Repeating the same retained
-target/request identity reconciles that occurrence. Omitting the key makes
-separate requests create separate identities; changing the revision can create
-different work even with the same key. A lost response requires reconciliation
-with the original identity before requesting replacement work. See
-[trigger and observe](tasks/trigger-and-observe.md).
-
-Cancellation reports the phase at request time, then requires observation:
-
-```sh
-RUN_ID=73
-orbitjob runs cancel "$RUN_ID" --json
-orbitjob runs get "$RUN_ID" --json
-```
-
-Only a confirmed `Canceled` phase establishes the requested stop.
-`CancelUnknown` and `ExecutionUnknown` remain nonterminal. The command does not
-wait for termination. See [cancel a run](tasks/cancel-a-run.md).
+Follow [cancel a run](tasks/cancel-a-run.md#job-run) to verify the ledger ID,
+request a stop and read the same execution. Only a confirmed `Canceled` phase
+establishes the requested stop. `CancelUnknown` and `ExecutionUnknown` remain
+nonterminal. The command reports the phase observed at request time.
 
 ## Output and help
 
@@ -142,9 +168,15 @@ arguments.
 `status` reads the highest visible Helm release Secret revision, the three
 Admin/Operator/scheduler deployments, observed Pod restart counts, shipped
 migration filenames from `<release>-migrations`, four CRDs and the
-`kube-prometheus-stack` release. It does not inspect the Helm release's deployed
-status or the database's applied `schema_migrations`. Verify hook outcomes and
-applied versions separately during upgrades.
+`kube-prometheus-stack` release. The first `status --json` record keeps its
+`status` and `detail` values and adds a `target` object with `context`,
+`namespace`, `release` and `cluster_uid`. A `null` UID marks unavailable cluster
+identity evidence, even when the other checks succeed. The release line
+reports a visible Secret revision. Both `status` and `doctor` can report that line as `[OK]` for a failed upgrade whose previous
+Deployments are still healthy. Check the release's status with `helm status`
+for the same context, namespace and release. Require the expected revision
+and a deployed status. Verify hook outcomes and applied `schema_migrations`
+separately during upgrades.
 
 Restart inspection requires a readable nonempty Pod list with valid container
 status counters. Missing or malformed evidence fails; it is not reported as

@@ -27,7 +27,7 @@ export async function checkArtifactLinks({ dist, repo, base = '/orbitjob', origi
     for (const match of (await html(file)).matchAll(/(?:href|src)="([^"]+)"/g)) {
       const target = match[1].replaceAll('&amp;', '&');
       if (!target || /^(?:mailto:|tel:|data:|blob:|javascript:)/i.test(target)) continue;
-      const source = target.match(/^https:\/\/github.com\/s3loy\/orbitjob\/blob\/(?:dev|main)\/([^#?]+)(?:#([^?]+))?$/);
+      const source = target.match(/^https:\/\/github.com\/s3loy\/orbitjob\/blob\/(?:dev|main|[a-f0-9]{40})\/([^#?]+)(?:#([^?]+))?$/);
       if (source) {
         try {
           const local = path.resolve(repo, decodeURIComponent(source[1]));
