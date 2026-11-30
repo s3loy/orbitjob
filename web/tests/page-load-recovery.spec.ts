@@ -72,7 +72,7 @@ async function navigate(page: Page, name: 'Checks' | 'Jobs') {
     .click();
 }
 
-test('an interrupted route module preserves navigation, receipts and drafts until explicit reload', async ({
+test('an interrupted route module preserves navigation, receipts and drafts through explicit reload', async ({
   page,
 }) => {
   const { state, job } = await fixture(page);
@@ -105,18 +105,24 @@ test('an interrupted route module preserves navigation, receipts and drafts unti
   await expect(recovery).toBeVisible();
   await expect(recovery).toContainText('record pending or unknown request IDs and receipts');
   await expect(recovery).toContainText(
-    'Reloading clears Activity and any changes held only in memory',
+    'Reloading clears Activity entries and changes held only in memory',
   );
-  await expect(recovery).toContainText('Reopen the editor to recover drafts stored in this tab');
+  await expect(recovery).toContainText(
+    'Accepted Job trigger receipts stored in this tab remain available in Activity',
+  );
+  await expect(recovery).toContainText('Reopen the editor to recover saved drafts');
   await expect(recovery.getByRole('link', { name: 'Open workspace' })).toBeVisible();
   expect(state.documents).toBe(1);
   expect(state.triggers).toBe(1);
   expect(moduleRequests).toBe(1);
   await recovery.getByRole('button', { name: 'Reload page', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checks', exact: true })).toBeVisible();
-  await expect(page.locator('details.operation-activity')).toHaveCount(0);
-  await signIn(page, 'page_recovery_fixture_key');
-  await expect(page.getByRole('heading', { name: 'Checks', exact: true })).toBeVisible();
+  await expect(activity).toBeVisible();
+  if ((await activity.getAttribute('open')) === null)
+    await activity.locator(':scope > summary').click();
+  await expect(
+    activity.getByRole('region', { name: `Trigger receipt for ${job.name}`, exact: true }),
+  ).toContainText(`Trigger accepted for ${job.name}`);
   await navigate(page, 'Jobs');
   await page.getByRole('link', { name: job.name, exact: true }).click();
   await page.getByRole('link', { name: 'Edit definition', exact: true }).click();

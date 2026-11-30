@@ -47,13 +47,13 @@ export class PageLoadBoundary extends Component<Props, { failed: boolean }> {
         </Callout.Root>
         <Text as="p" size="2" mt="4" mb="2">
           Before reloading, record pending or unknown request IDs and receipts from Activity.
-          Reloading clears Activity and any changes held only in memory. Accepted requests continue
-          on the server.
+          Reloading clears Activity entries and changes held only in memory. Accepted requests
+          continue on the server.
         </Text>
         {this.props.live && (
           <Text as="p" size="2" mb="2">
-            Reopen the editor to recover drafts stored in this tab. Use the same signed-in session
-            and workspace.
+            Accepted Job trigger receipts stored in this tab remain available in Activity. Reopen
+            the editor to recover saved drafts. Use the same signed-in account and workspace.
           </Text>
         )}
         <Flex mt="4" gap="2" wrap="wrap">
