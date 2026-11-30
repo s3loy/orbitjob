@@ -40,7 +40,7 @@ async function frequency(page: Page, name: string) {
   await page.getByRole('option', { name, exact: true }).click();
 }
 
-test('default Shell and aligned starting actions lead to editable language presets with replacement protection', async ({
+test('default Shell offers visible starting actions and editable language presets with replacement protection', async ({
   page,
 }) => {
   const checks = await connect(page);
@@ -51,14 +51,23 @@ test('default Shell and aligned starting actions lead to editable language prese
   await expect(page.getByRole('textbox', { name: 'Shell script', exact: true })).toHaveValue(
     /Hello from OrbitJob/,
   );
-  const bounds = await page.locator('.job-starting-actions button').evaluateAll((nodes) =>
-    nodes.map((node) => {
-      const r = node.getBoundingClientRect();
-      return { top: r.top, height: r.height };
-    }),
-  );
-  expect(new Set(bounds.map(({ top }) => top)).size).toBe(1);
+  const startingActions = page.locator('.job-starting-actions');
+  const buttons = startingActions.getByRole('button');
+  await expect(buttons).toHaveCount(4);
+  for (const button of await buttons.all()) await expect(button).toBeVisible();
+  const { left, right, bounds } = await startingActions.evaluate((group) => {
+    const { left, right } = group.getBoundingClientRect();
+    const bounds = Array.from(group.querySelectorAll('button'), (button) => {
+      const { left, right, height } = button.getBoundingClientRect();
+      return { left, right, height };
+    });
+    return { left, right, bounds };
+  });
   expect(new Set(bounds.map(({ height }) => height)).size).toBe(1);
+  for (const button of bounds) {
+    expect(button.left).toBeGreaterThanOrEqual(left - 1);
+    expect(button.right).toBeLessThanOrEqual(right + 1);
+  }
   await page.getByRole('combobox', { name: 'Runtime', exact: true }).selectOption('python');
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   const python = page.getByRole('textbox', { name: 'Python script', exact: true });

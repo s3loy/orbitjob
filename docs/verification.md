@@ -5,6 +5,21 @@ This page records verification scope separately from product behavior.
 [known issues](known-issues.md) lists unresolved limitations.
 [CONTRIBUTING](../CONTRIBUTING.md#testing) defines the required quality gates.
 
+## Hosted v0.3.0 candidate checks (2026-11-30)
+
+The [CI Console job](https://github.com/s3loy/orbitjob/actions/runs/46372455035/job/141692202656)
+and [pre-release Console job](https://github.com/s3loy/orbitjob/actions/runs/46372455004/job/141692203398)
+each passed 504 of 505 HTTP-fixture Chromium tests for commit
+`035b41b740c0d4bf58178807b526d93c1d1393c1`. Both failed the assertion that
+all four Job editor starting actions appeared on one row. The CI trace
+recorded equal button heights and a second row at a 1280-by-720 viewport.
+
+The [pre-release installation job](https://github.com/s3loy/orbitjob/actions/runs/46372455004/job/141699086372)
+stopped at its Console prerequisite. The installation lifecycle and
+installed Console checks did not start. The run produced no candidate
+manifest. The formal release workflow runs the upgrade check with the published
+v0.2.1 images.
+
 ## Local v0.3.0 candidate repair and qualification (2026-11-30)
 
 These checks cover the `dev` working tree based on commit
