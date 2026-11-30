@@ -14,7 +14,6 @@ body:
     attributes:
       label: OrbitJob version
       description: Release tag, image digest, or commit SHA.
-      placeholder: v0.2.1
     validations:
       required: true
 
