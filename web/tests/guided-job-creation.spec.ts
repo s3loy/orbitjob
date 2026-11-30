@@ -120,7 +120,9 @@ test('the generator writes an explicit weekly UTC schedule only after confirmati
   await expect(page.locator('input[aria-label="Configured schedule"]')).toHaveValue('0 2 * * *');
   await page.getByRole('button', { name: 'Generate schedule', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('Time zone: UTC');
+  await expect(
+    dialog.getByRole('textbox', { name: 'Schedule time zone', exact: true }),
+  ).toHaveValue('UTC');
   await frequency(page, 'Weekly');
   await dialog.getByLabel('Time', { exact: true }).fill('15:30');
   await dialog.getByRole('checkbox', { name: 'Friday', exact: true }).check();

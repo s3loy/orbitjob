@@ -713,12 +713,10 @@ test.describe('account session reliability with mocked HTTP', () => {
       administration.getByRole('cell', { name: member.username, exact: true }),
     ).toBeVisible();
     await expect(administration.getByRole('button', { name: 'Disable member' })).toBeVisible();
-    await expect(
-      administration.getByRole('button', { name: 'Create password reset link', exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      administration.getByRole('heading', { name: 'Installation accounts' }),
-    ).toHaveCount(0);
+    await expect(administration.getByRole('button', { name: /^Reset password for / })).toHaveCount(
+      0,
+    );
+    await expect(administration.getByText('Installation accounts', { exact: true })).toHaveCount(0);
     expect(resetRequests).toEqual([]);
   });
 
@@ -733,9 +731,9 @@ test.describe('account session reliability with mocked HTTP', () => {
     let recentlyAuthenticated = false;
     await mockInstallation(page, () => signedIn);
     const member = await mockMembers(page, signedIn);
-    await page.route(`**/api/v1/auth/members/${member.id}/password-reset`, (route) => {
+    await page.route(`**/api/v1/auth/users/${member.id}/password-reset`, (route) => {
       resetRequests.push({
-        body: route.request().postDataJSON(),
+        body: route.request().postData(),
         csrf: route.request().headers()['x-csrf-token'],
       });
       if (!recentlyAuthenticated)
@@ -763,23 +761,29 @@ test.describe('account session reliability with mocked HTTP', () => {
       return route.fulfill({ json: signedIn });
     });
     await page.goto('/console/administration');
-    const reset = page.getByRole('button', { name: 'Create password reset link', exact: true });
+    await page.getByText('Installation accounts', { exact: true }).click();
+    const reset = page.getByRole('button', {
+      name: `Reset password for ${member.username}`,
+      exact: true,
+    });
     await expect(reset).toBeVisible();
     await reset.click();
     const dialog = page.getByRole('dialog', { name: 'Confirm your password' });
-    await expect(dialog).toContainText('After confirmation, choose the action again.');
+    await expect(dialog).toContainText('submit it again after confirmation.');
     await expect(page.getByRole('region', { name: 'One-time account link' })).toHaveCount(0);
     await dialog.getByLabel('Password', { exact: true }).fill(password);
     await dialog.getByRole('button', { name: 'Confirm password', exact: true }).click();
     await expect(dialog).toHaveCount(0);
     expect(reauthRequests).toEqual([{ body: { password }, csrf: 'fixture-csrf' }]);
     expect(resetRequests).toHaveLength(1);
+    // Reauthentication replaces the connection binding; the account list must be opened again.
+    await page.getByText('Installation accounts', { exact: true }).click();
     await reset.click();
     const revealed = page.getByRole('region', { name: 'One-time account link' });
     await expect(revealed.getByRole('textbox')).toHaveValue(new RegExp(`#reset=${token}$`));
     expect(resetRequests).toEqual([
-      { body: { tenant_id: signedIn.workspaces[0].id }, csrf: 'fixture-csrf' },
-      { body: { tenant_id: signedIn.workspaces[0].id }, csrf: 'mock-reauth-csrf' },
+      { body: null, csrf: 'fixture-csrf' },
+      { body: null, csrf: 'mock-reauth-csrf' },
     ]);
     await expectNotStored(page, token, password, fixtureAccount.csrf_token!, signedIn.csrf_token!);
     expect(page.url()).not.toContain(token);

@@ -96,7 +96,9 @@ async function form(page: Page, kind: keyof typeof ids) {
     })
     .click();
   await page.getByLabel('Name', { exact: true }).fill(`Created ${name}`);
-  if (kind !== 'policies') await page.getByLabel('Slug', { exact: true }).fill(`created-${kind}`);
+  if (kind === 'policies')
+    await page.getByLabel('Policy task template', { exact: true }).selectOption('workloads');
+  else await page.getByLabel('Slug', { exact: true }).fill(`created-${kind}`);
   return name;
 }
 async function jobs(page: Page) {

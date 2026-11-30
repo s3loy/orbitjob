@@ -416,12 +416,19 @@ test('an administrator invites a workload author directly and later changes thei
       return route.fulfill({ status: 204 });
     }
     if (path.endsWith('/identity')) return route.fallback();
-    if (path.endsWith('/policies')) policyReads.push(path);
+    if (path.endsWith('/policies')) {
+      policyReads.push(path);
+      return route.fulfill({
+        status: 403,
+        json: { error: { code: 'FORBIDDEN', message: 'Policy catalog is not granted' } },
+      });
+    }
     return route.fulfill({ json: { items: [] } });
   });
 
   await page.goto('/console/administration?panel=accounts');
   await page.getByLabel('What will they do?', { exact: true }).selectOption('build');
+  await page.getByRole('button', { name: 'Invite by link', exact: true }).click();
   await page.getByLabel('Username (optional)').fill('colleague');
   await page.getByRole('button', { name: 'Create invitation', exact: true }).click();
   await expect(page.getByRole('region', { name: 'One-time account link' })).toBeVisible();
@@ -442,9 +449,21 @@ test('an administrator invites a workload author directly and later changes thei
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('row', { name: /teammate/ })).toContainText('Review runs');
   expect(changes).toEqual([
-    { tenant_id: workspace.id, role: 'viewer', policy_ids: ['00000000000000000000000015'] },
+    {
+      tenant_id: workspace.id,
+      role: 'viewer',
+      policy_ids: ['00000000000000000000000015'],
+      expected_access: {
+        role: 'operator',
+        status: 'active',
+        policy_ids: ['00000000000000000000000017'],
+      },
+    },
   ]);
-  expect(policyReads).toEqual([]);
+  expect(policyReads.length).toBeGreaterThan(0);
+  expect(policyReads.every((path) => path === `/api/v1/tenants/${workspace.id}/policies`)).toBe(
+    true,
+  );
 });
 
 test('installation administration alone does not grant workspace invitations', async ({ page }) => {

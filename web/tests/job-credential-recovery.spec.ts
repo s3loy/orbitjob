@@ -50,7 +50,7 @@ async function fixture(page: Page) {
           capabilities: searchParams.getAll('action').map((action, index) => ({
             action,
             resource: resources[index],
-            allowed: action === 'job:Apply',
+            allowed: ['job:Get', 'job:Apply', 'job:Trigger'].includes(action),
           })),
         },
       });
@@ -74,6 +74,18 @@ async function fixture(page: Page) {
         },
       });
     }
+    if (path === '/api/v1/jobs/17/execution-controls')
+      return route.fulfill({
+        json: {
+          source_mode: 'kubernetes',
+          source_uid: job.source_uid,
+          version: 1,
+          can_manage: false,
+          schedule_paused: false,
+          execution_paused: false,
+          tombstoned: false,
+        },
+      });
     return route.fulfill({
       json:
         path === '/api/v1/jobs'

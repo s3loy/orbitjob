@@ -227,13 +227,16 @@ test('revoking the active workspace waits for an explicit new selection', async 
   });
   await page.goto('/console/jobs');
   await expect(page.getByLabel('Current workspace')).toContainText(first.name);
+  await expect(page.getByRole('heading', { name: 'No jobs yet', exact: true })).toBeVisible();
   const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
 
   deniedByPolicy = true;
   const readsBeforeDenial = accountReads;
   await refresh.click();
+  await expect(page.getByRole('alert')).toContainText('Permission required');
   await expect.poll(() => accountReads).toBeGreaterThan(readsBeforeDenial);
   await expect(page.getByLabel('Current workspace')).toContainText(first.name);
+  await expect(refresh).toBeEnabled();
 
   revoked = true;
   await refresh.click();
@@ -760,7 +763,11 @@ test('revoking the current browser session clears protected data after server in
   });
   await page.goto('/console/connection');
   await page.getByText('Signed-in sessions', { exact: true }).click();
-  await page.getByRole('button', { name: 'Revoke this session', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign out this browser', exact: true }).click();
+  const confirmation = page.getByRole('alertdialog', { name: 'Sign out this browser?' });
+  await expect(confirmation).toBeVisible();
+  expect(revoked).toBe('');
+  await confirmation.getByRole('button', { name: 'Confirm sign out', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Sign in to OrbitJob', exact: true }),
   ).toBeVisible();

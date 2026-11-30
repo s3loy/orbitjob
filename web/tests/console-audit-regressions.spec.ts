@@ -75,7 +75,7 @@ test('a created workspace becomes selectable without reloading the selected work
   await page.locator('.sidebar').getByRole('link', { name: 'Account', exact: true }).click();
   await expect(
     page.getByLabel('Workspace', { exact: true }).locator(`option[value="${row.id}"]`),
-  ).toHaveText(row.name);
+  ).toHaveText(`${row.name} (${row.slug})`);
   expect(sessionReads).toBeGreaterThan(1);
   await page.getByLabel('Workspace', { exact: true }).selectOption(row.id);
   await page.getByRole('button', { name: 'Open workspace', exact: true }).click();

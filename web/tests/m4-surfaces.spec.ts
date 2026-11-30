@@ -682,7 +682,10 @@ for (const [width, colorScheme] of [
       for (const tab of await page.getByRole('tab').all()) {
         expect((await tab.boundingBox())?.height).toBeGreaterThanOrEqual(44);
       }
-      await expect(page.locator('[data-label="Duration"]')).toHaveText('Not recorded');
+      await expect(page.locator('[data-label="Latest attempt duration"]')).toHaveText(
+        'Not recorded',
+      );
+      await expect(page.locator('[data-label="Trigger to recorded finish"]')).toHaveText('0 ms');
       const records = await page.locator('.m4-records table').boundingBox();
       expect(records?.height).toBeGreaterThan(120);
       await expect(page.getByTitle(outcome.run_id, { exact: true })).toBeVisible();

@@ -420,7 +420,10 @@ test('a named Job filters its exact source across revisions before paging', asyn
   await page.goto('/console/jobs');
   await signIn(page);
   await page.getByRole('textbox', { name: 'Search jobs', exact: true }).fill(job.name);
+  await expect(page).toHaveURL(/\/console\/jobs\?search=warehouse-handoff$/);
   await page.getByRole('link', { name: job.name, exact: true }).click();
+  await expect(page).toHaveURL(/\/console\/jobs\/17(?:\?|$)/);
+  await expect(page.getByRole('heading', { name: job.name, exact: true })).toBeVisible();
   await page.getByLabel('Rows per page', { exact: true }).selectOption('10');
   await page.getByRole('button', { name: 'Next page', exact: true }).click();
   await expect(page.getByText('Page 2', { exact: true })).toBeVisible();

@@ -111,7 +111,19 @@ test.describe('scheduled Job handoff from a different time zone', () => {
         });
       if (route.request().method() !== 'GET') writes.push(url.pathname);
       if (url.pathname === '/api/v1/jobs') return route.fulfill({ json: { items: [job] } });
-      if (url.pathname === `/api/v1/jobs/${job.id}`) return route.fulfill({ json: job });
+      if (url.pathname === `/api/v1/jobs/${job.id}`)
+        return route.fulfill({
+          json: {
+            ...job,
+            ...(url.searchParams.get('schedule_preview') === 'true' && {
+              schedule_preview: {
+                time_zone: 'UTC',
+                calculated_at: '2026-11-27T01:45:00Z',
+                upcoming: ['2026-11-28T01:30:00Z'],
+              },
+            }),
+          },
+        });
       if (url.pathname.endsWith('/execution-controls'))
         return route.fulfill({
           json: {
@@ -147,7 +159,8 @@ test.describe('scheduled Job handoff from a different time zone', () => {
       animations: 'disabled',
     });
     await page.getByRole('link', { name: 'Definition', exact: true }).click();
-    await expect(page.getByText('Cron times use UTC by default.', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Schedule uses UTC\./)).toBeVisible();
+    await expect(page.locator('time[datetime="2026-11-28T01:30:00Z"]')).toContainText('UTC');
     await expect(page.getByText('Skip missed starts', { exact: true })).toBeVisible();
     await page.screenshot({
       path: testInfo.outputPath('schedule-definition.png'),
@@ -515,6 +528,13 @@ test('Job and Function form drafts recover on reload and are cleared on sign-out
   await expect(page.getByLabel('Labels JSON')).toHaveValue('{"draft":');
   await page.getByRole('link', { name: 'Account', exact: true }).click();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page
+    .getByRole('alertdialog', { name: 'Sign out and discard local drafts?' })
+    .getByRole('button', { name: 'Discard drafts and sign out', exact: true })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'Sign in to OrbitJob', exact: true }),
+  ).toBeVisible();
   await signIn(page);
   await page.goto('/console/functions/new');
   await expect(page.getByLabel('Function name')).toHaveValue('');

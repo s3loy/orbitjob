@@ -208,11 +208,14 @@ test('workspace IDs stay in explicit details with working copy and account names
 });
 test('a reported empty mapping gives an honest environment setup state', async ({ page }) => {
   const { writes } = await connect(page, [], '/console/manifests/job');
-  await expect(page.getByRole('textbox', { name: 'Namespace', exact: true })).toBeDisabled();
+  await expect(page.getByRole('textbox', { name: 'Namespace', exact: true })).toHaveCount(0);
   await expect(
-    page.getByText('No execution namespace is connected', { exact: true }),
+    page.getByRole('heading', { name: 'No execution namespace connected', exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Review connection', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Review workspace setup', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review and save', exact: true })).toHaveCount(0);
   expect(writes).toEqual([]);
 });
 

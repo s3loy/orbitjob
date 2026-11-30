@@ -6,6 +6,8 @@ test('lost apply response reconciles by read without a second write or draft rep
 }) => {
   let saved: Record<string, unknown> | undefined;
   let writes = 0;
+  let operationConfirmed = false;
+  const outcomeReads: string[] = [];
   await page.route('**/api/v1/**', async (route) => {
     if (new URL(route.request().url()).pathname.startsWith('/api/v1/auth/'))
       return route.fallback();
@@ -13,17 +15,19 @@ test('lost apply response reconciles by read without a second write or draft rep
     if (!route.request().url().includes('/definitions/'))
       return route.fulfill({ json: { items: [] } });
     if (route.request().method() === 'GET') {
-      if (new URL(route.request().url()).pathname.includes('/operations/'))
+      if (new URL(route.request().url()).pathname.includes('/operations/')) {
+        outcomeReads.push(new URL(route.request().url()).pathname);
         return route.fulfill({
           json: {
             request_id: saved?.request_id,
             kind: 'jobs',
             namespace: 'orbitjob',
             name: 'settlement-export',
-            state: 'accepted',
-            result: { ...saved, state: 'reconciled' },
+            state: operationConfirmed ? 'accepted' : 'unknown',
+            result: operationConfirmed ? { ...saved, state: 'reconciled' } : null,
           },
         });
+      }
       return route.fulfill({ json: saved });
     }
     const input = route.request().postDataJSON();
@@ -59,6 +63,7 @@ test('lost apply response reconciles by read without a second write or draft rep
   await expect(page.getByRole('button', { name: 'Save definition' })).toBeDisabled();
   await page.getByRole('link', { name: 'Back to Jobs' }).click();
   await page.getByRole('link', { name: 'Create a job' }).click();
+  await page.getByRole('tab', { name: 'Configuration', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
     'settlement-export',
   );
@@ -69,12 +74,15 @@ test('lost apply response reconciles by read without a second write or draft rep
   await expect(page.getByText('Save outcome unknown', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save definition', exact: true })).toBeDisabled();
   const originalRequestID = saved?.request_id;
+  operationConfirmed = true;
   await page.getByRole('button', { name: 'Check save outcome' }).click();
   await expect(
     page.getByText('This save was confirmed. The live definition may have changed since then.'),
   ).toBeVisible();
   expect(writes).toBe(1);
   expect(saved?.request_id).toBe(originalRequestID);
+  expect(outcomeReads.length).toBeGreaterThan(0);
+  expect(outcomeReads.every((path) => path.endsWith(`/${originalRequestID}`))).toBe(true);
 });
 
 for (const state of ['denied', 'absent', 'truncated'] as const)

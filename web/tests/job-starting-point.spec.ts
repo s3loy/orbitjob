@@ -428,6 +428,10 @@ test('signing out aborts an old source read and a new session cannot receive its
     await expect.poll(() => state.definitions.length).toBe(1);
     await page.getByRole('link', { name: 'Account', exact: true }).last().click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page
+      .getByRole('alertdialog', { name: 'Sign out and discard local drafts?' })
+      .getByRole('button', { name: 'Discard drafts and sign out', exact: true })
+      .click();
     await expect(
       page.getByRole('heading', { name: 'Sign in to OrbitJob', exact: true }),
     ).toBeVisible();
