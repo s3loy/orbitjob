@@ -34,9 +34,16 @@ type documentationJob struct {
 }
 
 func TestReleaseDocumentationVerificationPolicy(t *testing.T) {
-	for _, tc := range []struct{ workflow, source, verifyDocs, history, upgrade string }{
-		{"release.yml", "${{ needs.resolve.outputs.sha }}", "true", "true", "true"},
-		{"prerelease.yml", "${{ github.sha }}", "", "", ""},
+	for _, tc := range []struct {
+		workflow string
+		inputs   map[string]string
+	}{
+		{"release.yml", map[string]string{
+			"verify_documentation":      "true",
+			"include_benchmark_history": "true",
+			"verify_published_upgrade":  "true",
+		}},
+		{"prerelease.yml", nil},
 	} {
 		t.Run(tc.workflow, func(t *testing.T) {
 			workflow := readReleaseWorkflow(t, tc.workflow)
@@ -48,8 +55,7 @@ func TestReleaseDocumentationVerificationPolicy(t *testing.T) {
 			if verify.Uses != "./.github/workflows/verification.yml" || verify.If != "" || verify.ContinueOnError {
 				t.Fatal("image publication verification is missing or conditional")
 			}
-			if verify.With["source_ref"] != tc.source || verify.With["verify_documentation"] != tc.verifyDocs ||
-				verify.With["include_benchmark_history"] != tc.history || verify.With["verify_published_upgrade"] != tc.upgrade {
+			if !maps.Equal(verify.With, tc.inputs) {
 				t.Fatalf("unexpected publication verification inputs: %v", verify.With)
 			}
 		})
@@ -63,9 +69,8 @@ func TestReleaseDocumentationVerificationPolicy(t *testing.T) {
 	if !ok || docs.Uses != "./.github/workflows/docs-verification.yml" || docs.If != "inputs.verify_documentation" || docs.ContinueOnError {
 		t.Fatal("release documentation must run when requested and propagate failure")
 	}
-	if docs.With["source_ref"] != "${{ inputs.source_ref }}" ||
-		docs.With["include_benchmark_history"] != "${{ inputs.include_benchmark_history }}" || len(docs.With) != 2 {
-		t.Fatal("release documentation must verify the selected source and honor the historical archive gate")
+	if !maps.Equal(docs.With, map[string]string{"include_benchmark_history": "${{ inputs.include_benchmark_history }}"}) {
+		t.Fatal("release documentation must inherit the event source and honor the historical archive gate")
 	}
 	requireDocumentationReadOnly(t, docs.Permissions)
 }
@@ -137,8 +142,8 @@ func TestReusableDocumentationVerifiesExactSourceWithoutPages(t *testing.T) {
 	workflow := readDocumentationWorkflow(t, "docs-verification.yml")
 	requireDocumentationReadOnly(t, workflow.Permissions)
 	inputs := readDocumentationCallInputs(t, workflow)
-	if len(workflow.On) != 1 || !inputs["source_ref"].Required || inputs["source_ref"].Type != "string" {
-		t.Fatal("reusable documentation must require an explicit source revision")
+	if len(workflow.On) != 1 || len(inputs) != 2 {
+		t.Fatal("reusable documentation must inherit the event source")
 	}
 	if inputs["include_benchmark_history"].Type != "boolean" || inputs["include_benchmark_history"].Default != false || inputs["build_artifact_name"].Type != "string" || inputs["build_artifact_name"].Default != "" {
 		t.Fatal("benchmark history and the publication artifact must be opt-in")
@@ -160,8 +165,8 @@ func TestReusableDocumentationVerifiesExactSourceWithoutPages(t *testing.T) {
 	for _, step := range job.Steps {
 		if strings.HasPrefix(step.Uses, "actions/checkout@") {
 			checkouts++
-			if step.With["ref"] != "${{ inputs.source_ref }}" || step.With["persist-credentials"] != "false" || step.If != "" || step.ContinueOnError {
-				t.Fatal("documentation checkout is not bound to the selected source")
+			if step.With["ref"] != "${{ github.sha }}" || step.With["persist-credentials"] != "false" || step.If != "" || step.ContinueOnError {
+				t.Fatal("documentation checkout is not bound to the event source")
 			}
 		}
 		if strings.Contains(step.Uses, "pages") || strings.Contains(step.Uses, "deploy") || strings.Contains(step.Run, "gh api") || strings.Contains(step.Run, "git push") {
@@ -174,7 +179,8 @@ func TestReusableDocumentationVerifiesExactSourceWithoutPages(t *testing.T) {
 				strings.Contains(step.Run, "exit 1")
 		}
 		if step.Run == "npm --prefix site run build" && step.If == "" && !step.ContinueOnError {
-			githubBuild = step.Env["BENCHMARK_ARCHIVE"] == "${{ steps.history.outputs.archive }}"
+			githubBuild = step.Env["BENCHMARK_ARCHIVE"] == "${{ steps.history.outputs.archive }}" &&
+				step.Env["ORBITJOB_DOCS_SOURCE_SHA"] == "${{ github.sha }}"
 		}
 		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && step.With["path"] == "site/dist" {
 			siteArtifacts++
@@ -205,11 +211,11 @@ func TestReusableDocumentationVerifiesExactSourceWithoutPages(t *testing.T) {
 	}
 }
 
-func TestDocumentationSourceConfirmationRejectsMutableOrDifferentRefs(t *testing.T) {
+func TestDocumentationSourceConfirmationRejectsDifferentCommit(t *testing.T) {
 	workflow := readDocumentationWorkflow(t, "docs-verification.yml")
 	var confirmation string
 	for _, step := range workflow.Jobs["documentation"].Steps {
-		if strings.Contains(step.Run, "git rev-parse HEAD") && step.Env["SOURCE_REF"] == "${{ inputs.source_ref }}" && step.If == "" && !step.ContinueOnError {
+		if strings.Contains(step.Run, "git rev-parse HEAD") && step.If == "" && !step.ContinueOnError {
 			confirmation = step.Run
 		}
 	}
@@ -223,14 +229,12 @@ func TestDocumentationSourceConfirmationRejectsMutableOrDifferentRefs(t *testing
 	}{
 		{"exact commit", sha, sha, true},
 		{"different commit", sha, strings.Repeat("b", 40), false},
-		{"moving branch", "main", "main", false},
-		{"abbreviated commit", "aaaaaaa", "aaaaaaa", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeGateExecutable(t, filepath.Join(dir, "git"), "#!/bin/sh\nprintf '%s\\n' \"$CHECKED_OUT\"\n")
 			cmd := exec.Command("bash", "-e", "-c", confirmation)
-			cmd.Env = append(gateEnvironment("PATH", "SOURCE_REF", "CHECKED_OUT"), "PATH="+dir+":"+os.Getenv("PATH"), "SOURCE_REF="+tc.source, "CHECKED_OUT="+tc.checkedOut)
+			cmd.Env = append(gateEnvironment("PATH", "GITHUB_SHA", "CHECKED_OUT"), "PATH="+dir+":"+os.Getenv("PATH"), "GITHUB_SHA="+tc.source, "CHECKED_OUT="+tc.checkedOut)
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != tc.pass {
 				t.Fatalf("source=%q checkout=%q pass=%v: %v %s", tc.source, tc.checkedOut, tc.pass, err, output)
@@ -254,7 +258,10 @@ func TestManualDocumentationPublishesMainOnly(t *testing.T) {
 		t.Fatal("manual documentation must run shared verification on main")
 	}
 	requireDocumentationReadOnly(t, build.Permissions)
-	if build.With["source_ref"] != "${{ github.sha }}" || build.With["include_benchmark_history"] != "true" || build.With["build_artifact_name"] != "documentation-site" {
+	if !maps.Equal(build.With, map[string]string{
+		"include_benchmark_history": "true",
+		"build_artifact_name":       "documentation-site",
+	}) {
 		t.Fatal("manual documentation must build the dispatched commit with benchmark history")
 	}
 	for id, predecessor := range map[string]string{"pages": "build", "deploy": "pages"} {

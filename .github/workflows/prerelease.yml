@@ -35,8 +35,6 @@ jobs:
   verify:
     name: Verify
     uses: ./.github/workflows/verification.yml
-    with:
-      source_ref: ${{ github.sha }}
     permissions:
       contents: read
 

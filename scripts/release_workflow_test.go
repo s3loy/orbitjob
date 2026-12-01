@@ -50,12 +50,8 @@ func TestImagePublicationRequiresCompleteVerification(t *testing.T) {
 			if verify.Uses != "./.github/workflows/verification.yml" || verify.If != "" || verify.ContinueOnError {
 				t.Fatalf("verification is missing or optional: %+v", verify)
 			}
-			wantRef := "${{ github.sha }}"
-			if name == "release.yml" {
-				wantRef = "${{ needs.resolve.outputs.sha }}"
-			}
-			if verify.With["source_ref"] != wantRef {
-				t.Fatalf("verification source=%q, want %q", verify.With["source_ref"], wantRef)
+			if name == "release.yml" && !slices.Contains(verify.Needs, "resolve") {
+				t.Fatal("formal release verification must wait for validation of the tag and event commit")
 			}
 		})
 	}
@@ -77,12 +73,23 @@ func TestImagePublicationRequiresCompleteVerification(t *testing.T) {
 	}
 	for gate, workflow := range map[string]string{"postgres": "integration.yml", "vulnerabilities": "govulncheck.yml"} {
 		job := verify.Jobs[gate]
-		if job.Uses != "./.github/workflows/"+workflow || job.With["source_ref"] != "${{ inputs.source_ref }}" {
-			t.Fatalf("%s gate does not verify the selected source", gate)
+		if job.Uses != "./.github/workflows/"+workflow || len(job.With) != 0 {
+			t.Fatalf("%s gate does not inherit the event source", gate)
 		}
 	}
 	requireWorkflowCommand(t, readReleaseWorkflow(t, "integration.yml").Jobs["postgres"], "make integration")
 	requireWorkflowCommand(t, readReleaseWorkflow(t, "govulncheck.yml").Jobs["govulncheck"], "govulncheck ./...")
+}
+
+func TestReleaseChecksTagAgainstEventCommit(t *testing.T) {
+	resolve := readReleaseWorkflow(t, "release.yml").Jobs["resolve"]
+	for _, command := range []string{
+		`git rev-parse --verify "refs/tags/${version}^{commit}"`,
+		`if [[ $sha != "$GITHUB_SHA" ]]; then`,
+		`bash scripts/validate-release-commit.sh "$sha" "origin/${DEFAULT_BRANCH}"`,
+	} {
+		requireWorkflowCommand(t, resolve, command)
+	}
 }
 
 func TestConsoleVerificationRunsOnlyOnManualDispatch(t *testing.T) {
@@ -160,15 +167,23 @@ func TestCIGateRejectsFailedOrSkippedVerification(t *testing.T) {
 	}
 }
 
-func TestReusableVerificationChecksOutSelectedSource(t *testing.T) {
+func TestReusableVerificationChecksOutEventSource(t *testing.T) {
 	for _, name := range []string{"verification.yml", "integration.yml", "govulncheck.yml"} {
 		workflow := readReleaseWorkflow(t, name)
+		checkouts := 0
 		for id, job := range workflow.Jobs {
 			for _, step := range job.Steps {
-				if strings.HasPrefix(step.Uses, "actions/checkout@") && !strings.Contains(step.With["ref"], "inputs.source_ref") {
-					t.Fatalf("%s job %s does not check out the selected source", name, id)
+				if !strings.HasPrefix(step.Uses, "actions/checkout@") {
+					continue
+				}
+				checkouts++
+				if step.With["ref"] != "${{ github.sha }}" || step.With["persist-credentials"] != "false" || step.If != "" || step.ContinueOnError {
+					t.Fatalf("%s job %s must check out the event source and disable credential persistence", name, id)
 				}
 			}
+		}
+		if checkouts == 0 {
+			t.Fatalf("%s has no checkout of the event source", name)
 		}
 	}
 }

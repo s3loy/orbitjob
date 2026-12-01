@@ -3,9 +3,6 @@ name: Release verification
 on:
   workflow_call:
     inputs:
-      source_ref:
-        required: true
-        type: string
       verify_documentation:
         default: true
         type: boolean
@@ -27,14 +24,12 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Confirm source commit
-        env:
-          SOURCE_REF: ${{ inputs.source_ref }}
-        run: test "$(git rev-parse HEAD)" = "$SOURCE_REF"
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -65,13 +60,9 @@ jobs:
 
   postgres:
     uses: ./.github/workflows/integration.yml
-    with:
-      source_ref: ${{ inputs.source_ref }}
 
   vulnerabilities:
     uses: ./.github/workflows/govulncheck.yml
-    with:
-      source_ref: ${{ inputs.source_ref }}
 
   documentation:
     if: inputs.verify_documentation
@@ -79,7 +70,6 @@ jobs:
     permissions:
       contents: read
     with:
-      source_ref: ${{ inputs.source_ref }}
       include_benchmark_history: ${{ inputs.include_benchmark_history }}
 
   installation:
@@ -119,9 +109,12 @@ jobs:
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Confirm source commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Isolate Kubernetes configuration
         run: echo "KUBECONFIG=$RUNNER_TEMP/orbitjob-release-kubeconfig" >> "$GITHUB_ENV"

@@ -3,9 +3,6 @@ name: Documentation verification
 on:
   workflow_call:
     inputs:
-      source_ref:
-        required: true
-        type: string
       include_benchmark_history:
         default: false
         type: boolean
@@ -24,19 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Confirm source commit
-        env:
-          SOURCE_REF: ${{ inputs.source_ref }}
-        shell: bash
-        run: |
-          if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "source_ref must be a full commit SHA" >&2
-            exit 1
-          fi
-          test "$(git rev-parse HEAD)" = "$SOURCE_REF"
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -70,7 +59,7 @@ jobs:
       - name: Build and check complete documentation
         env:
           BENCHMARK_ARCHIVE: ${{ steps.history.outputs.archive }}
-          ORBITJOB_DOCS_SOURCE_SHA: ${{ inputs.source_ref }}
+          ORBITJOB_DOCS_SOURCE_SHA: ${{ github.sha }}
         run: npm --prefix site run build
 
       - name: Install browser for usability checks

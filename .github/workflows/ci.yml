@@ -13,8 +13,6 @@ jobs:
   documentation:
     name: Documentation
     uses: ./.github/workflows/docs-verification.yml
-    with:
-      source_ref: ${{ github.sha }}
 
   test:
     name: Test
