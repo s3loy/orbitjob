@@ -8,7 +8,7 @@ import (
 
 // budgetLister lists historical budgets.
 type budgetLister interface {
-	ListHistory(ctx context.Context, tenantID string, sloID int64, limit, offset int) ([]slo.Budget, int64, error)
+	ListHistory(ctx context.Context, tenantID, resourceGroupID string, sloID int64, limit, offset int, budgetID *int64) ([]slo.Budget, int64, error)
 }
 
 // ListBudgetHistoryUseCase handles budget history listing.
@@ -23,21 +23,26 @@ func NewListBudgetHistoryUseCase(repo budgetLister) *ListBudgetHistoryUseCase {
 
 // ListInput contains the parameters for listing.
 type ListInput struct {
-	TenantID string
-	SLOID    int64
-	Limit    int
-	Offset   int
+	TenantID        string
+	ResourceGroupID string
+	SLOID           int64
+	BudgetID        *int64
+	Limit           int
+	Offset          int
 }
 
 // ListItem is a single item in the list.
 type ListItem struct {
-	WindowStart     string  `json:"window_start"`
-	WindowEnd       string  `json:"window_end"`
-	BudgetTotal     float64 `json:"budget_total"`
-	BudgetConsumed  float64 `json:"budget_consumed"`
-	BudgetRemaining float64 `json:"budget_remaining"`
-	BurnRate        float64 `json:"burn_rate"`
-	Status          string  `json:"status"`
+	ID               int64   `json:"id,omitempty"`
+	WindowStart      string  `json:"window_start"`
+	WindowEnd        string  `json:"window_end"`
+	BudgetTotal      float64 `json:"budget_total"`
+	BudgetConsumed   float64 `json:"budget_consumed"`
+	BudgetRemaining  float64 `json:"budget_remaining"`
+	BurnRate         float64 `json:"burn_rate"`
+	Status           string  `json:"status"`
+	EvaluatedAt      string  `json:"evaluated_at,omitempty"`
+	EvaluationReason string  `json:"evaluation_reason,omitempty"`
 }
 
 // ListResult is the output of listing budgets.
@@ -57,7 +62,7 @@ func (uc *ListBudgetHistoryUseCase) List(ctx context.Context, in ListInput) (Lis
 		in.Limit = 100
 	}
 
-	budgets, total, err := uc.repo.ListHistory(ctx, in.TenantID, in.SLOID, in.Limit, in.Offset)
+	budgets, total, err := uc.repo.ListHistory(ctx, in.TenantID, in.ResourceGroupID, in.SLOID, in.Limit, in.Offset, in.BudgetID)
 	if err != nil {
 		return ListResult{}, err
 	}
@@ -65,13 +70,16 @@ func (uc *ListBudgetHistoryUseCase) List(ctx context.Context, in ListInput) (Lis
 	items := make([]ListItem, len(budgets))
 	for i, b := range budgets {
 		items[i] = ListItem{
-			WindowStart:     b.WindowStart.Format("2006-01-02T15:04:05Z"),
-			WindowEnd:       b.WindowEnd.Format("2006-01-02T15:04:05Z"),
-			BudgetTotal:     b.BudgetTotal,
-			BudgetConsumed:  b.BudgetConsumed,
-			BudgetRemaining: b.BudgetRemaining,
-			BurnRate:        b.BurnRate,
-			Status:          b.Status,
+			ID:               b.ID,
+			WindowStart:      b.WindowStart.Format("2006-01-02T15:04:05Z"),
+			WindowEnd:        b.WindowEnd.Format("2006-01-02T15:04:05Z"),
+			BudgetTotal:      b.BudgetTotal,
+			BudgetConsumed:   b.BudgetConsumed,
+			BudgetRemaining:  b.BudgetRemaining,
+			BurnRate:         b.BurnRate,
+			Status:           b.Status,
+			EvaluatedAt:      evaluationTime(b.EvaluatedAt),
+			EvaluationReason: b.EvaluationReason,
 		}
 	}
 

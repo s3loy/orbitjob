@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"orbitjob/internal/admin/http/apperror"
+	"orbitjob/internal/core/domain/policy"
 )
 
 func TestAuth_BearerToken_Valid(t *testing.T) {
@@ -49,7 +50,7 @@ func TestAuth_BearerToken_Valid(t *testing.T) {
 	}
 }
 
-func TestAuth_BearerToken_Invalid(t *testing.T) {
+func TestAuth_BearerToken_DatabaseUnavailable(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock.New: %v", err)
@@ -70,11 +71,53 @@ func TestAuth_BearerToken_Invalid(t *testing.T) {
 
 	auth.Middleware()(c)
 
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401, got %d", w.Code)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d", w.Code)
 	}
 	if !c.IsAborted() {
 		t.Fatal("expected request to be aborted")
+	}
+}
+
+type unavailableDocuments struct{}
+
+func (unavailableDocuments) EffectiveDocuments(context.Context, string, string) ([]policy.Document, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func TestAuth_RunRead_PermissionsUnavailable(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	key := "otj_a1b2c3d4e5f6g7h8"
+	hash, err := bcrypt.GenerateFromPassword([]byte(key), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("hash test key: %v", err)
+	}
+	mock.ExpectQuery("SELECT id, tenant_id, kind, resource_group_id, boundary_policy_id, key_hash, revoked, expired").
+		WithArgs("otj_a1b2c3d4").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "kind", "resource_group_id", "boundary_policy_id", "key_hash", "revoked", "expired"}).
+			AddRow("ak_001", "tenant-42", "tenant", nil, nil, string(hash), nil, nil))
+
+	auth := NewAuth(db)
+	auth.Documents = unavailableDocuments{}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/instances/15", nil)
+	c.Request.Header.Set("Authorization", "Bearer "+key)
+	auth.Middleware()(c)
+
+	if w.Code != http.StatusServiceUnavailable || !c.IsAborted() {
+		t.Fatalf("expected an aborted 503 request, got status %d and aborted=%t", w.Code, c.IsAborted())
+	}
+	if got := w.Header().Get("Retry-After"); got != "1" {
+		t.Errorf("Retry-After = %q, want 1", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 

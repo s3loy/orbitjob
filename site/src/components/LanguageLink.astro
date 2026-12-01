@@ -1,0 +1,51 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+import { uiLocale } from '../i18n';
+
+const { zh, counterpart } = uiLocale(Astro.url.pathname);
+const targetLang = zh ? 'en' : 'zh-CN';
+---
+
+<a href={counterpart} lang={targetLang} hreflang={targetLang}>
+  <Icon name="translate" size=".875rem" />
+  {zh ? 'English' : '简体中文'}
+</a>
+<script is:inline>
+  {
+    // The rendered link works before any modules load. Carry URL state when scripts can run.
+    const link = document.currentScript.previousElementSibling;
+    const update = () => {
+      const target = new URL(link.href);
+      target.search = window.location.search;
+      target.hash = window.location.hash;
+      link.href = target.href;
+    };
+    update();
+    link.addEventListener('click', update);
+    window.addEventListener('hashchange', update);
+    window.addEventListener('popstate', update);
+  }
+</script>
+
+<style>
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    min-block-size: 2.75rem;
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+    white-space: nowrap;
+    text-decoration: none;
+  }
+
+  a:is(:hover, :focus-visible) {
+    color: var(--sl-color-white);
+    text-decoration: underline;
+  }
+
+  a:focus-visible {
+    outline: 2px solid var(--sl-color-accent);
+    outline-offset: 3px;
+  }
+</style>

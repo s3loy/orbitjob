@@ -12,15 +12,15 @@ import (
 )
 
 // testAuditEvent is the record a mutation writes alongside the change. Every
-// write path carries one, so the fixtures name it once rather than repeating
-// the fields at each call site.
-func testAuditEvent() audit.Event {
+// fixture requires the actual actor, tenant, operation and subject at each
+// call site so a generic event cannot conceal incorrect audit attribution.
+func testAuditEvent(tenantID, actorID, eventType, resourceType, resourceID string) audit.Event {
 	return audit.Event{
-		TenantID:     "tenant-a",
-		ActorID:      "caller-key",
-		EventType:    audit.EventCreate,
-		ResourceType: audit.ResourcePolicy,
-		ResourceID:   "p1",
+		TenantID:     tenantID,
+		ActorID:      actorID,
+		EventType:    eventType,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
 	}
 }
 
@@ -46,8 +46,8 @@ func uniqueViolation() error {
 
 // foreignKeyViolation is what PostgreSQL returns when a referenced row is
 // still in use.
-func foreignKeyViolation() error {
-	return &pq.Error{Code: "23503", Message: "update or delete violates foreign key constraint"}
+func foreignKeyViolation(constraint string) error {
+	return &pq.Error{Code: "23503", Constraint: constraint}
 }
 
 func assertConflict(t *testing.T, err error, resourceName, field string) {

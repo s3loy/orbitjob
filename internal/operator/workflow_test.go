@@ -10,6 +10,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	v1alpha1 "orbitjob/api/kubernetes/workloads/v1alpha1"
 	"orbitjob/internal/core/domain/revision"
@@ -37,6 +39,11 @@ type workflowPhaseWrite struct {
 	runID int64
 	phase workflow.Phase
 	keys  []string
+}
+
+func (f *fakeWorkflowRuns) BindResource(_ context.Context, _ string, _ int64, uid string) error {
+	f.stored.ResourceUID = uid
+	return nil
 }
 
 func (f *fakeWorkflowRuns) CreateRunForTenant(_ context.Context, _ string, run workflow.Run) (workflow.Run, bool, error) {
@@ -153,7 +160,10 @@ func (f *fakeWorkflowPublisher) Publish(_ context.Context, run v1alpha1.JobRun) 
 	return nil
 }
 
-func (f *fakeWorkflowPublisher) RequestCancel(_ context.Context, _, name string) error {
+func (f *fakeWorkflowPublisher) RequestCancel(_ context.Context, _, name string, ids ...v1alpha1.RunIdentity) error {
+	if len(ids) > 0 {
+		name = v1alpha1.RunObjectName(name, ids[0].OccurrenceKey)
+	}
 	if f.err != nil {
 		return f.err
 	}
@@ -174,7 +184,7 @@ func workflowRunObject(t *testing.T, mutate func(*v1alpha1.WorkflowRun)) unstruc
 			WorkflowRef:        v1alpha1.ObjectReference{Name: "nightly-pipeline", UID: "wf-uid-1"},
 			DefinitionRevision: 5,
 			Trigger:            v1alpha1.Manual,
-			Actor:              "principal-key-1",
+			Actor:              executionActorKeyID,
 			OccurrenceKey:      "wocc-1",
 		},
 	}
@@ -227,7 +237,7 @@ func newWorkflowRuntime(t *testing.T, revisions *fakeWorkflowRevisions, runs *fa
 		Dynamic:   fakeDynamic(t, objs...),
 		Revisions: revisions,
 		Workflows: runs,
-		Tenants:   NamespaceTenantResolver{Tenants: map[string]string{"finance": "tenant-a"}},
+		Tenants:   NamespaceTenantResolver{Tenants: map[string]string{"finance": executionTenant}},
 		Now:       func() time.Time { return time.Unix(1700000000, 0).UTC() },
 	}
 }
@@ -252,7 +262,7 @@ func TestReconcileWorkflowRunMaterializesLedgerRow(t *testing.T) {
 	}
 	created := runs.created[0]
 	if created.SourceUID != "wf-uid-1" || created.OccurrenceKey != "wocc-1" ||
-		created.RevisionID != 5 || created.Trigger != "Manual" || created.Actor != "principal-key-1" ||
+		created.RevisionID != 5 || created.Trigger != "Manual" || created.Actor != executionActorKeyID ||
 		created.Phase != workflow.PhasePending {
 		t.Fatalf("created run = %+v, want the CR's declared identity at Pending", created)
 	}
@@ -265,8 +275,8 @@ func TestReconcileWorkflowRunIsIdempotentOnRedelivery(t *testing.T) {
 	spec := workflowSpecJSON(t, twoTaskSpec())
 	revs := &fakeWorkflowRevisions{byID: map[int64]revision.Revision{5: workflowRevision(t, 5, spec)}}
 	stored := workflow.Run{
-		ID: 42, TenantID: "tenant-a", SourceUID: "wf-uid-1", RevisionID: 5,
-		OccurrenceKey: "wocc-1", Trigger: "Manual", Actor: "principal-key-1",
+		ID: 42, TenantID: executionTenant, SourceUID: "wf-uid-1", RevisionID: 5,
+		OccurrenceKey: "wocc-1", Trigger: "Manual", Actor: executionActorKeyID,
 		Phase: workflow.PhaseRunning, CreatedAt: time.Unix(1699999000, 0).UTC(),
 	}
 	runs := &fakeWorkflowRuns{stored: stored, found: true}
@@ -395,7 +405,7 @@ func TestReconcileWorkflowRunProjectsStepStatus(t *testing.T) {
 	rt := newWorkflowRuntime(t, revs, runs)
 
 	obj := workflowRunObject(t, nil)
-	status, err := rt.workflowStatus(context.Background(), "tenant-a", runs.stored)
+	status, err := rt.workflowStatus(context.Background(), executionTenant, runs.stored, revs.byID[5])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,4 +419,69 @@ func TestReconcileWorkflowRunProjectsStepStatus(t *testing.T) {
 		t.Fatalf("load step = %+v, want neither a step nor a decision yet", status.Steps[1])
 	}
 	_ = obj
+}
+
+type countingWorkflowRevisions struct {
+	*fakeWorkflowRevisions
+	reads int
+}
+
+func (r *countingWorkflowRevisions) RevisionByID(ctx context.Context, tenant string, id int64) (revision.Revision, error) {
+	r.reads++
+	return r.fakeWorkflowRevisions.RevisionByID(ctx, tenant, id)
+}
+
+func TestWorkflowStatusProjectionPatchesOnlyChanges(t *testing.T) {
+	spec := workflowSpecJSON(t, twoTaskSpec())
+	rev := workflowRevision(t, 5, spec)
+	obj := workflowRunObject(t, func(run *v1alpha1.WorkflowRun) {
+		run.Name = v1alpha1.RunObjectName(rev.Identity.Name, run.Spec.OccurrenceKey)
+		run.ResourceVersion = "31"
+		run.Status.Conditions = []v1alpha1.Condition{{Type: "OtherController", Status: "True"}}
+	})
+	run := workflow.Run{
+		ID: 42, SourceUID: rev.Identity.SourceUID, RevisionID: rev.ID, OccurrenceKey: "wocc-1",
+		ResourceUID: string(obj.GetUID()), Trigger: "Manual", Phase: workflow.PhaseRunning,
+		CreatedAt: time.Unix(1000, 0).UTC(),
+	}
+	step := workflow.StepRun{
+		OccurrenceKey: workflow.StepOccurrenceKey(run.SourceUID, run.OccurrenceKey, "extract"),
+		Phase:         "Running", Attempt: 1,
+	}
+	revs := &fakeWorkflowRevisions{byID: map[int64]revision.Revision{rev.ID: rev}}
+	rt := newWorkflowRuntime(t, revs, &fakeWorkflowRuns{steps: []workflow.StepRun{step}}, &obj)
+	counter := &countingWorkflowRevisions{fakeWorkflowRevisions: revs}
+	rt.Revisions = counter
+	client := rt.Dynamic.(*dynamicfake.FakeDynamicClient)
+	for range 2 {
+		if err := rt.PatchWorkflowStatusByName(t.Context(), executionTenant, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if counter.reads != 2 {
+		t.Fatalf("two projections used %d revision reads, want two", counter.reads)
+	}
+	var patches []k8stesting.PatchAction
+	for _, action := range client.Actions() {
+		if action.Matches("patch", workflowRunGVR.Resource) {
+			patches = append(patches, action.(k8stesting.PatchAction))
+		}
+	}
+	if len(patches) != 1 || patches[0].GetSubresource() != "status" {
+		t.Fatalf("two identical projections made unexpected patches: %v", patches)
+	}
+	var payload struct {
+		Metadata metav1.ObjectMeta          `json:"metadata"`
+		Status   v1alpha1.WorkflowRunStatus `json:"status"`
+	}
+	if err := json.Unmarshal(patches[0].GetPatch(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Metadata.UID != obj.GetUID() || payload.Metadata.ResourceVersion != obj.GetResourceVersion() {
+		t.Fatalf("status mutation lacks observed identity and version: %+v", payload.Metadata)
+	}
+	status := payload.Status
+	if len(status.Conditions) != 2 || status.Conditions[0].Type != "OtherController" || len(status.Steps) != 2 || status.Steps[0].Attempt != 1 {
+		t.Fatalf("projected workflow status lost conditions or step details: %+v", status)
+	}
 }

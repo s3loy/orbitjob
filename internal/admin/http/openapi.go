@@ -1,6 +1,7 @@
 package http
 
 import (
+	"encoding/json"
 	"fmt"
 	stdhttp "net/http"
 	"reflect"
@@ -29,7 +30,9 @@ import (
 	tenantcommand "orbitjob/internal/admin/app/tenant/command"
 	tenantquery "orbitjob/internal/admin/app/tenant/query"
 	"orbitjob/internal/admin/http/apperror"
+	"orbitjob/internal/admin/http/middleware"
 	"orbitjob/internal/core/domain/policy"
+	"orbitjob/internal/logarchive"
 )
 
 const adminAPIPrefix = "/api/v1"
@@ -45,10 +48,11 @@ type routeDefinition struct {
 	permission string
 	// resource resolves the ARN the request targets. Required whenever
 	// permission is set.
-	resource func(*gin.Context) (policy.ARN, error)
-	enabled  func(*Handler) bool
-	register func(gin.IRouter, *Handler)
-	spec     operationDefinition
+	resource           func(*gin.Context) (policy.ARN, error)
+	resourceForHandler func(*Handler) middleware.ResourceResolver
+	enabled            func(*Handler) bool
+	register           func(gin.IRouter, *Handler)
+	spec               operationDefinition
 }
 
 type operationDefinition struct {
@@ -68,6 +72,7 @@ type responseDefinition struct {
 	model       any
 	contentType string
 	headers     map[string]Header
+	example     any
 }
 
 type OpenAPIDocument struct {
@@ -84,24 +89,36 @@ type OpenAPIInfo struct {
 }
 
 type OpenAPIComponents struct {
-	Schemas map[string]Schema `json:"schemas,omitempty"`
+	Schemas         map[string]Schema         `json:"schemas,omitempty"`
+	SecuritySchemes map[string]SecurityScheme `json:"securitySchemes,omitempty"`
+}
+
+type SecurityScheme struct {
+	In          string `json:"in,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Type        string `json:"type"`
+	Scheme      string `json:"scheme,omitempty"`
+	Description string `json:"description"`
 }
 
 type PathItem struct {
 	Get    *Operation `json:"get,omitempty"`
 	Post   *Operation `json:"post,omitempty"`
+	Patch  *Operation `json:"patch,omitempty"`
 	Put    *Operation `json:"put,omitempty"`
 	Delete *Operation `json:"delete,omitempty"`
 }
 
 type Operation struct {
-	OperationID string              `json:"operationId,omitempty"`
-	Summary     string              `json:"summary,omitempty"`
-	Description string              `json:"description,omitempty"`
-	Tags        []string            `json:"tags,omitempty"`
-	Parameters  []Parameter         `json:"parameters,omitempty"`
-	RequestBody *RequestBody        `json:"requestBody,omitempty"`
-	Responses   map[string]Response `json:"responses"`
+	OperationID string                `json:"operationId,omitempty"`
+	Summary     string                `json:"summary,omitempty"`
+	Description string                `json:"description,omitempty"`
+	Tags        []string              `json:"tags,omitempty"`
+	Parameters  []Parameter           `json:"parameters,omitempty"`
+	RequestBody *RequestBody          `json:"requestBody,omitempty"`
+	Responses   map[string]Response   `json:"responses"`
+	Security    []map[string][]string `json:"security,omitempty"`
+	Permission  string                `json:"x-orbitjob-permission,omitempty"`
 }
 
 type Parameter struct {
@@ -128,7 +145,8 @@ type Header struct {
 }
 
 type MediaType struct {
-	Schema Schema `json:"schema"`
+	Schema  Schema `json:"schema"`
+	Example any    `json:"example,omitempty"`
 }
 
 type Schema struct {
@@ -147,6 +165,8 @@ type Schema struct {
 	Maximum              *float64          `json:"maximum,omitempty"`
 	MinLength            *int              `json:"minLength,omitempty"`
 	MaxLength            *int              `json:"maxLength,omitempty"`
+	MinItems             *int              `json:"minItems,omitempty"`
+	MaxItems             *int              `json:"maxItems,omitempty"`
 }
 
 type schemaMode string
@@ -158,7 +178,7 @@ const (
 
 type schemaRegistry struct {
 	components map[string]Schema
-	seen       map[reflect.Type]string
+	seen       map[schemaIdentity]string
 	// owners maps a component name to the Go type that claimed it. Distinct
 	// types routinely share a bare name -- job/query.GetItem, run/query.GetItem
 	// and sloalert/query.GetItem are three different shapes all called GetItem --
@@ -167,12 +187,24 @@ type schemaRegistry struct {
 	owners map[string]reflect.Type
 }
 
+// One Go DTO can occur in both directions: omitted request values may acquire
+// defaults, while response fields without omitempty always appear on the wire.
+// Request validation must never become a constraint on stored response data.
+type schemaIdentity struct {
+	typeOf reflect.Type
+	mode   schemaMode
+}
+
 type traceIDHeaderRequest struct {
 	TraceID string `header:"X-Trace-ID" binding:"omitempty,max=128"`
 }
 
 type idempotencyKeyHeaderRequest struct {
 	IdempotencyKey string `header:"X-OrbitJob-Idempotency-Key" binding:"omitempty,max=128"`
+}
+
+type jobTriggerLookupKeyHeader struct {
+	IdempotencyKey string `header:"X-OrbitJob-Idempotency-Key" binding:"required,max=128"`
 }
 
 type healthzResponse struct {
@@ -244,6 +276,7 @@ func adminAPIRoutes() []routeDefinition {
 	}
 
 	routes := []routeDefinition{
+		{method: stdhttp.MethodGet, path: "/identity", register: func(r gin.IRouter, h *Handler) { r.GET("/identity", h.GetIdentity) }, spec: operationDefinition{id: "getIdentity", summary: "Read authenticated identity and exact target capabilities", tags: []string{"Identity"}, parameterModels: []any{IdentityRequest{}}, responses: []responseDefinition{{statusCode: stdhttp.StatusOK, description: "Authenticated identity", model: IdentityResponse{}}}}},
 		{
 			method:     stdhttp.MethodGet,
 			path:       "/jobs",
@@ -258,7 +291,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "listJobs",
 				summary:         "List job definitions",
-				description:     "List the active revision of every job definition in the tenant. A definition is a ScheduledJob custom resource, declared outside this API; there is no create route. limit defaults to 50 when omitted.",
+				description:     "List active ScheduledJob projections in the tenant (source_kind=kubernetes). Function, Workflow and Check projections use their dedicated APIs. Search is a case-insensitive literal substring of name or namespace; namespace and source_uid are exact predicates. Use schedule=with for definitions with a configured schedule, including suspended definitions, and schedule=without for definitions without a schedule. Kind isolation and all filters apply before pagination. ScheduledJob authoring uses the separate typed definition apply routes. limit defaults to 50 when omitted.",
 				tags:            []string{"Jobs"},
 				parameterModels: []any{ListJobsRequest{}},
 				responses: []responseDefinition{
@@ -271,8 +304,8 @@ func adminAPIRoutes() []routeDefinition {
 		{
 			method:     stdhttp.MethodGet,
 			path:       "/jobs/:id",
-			permission: "job:Get",
-			resource:   tenantScoped("job"),
+			permission: readJobAction,
+			resource:   tenantScopedNumeric("job", "id"),
 			enabled: func(h *Handler) bool {
 				return h != nil && h.getJobUC != nil
 			},
@@ -282,7 +315,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "getJob",
 				summary:         "Get one job definition",
-				description:     "Get the active revision of one definition by revision id. The revision is immutable: a later edit makes a new revision active.",
+				description:     "Get the active ScheduledJob revision by revision id. Function, Workflow, Check and inactive revisions return not found. The revision is immutable: a later edit makes a new revision active. Set schedule_preview=true to include upcoming UTC calendar times when the saved schedule supports them. Calendar times do not predict admission or execution.",
 				tags:            []string{"Jobs"},
 				parameterModels: []any{GetJobRequest{}},
 				responses: []responseDefinition{
@@ -294,24 +327,43 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
+			method:     stdhttp.MethodGet,
+			path:       "/jobs/:id/trigger",
+			permission: "job:Trigger",
+			resource:   tenantScopedNumeric("job", "id"),
+			enabled:    func(h *Handler) bool { return h != nil && h.triggerLookupUC != nil },
+			register:   func(r gin.IRouter, h *Handler) { r.GET("/jobs/:id/trigger", h.GetJobTrigger) },
+			spec: operationDefinition{
+				id:              "getJobTrigger",
+				summary:         "Recover a retained manual trigger identity",
+				description:     "Read the retained ledger identity using the original Job revision id, source_uid, tenant and X-OrbitJob-Idempotency-Key. Use the same authenticated principal and an ungrouped credential. The exact match can identify an inactive revision. A 404 leaves the request unconfirmed, including before the ledger stores it or after the evidence is pruned. This request never publishes work. Use instance:List to read the execution outcome with the returned identity.",
+				tags:            []string{"Jobs"},
+				parameterModels: []any{jobIDURI{}, jobTriggerLookupQuery{}, jobTriggerLookupKeyHeader{}},
+				responses: []responseDefinition{
+					{statusCode: stdhttp.StatusOK, description: "Retained trigger identity", model: jobcommand.TriggerLookupResult{}},
+					{statusCode: stdhttp.StatusNotFound, description: "Matching retained trigger unconfirmed", model: errorModel},
+				},
+			},
+		},
+		{
 			method:     stdhttp.MethodPost,
 			path:       "/jobs/:id/trigger",
 			permission: "job:Trigger",
-			resource:   tenantScoped("job"),
+			resource:   tenantScopedNumeric("job", "id"),
 			enabled:    func(h *Handler) bool { return h != nil && h.triggerJobUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.POST("/jobs/:id/trigger", h.TriggerJob) },
 			spec: operationDefinition{
 				id:              "triggerJob",
 				summary:         "Trigger a manual run",
-				description:     "Publish a JobRun custom resource for a manual execution. The operator writes the run row together with its audit trail and records the calling credential as the run's actor, so \"who triggered it\" is answerable after the fact. Use the X-OrbitJob-Idempotency-Key header to prevent duplicate triggers.",
+				description:     "Publish a JobRun for the selected active job revision. The receipt identifies the requested resource. The Operator records the authenticated actor when it admits the Run into the ledger. To find the ledger ID, list runs with the job's source_uid and the receipt's occurrence_key. Use an ungrouped credential.",
 				tags:            []string{"Jobs"},
 				parameterModels: []any{jobIDURI{}, idempotencyKeyHeaderRequest{}},
 				responses: []responseDefinition{
-					{statusCode: stdhttp.StatusCreated, description: "Created run", model: jobcommand.TriggerResult{}},
-					{statusCode: stdhttp.StatusOK, description: "Existing run returned for idempotent trigger", model: jobcommand.TriggerResult{}},
+					{statusCode: stdhttp.StatusCreated, description: "JobRun created", model: jobcommand.TriggerResult{}, example: jobTriggerReceiptExample()},
+					{statusCode: stdhttp.StatusOK, description: "Existing JobRun reconciled", model: jobcommand.TriggerResult{}},
 					{statusCode: stdhttp.StatusBadRequest, description: "Invalid request", model: errorModel},
 					{statusCode: stdhttp.StatusNotFound, description: "Job not found", model: errorModel},
-					{statusCode: stdhttp.StatusConflict, description: "Definition is suspended", model: errorModel},
+					{statusCode: stdhttp.StatusConflict, description: "Definition suspended or trigger identity conflicts", model: errorModel},
 					{statusCode: stdhttp.StatusInternalServerError, description: "Internal error", model: errorModel},
 				},
 			},
@@ -326,7 +378,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "listInstances",
 				summary:         "List runs",
-				description:     "List runs from the control-plane ledger, newest first. Each entry carries the run's phase, its attempt count against max_attempts, and the actor that triggered it. Optionally filter by phase.",
+				description:     "List runs from the control-plane ledger, newest first. Each entry carries the run's phase, its attempt count against max_attempts, and the actor that triggered it. Optionally filter by phase, recorded trigger, exact source_uid, exact occurrence_key, inclusive created_from or exclusive created_before (RFC3339, ledger created_at). Both identity filters together identify one accepted trigger; an empty list can mean the operator has not projected its run yet. source_name, source_namespace and source_kind come from the exact pinned revision joined on revision ID, tenant and source UID, including inactive revisions. They are null when that mapping is unavailable or inconsistent; current definitions never substitute for historical metadata.",
 				tags:            []string{"Instances"},
 				parameterModels: []any{ListInstancesRequest{}},
 				responses: []responseDefinition{
@@ -338,19 +390,39 @@ func adminAPIRoutes() []routeDefinition {
 		},
 		{
 			method:     stdhttp.MethodGet,
-			path:       "/instances/:run_id",
-			permission: "instance:Get",
+			path:       "/instances/summary",
+			permission: "instance:List",
 			resource:   tenantScoped("instance"),
+			enabled: func(h *Handler) bool {
+				if h == nil {
+					return false
+				}
+				_, ok := h.listInstancesUC.(summarizeInstancesUseCase)
+				return ok
+			},
+			register: func(r gin.IRouter, h *Handler) { r.GET("/instances/summary", h.SummarizeInstances) },
+			spec: operationDefinition{
+				id: "summarizeInstances", summary: "Summarize matching runs",
+				description: "Count the entire matching ledger, with the same tenant, phase, trigger, source_uid, occurrence_key and inclusive created_from/exclusive created_before filters as listInstances. Requires an ungrouped key. Returns total and counts by actual stored phase; no fixed time window or pagination applies.",
+				tags:        []string{"Instances"}, parameterModels: []any{SummarizeInstancesRequest{}},
+				responses: []responseDefinition{{statusCode: stdhttp.StatusOK, description: "Matching run counts", model: runquery.Summary{}}, {statusCode: stdhttp.StatusBadRequest, description: "Invalid request", model: errorModel}, {statusCode: stdhttp.StatusInternalServerError, description: "Internal error", model: errorModel}},
+			},
+		},
+		{
+			method:     stdhttp.MethodGet,
+			path:       "/instances/:run_id",
+			permission: readInstanceAction,
+			resource:   tenantScopedNumeric("instance", "run_id"),
 			enabled:    func(h *Handler) bool { return h != nil && h.getInstanceUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/instances/:run_id", h.GetInstance) },
 			spec: operationDefinition{
 				id:              "getInstance",
 				summary:         "Get one run",
-				description:     "Get one run from the ledger by run id, with its full attempt trail in the same response. Answers \"did it run, how many times, and who triggered it\": the body carries phase, attempt, max_attempts and actor.",
+				description:     "Read a Run and its full Attempt trail by ledger ID. Use the id returned by the run list. The phase reports the Run's current state. Succeeded, Failed and Canceled are terminal. Use an ungrouped credential. A recorded parent Workflow reference requires independent workflow:Get on its pinned Workflow revision. A recorded Check result reference requires independent checkrun:Get on that result. Set recorded_job=true to include the retained ScheduledJob definition if job:Get allows reading the Run's pinned revision.",
 				tags:            []string{"Instances"},
-				parameterModels: []any{instanceRunIDURI{}},
+				parameterModels: []any{instanceRunIDURI{}, getInstanceQuery{}},
 				responses: []responseDefinition{
-					{statusCode: stdhttp.StatusOK, description: "Run detail", model: runquery.GetItem{}},
+					{statusCode: stdhttp.StatusOK, description: "Run detail", model: RunGetItem{}},
 					{statusCode: stdhttp.StatusBadRequest, description: "Invalid request", model: errorModel},
 					{statusCode: stdhttp.StatusNotFound, description: "Run not found", model: errorModel},
 					{statusCode: stdhttp.StatusInternalServerError, description: "Internal error", model: errorModel},
@@ -361,13 +433,13 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodPost,
 			path:       "/instances/:run_id/cancel",
 			permission: "instance:Cancel",
-			resource:   tenantScoped("instance"),
+			resource:   tenantScopedNumeric("instance", "run_id"),
 			enabled:    func(h *Handler) bool { return h != nil && h.cancelRunUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.POST("/instances/:run_id/cancel", h.CancelInstance) },
 			spec: operationDefinition{
 				id:              "cancelInstance",
 				summary:         "Request a run cancel",
-				description:     "Request a stop for one run by patching spec.cancelRequested on its JobRun custom resource. The request carries no body. The run reaches the Canceled phase only once the operator has observed its Kubernetes Job gone; the response carries the phase observed at request time. Canceling a run that already finished succeeds and reports the terminal phase.",
+				description:     "Request a stop for one run by patching spec.cancelRequested on its JobRun custom resource. The request carries no body. The operator can cancel a Prepared attempt before dispatch when the locked dispatch record proves no send was authorized. If execution may have started, Canceled requires trusted termination evidence for the owned attempt and confirmation that the original owned Kubernetes Job no longer exists; retained evidence also requires completed release. Missing or uncertain evidence keeps cancellation unresolved. The response carries the phase observed at request time. Canceling a run that already finished succeeds and reports the terminal phase.",
 				tags:            []string{"Instances"},
 				parameterModels: []any{instanceRunIDURI{}},
 				responses: []responseDefinition{
@@ -383,7 +455,7 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodGet,
 			path:       "/instances/:run_id/attempts",
 			permission: "instance:Get",
-			resource:   tenantScoped("instance"),
+			resource:   tenantScopedNumeric("instance", "run_id"),
 			enabled:    func(h *Handler) bool { return h != nil && h.listAttemptsUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/instances/:run_id/attempts", h.ListAttempts) },
 			spec: operationDefinition{
@@ -426,13 +498,13 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodGet,
 			path:       "/checks",
 			permission: "check:List",
-			resource:   tenantScoped("check"),
+			resource:   checkCollectionResource,
 			enabled:    func(h *Handler) bool { return h != nil && h.listChecksUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/checks", h.ListChecks) },
 			spec: operationDefinition{
 				id:              "listChecks",
 				summary:         "List checks",
-				description:     "List inspection checks for one tenant.",
+				description:     "List inspection checks within the authenticated tenant and credential scope. Supply resource_group_id to restrict the list to one resource group. The caller must be authorized for the entire requested group collection, and a group-bound credential can only select its assigned group. Success confirms an explicitly requested group in the resource_group_id response field. Group, search and status filters apply before pagination. Search is a case-insensitive literal substring of name or description, trimmed and bounded to 128 characters. Percent and underscore are literal characters.",
 				tags:            []string{"Checks"},
 				parameterModels: []any{ListChecksRequest{}},
 				responses: []responseDefinition{
@@ -443,12 +515,12 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodGet,
-			path:       "/checks/:id",
-			permission: "check:Get",
-			resource:   tenantScoped("check"),
-			enabled:    func(h *Handler) bool { return h != nil && h.getCheckUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.GET("/checks/:id", h.GetCheck) },
+			method:             stdhttp.MethodGet,
+			path:               "/checks/:id",
+			permission:         "check:Get",
+			resourceForHandler: evidenceResource("check"),
+			enabled:            func(h *Handler) bool { return h != nil && h.getCheckUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.GET("/checks/:id", h.GetCheck) },
 			spec: operationDefinition{
 				id:              "getCheck",
 				summary:         "Get one check",
@@ -464,12 +536,12 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodPost,
-			path:       "/checks/:id/pause",
-			permission: "check:Pause",
-			resource:   tenantScoped("check"),
-			enabled:    func(h *Handler) bool { return h != nil && h.pauseCheckUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.POST("/checks/:id/pause", h.PauseCheck) },
+			method:             stdhttp.MethodPost,
+			path:               "/checks/:id/pause",
+			permission:         "check:Pause",
+			resourceForHandler: evidenceResource("check"),
+			enabled:            func(h *Handler) bool { return h != nil && h.pauseCheckUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.POST("/checks/:id/pause", h.PauseCheck) },
 			spec: operationDefinition{
 				id:                  "pauseCheck",
 				summary:             "Pause one check",
@@ -488,12 +560,12 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodPost,
-			path:       "/checks/:id/resume",
-			permission: "check:Resume",
-			resource:   tenantScoped("check"),
-			enabled:    func(h *Handler) bool { return h != nil && h.resumeCheckUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.POST("/checks/:id/resume", h.ResumeCheck) },
+			method:             stdhttp.MethodPost,
+			path:               "/checks/:id/resume",
+			permission:         "check:Resume",
+			resourceForHandler: evidenceResource("check"),
+			enabled:            func(h *Handler) bool { return h != nil && h.resumeCheckUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.POST("/checks/:id/resume", h.ResumeCheck) },
 			spec: operationDefinition{
 				id:                  "resumeCheck",
 				summary:             "Resume one check",
@@ -512,12 +584,12 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodDelete,
-			path:       "/checks/:id",
-			permission: "check:Delete",
-			resource:   tenantScoped("check"),
-			enabled:    func(h *Handler) bool { return h != nil && h.deleteCheckUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.DELETE("/checks/:id", h.DeleteCheck) },
+			method:             stdhttp.MethodDelete,
+			path:               "/checks/:id",
+			permission:         "check:Delete",
+			resourceForHandler: evidenceResource("check"),
+			enabled:            func(h *Handler) bool { return h != nil && h.deleteCheckUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.DELETE("/checks/:id", h.DeleteCheck) },
 			spec: operationDefinition{
 				id:                  "deleteCheck",
 				summary:             "Delete one check",
@@ -539,13 +611,13 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodGet,
 			path:       "/check-runs",
 			permission: "checkrun:List",
-			resource:   tenantScoped("checkrun"),
+			resource:   evidenceCollection("checkrun", "checkrun:List"),
 			enabled:    func(h *Handler) bool { return h != nil && h.listCheckRunsUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/check-runs", h.ListCheckRuns) },
 			spec: operationDefinition{
 				id:              "listCheckRuns",
 				summary:         "List check runs",
-				description:     "List check execution runs for one tenant.",
+				description:     "List check execution runs for one tenant, ordered by created_at DESC then id DESC. Filter by Check, status, and inclusive created_from or exclusive created_before RFC3339 bounds on the result's created_at before pagination. Authorization must cover the whole tenant/group query domain, including explicit Deny and boundaries. If that proof fails or exceeds its budget, the entire request returns 403 without reading items or counts; filters and pagination do not bypass this check.",
 				tags:            []string{"Check Runs"},
 				parameterModels: []any{ListCheckRunsRequest{}},
 				responses: []responseDefinition{
@@ -556,16 +628,16 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodGet,
-			path:       "/check-runs/:id",
-			permission: "checkrun:Get",
-			resource:   tenantScoped("checkrun"),
-			enabled:    func(h *Handler) bool { return h != nil && h.getCheckRunUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.GET("/check-runs/:id", h.GetCheckRun) },
+			method:             stdhttp.MethodGet,
+			path:               "/check-runs/:id",
+			permission:         readCheckResultAction,
+			resourceForHandler: evidenceResource("checkrun"),
+			enabled:            func(h *Handler) bool { return h != nil && h.getCheckRunUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.GET("/check-runs/:id", h.GetCheckRun) },
 			spec: operationDefinition{
 				id:              "getCheckRun",
 				summary:         "Get one check run",
-				description:     "Get one check run by id.",
+				description:     "Get one check run by id. Authorization resolves its stored parent Check's actual resource group, including for ungrouped credentials, so group-specific Deny remains effective. A credential scoped to another group reads this target as not found. A retained, verified HTTP probe revision can supply its planned comparison. The response excludes the probe URL and script. The linked Run ID requires independent instance:Get on the matching retained Run and an ungrouped credential.",
 				tags:            []string{"Check Runs"},
 				parameterModels: []any{GetCheckRunRequest{}},
 				responses: []responseDefinition{
@@ -587,7 +659,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:                  "createSLI",
 				summary:             "Create one SLI",
-				description:         "Create a service level indicator definition.",
+				description:         "Create a service level indicator definition. For a resource-group-scoped caller, source_config.source_uid must identify an active source visible in the caller's tenant and resource group. good_event_criteria accepts status (success or failed) and duration_ms (a finite nonnegative threshold or an object with op and value). Latency indicators require duration_ms; availability and quality indicators require nonempty criteria.",
 				tags:                []string{"SLIs"},
 				requestBodyModel:    CreateSLIRequest{},
 				requestBodyRequired: true,
@@ -608,7 +680,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "listSLIs",
 				summary:         "List SLIs",
-				description:     "List service level indicators for one tenant.",
+				description:     "List service level indicators within the authenticated tenant and resource group. Optional search is a case-insensitive literal substring of name or description, trimmed and bounded to 128 characters, applied before pagination. Percent and underscore are literal characters, not wildcards.",
 				tags:            []string{"SLIs"},
 				parameterModels: []any{ListSLIsRequest{}},
 				responses: []responseDefinition{
@@ -619,16 +691,16 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodGet,
-			path:       "/slis/:id",
-			permission: "sli:Get",
-			resource:   tenantScoped("sli"),
-			enabled:    func(h *Handler) bool { return h != nil && h.getSLIUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.GET("/slis/:id", h.GetSLI) },
+			method:             stdhttp.MethodGet,
+			path:               "/slis/:id",
+			permission:         "sli:Get",
+			resourceForHandler: evidenceResource("sli"),
+			enabled:            func(h *Handler) bool { return h != nil && h.getSLIUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.GET("/slis/:id", h.GetSLI) },
 			spec: operationDefinition{
 				id:              "getSLI",
 				summary:         "Get one SLI",
-				description:     "Get one service level indicator by id.",
+				description:     "Get one service level indicator by id. can_delete is true only when the caller has sli:Delete on this indicator's resolved tenant and resource group.",
 				tags:            []string{"SLIs"},
 				parameterModels: []any{GetSLIRequest{}},
 				responses: []responseDefinition{
@@ -640,12 +712,12 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodDelete,
-			path:       "/slis/:id",
-			permission: "sli:Delete",
-			resource:   tenantScoped("sli"),
-			enabled:    func(h *Handler) bool { return h != nil && h.deleteSLIUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.DELETE("/slis/:id", h.DeleteSLI) },
+			method:             stdhttp.MethodDelete,
+			path:               "/slis/:id",
+			permission:         "sli:Delete",
+			resourceForHandler: evidenceResource("sli"),
+			enabled:            func(h *Handler) bool { return h != nil && h.deleteSLIUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.DELETE("/slis/:id", h.DeleteSLI) },
 			spec: operationDefinition{
 				id:                  "deleteSLI",
 				summary:             "Delete one SLI",
@@ -694,7 +766,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "listSLOs",
 				summary:         "List SLOs",
-				description:     "List service level objectives for one tenant.",
+				description:     "List service level objectives within the authenticated tenant and resource group. Optional search is a case-insensitive literal substring of name or description, trimmed and bounded to 128 characters, applied before pagination. Percent and underscore are literal characters, not wildcards.",
 				tags:            []string{"SLOs"},
 				parameterModels: []any{ListSLOsRequest{}},
 				responses: []responseDefinition{
@@ -705,16 +777,16 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodGet,
-			path:       "/slos/:id",
-			permission: "slo:Get",
-			resource:   tenantScoped("slo"),
-			enabled:    func(h *Handler) bool { return h != nil && h.getSLOUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.GET("/slos/:id", h.GetSLO) },
+			method:             stdhttp.MethodGet,
+			path:               "/slos/:id",
+			permission:         "slo:Get",
+			resourceForHandler: evidenceResource("slo"),
+			enabled:            func(h *Handler) bool { return h != nil && h.getSLOUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.GET("/slos/:id", h.GetSLO) },
 			spec: operationDefinition{
 				id:              "getSLO",
 				summary:         "Get one SLO",
-				description:     "Get one service level objective by id.",
+				description:     "Get one service level objective by id. The optional current_budget is included only for ungrouped callers independently authorized for slo:GetBudget on this SLO's actual resource group and ID. A group-specific Deny also removes this optional evidence.",
 				tags:            []string{"SLOs"},
 				parameterModels: []any{GetSLORequest{}},
 				responses: []responseDefinition{
@@ -726,12 +798,12 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodPost,
-			path:       "/slos/:id/pause",
-			permission: "slo:Pause",
-			resource:   tenantScoped("slo"),
-			enabled:    func(h *Handler) bool { return h != nil && h.statusSLOUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.POST("/slos/:id/pause", h.PauseSLO) },
+			method:             stdhttp.MethodPost,
+			path:               "/slos/:id/pause",
+			permission:         "slo:Pause",
+			resourceForHandler: evidenceResource("slo"),
+			enabled:            func(h *Handler) bool { return h != nil && h.statusSLOUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.POST("/slos/:id/pause", h.PauseSLO) },
 			spec: operationDefinition{
 				id:                  "pauseSLO",
 				summary:             "Pause one SLO",
@@ -750,12 +822,12 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodPost,
-			path:       "/slos/:id/resume",
-			permission: "slo:Resume",
-			resource:   tenantScoped("slo"),
-			enabled:    func(h *Handler) bool { return h != nil && h.statusSLOUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.POST("/slos/:id/resume", h.ResumeSLO) },
+			method:             stdhttp.MethodPost,
+			path:               "/slos/:id/resume",
+			permission:         "slo:Resume",
+			resourceForHandler: evidenceResource("slo"),
+			enabled:            func(h *Handler) bool { return h != nil && h.statusSLOUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.POST("/slos/:id/resume", h.ResumeSLO) },
 			spec: operationDefinition{
 				id:                  "resumeSLO",
 				summary:             "Resume one SLO",
@@ -774,12 +846,12 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodDelete,
-			path:       "/slos/:id",
-			permission: "slo:Delete",
-			resource:   tenantScoped("slo"),
-			enabled:    func(h *Handler) bool { return h != nil && h.deleteSLOUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.DELETE("/slos/:id", h.DeleteSLO) },
+			method:             stdhttp.MethodDelete,
+			path:               "/slos/:id",
+			permission:         "slo:Delete",
+			resourceForHandler: evidenceResource("slo"),
+			enabled:            func(h *Handler) bool { return h != nil && h.deleteSLOUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.DELETE("/slos/:id", h.DeleteSLO) },
 			spec: operationDefinition{
 				id:                  "deleteSLO",
 				summary:             "Delete one SLO",
@@ -797,16 +869,16 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodGet,
-			path:       "/slos/:id/budget",
-			permission: "slo:GetBudget",
-			resource:   tenantScoped("slo"),
-			enabled:    func(h *Handler) bool { return h != nil && h.getBudgetUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.GET("/slos/:id/budget", h.GetSLOBudget) },
+			method:             stdhttp.MethodGet,
+			path:               "/slos/:id/budget",
+			permission:         "slo:GetBudget",
+			resourceForHandler: evidenceResource("slo"),
+			enabled:            func(h *Handler) bool { return h != nil && h.getBudgetUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.GET("/slos/:id/budget", h.GetSLOBudget) },
 			spec: operationDefinition{
 				id:              "getSLOBudget",
 				summary:         "Get SLO budget",
-				description:     "Get the current error budget for one SLO.",
+				description:     "Get the current error budget for one SLO. Authorization uses that SLO's actual resource group and ID, including for ungrouped credentials. Group-specific Deny remains effective; another credential group reads the parent as not found.",
 				tags:            []string{"SLO Budgets"},
 				parameterModels: []any{GetSLOBudgetRequest{}},
 				responses: []responseDefinition{
@@ -818,21 +890,22 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodGet,
-			path:       "/slos/:id/budgets",
-			permission: "slo:ListBudgets",
-			resource:   tenantScoped("slo"),
-			enabled:    func(h *Handler) bool { return h != nil && h.listBudgetHistoryUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.GET("/slos/:id/budgets", h.ListSLOBudgets) },
+			method:             stdhttp.MethodGet,
+			path:               "/slos/:id/budgets",
+			permission:         "slo:ListBudgets",
+			resourceForHandler: evidenceResource("slo"),
+			enabled:            func(h *Handler) bool { return h != nil && h.listBudgetHistoryUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.GET("/slos/:id/budgets", h.ListSLOBudgets) },
 			spec: operationDefinition{
 				id:              "listSLOBudgets",
 				summary:         "List SLO budget history",
-				description:     "List error budget history entries for one SLO.",
+				description:     "List error budget history entries for one SLO. Use budget_id to read an exact retained budget window by its history item's ID. Omit offset for an exact lookup. Authorization uses that SLO's actual resource group and ID before reading the history or count. Group-specific Deny remains effective; another credential group reads the parent as not found.",
 				tags:            []string{"SLO Budgets"},
 				parameterModels: []any{ListSLOBudgetsRequest{}},
 				responses: []responseDefinition{
 					{statusCode: stdhttp.StatusOK, description: "SLO budget history list", model: budgetListResponse{}},
 					{statusCode: stdhttp.StatusBadRequest, description: "Invalid request", model: errorModel},
+					{statusCode: stdhttp.StatusNotFound, description: "SLO not found in the credential scope", model: errorModel},
 					{statusCode: stdhttp.StatusInternalServerError, description: "Internal error", model: errorModel},
 				},
 			},
@@ -842,13 +915,13 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodGet,
 			path:       "/slo-alerts",
 			permission: "sloalert:List",
-			resource:   tenantScoped("sloalert"),
+			resource:   evidenceCollection("sloalert", "sloalert:List"),
 			enabled:    func(h *Handler) bool { return h != nil && h.listAlertsUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/slo-alerts", h.ListSLOAlerts) },
 			spec: operationDefinition{
 				id:              "listSLOAlerts",
 				summary:         "List SLO alerts",
-				description:     "List SLO alert entries for one tenant.",
+				description:     "List SLO alert entries for one tenant, filtered through each parent SLO's resource group. Authorization must cover the whole tenant/group query domain, including explicit Deny and boundaries. If that proof fails or exceeds its budget, the entire request returns 403 without reading items or counts; filters and pagination do not bypass this check.",
 				tags:            []string{"SLO Alerts"},
 				parameterModels: []any{ListSLOAlertsRequest{}},
 				responses: []responseDefinition{
@@ -859,16 +932,16 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodGet,
-			path:       "/slo-alerts/:id",
-			permission: "sloalert:Get",
-			resource:   tenantScoped("sloalert"),
-			enabled:    func(h *Handler) bool { return h != nil && h.getAlertUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.GET("/slo-alerts/:id", h.GetSLOAlert) },
+			method:             stdhttp.MethodGet,
+			path:               "/slo-alerts/:id",
+			permission:         "sloalert:Get",
+			resourceForHandler: evidenceResource("sloalert"),
+			enabled:            func(h *Handler) bool { return h != nil && h.getAlertUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.GET("/slo-alerts/:id", h.GetSLOAlert) },
 			spec: operationDefinition{
 				id:              "getSLOAlert",
 				summary:         "Get one SLO alert",
-				description:     "Get one SLO alert by id.",
+				description:     "Get one SLO alert by id. Authorization resolves its stored parent SLO's actual resource group, including for ungrouped credentials, so group-specific Deny remains effective. A credential scoped to another group reads this target as not found.",
 				tags:            []string{"SLO Alerts"},
 				parameterModels: []any{GetSLOAlertRequest{}},
 				responses: []responseDefinition{
@@ -975,7 +1048,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "listAPIKeys",
 				summary:         "List API keys",
-				description:     "List API keys for a tenant. Full keys and hashes are never exposed.",
+				description:     "List API keys for a tenant with references to their saved policy bindings, permission boundary and resource group. A group-bound caller receives binding references only for keys in its own group. Policy documents and group names require separate authorization. Full keys and hashes are never exposed.",
 				tags:            []string{"API Keys"},
 				parameterModels: []any{TenantURI{}},
 				responses: []responseDefinition{
@@ -986,16 +1059,16 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		{
-			method:     stdhttp.MethodPost,
-			path:       "/api_keys/:id/revoke",
-			permission: "apikey:Revoke",
-			resource:   apiKeyResource,
-			enabled:    func(h *Handler) bool { return h != nil && h.revokeAPIKeyUC != nil },
-			register:   func(r gin.IRouter, h *Handler) { r.POST("/api_keys/:id/revoke", h.RevokeAPIKey) },
+			method:             stdhttp.MethodPost,
+			path:               "/api_keys/:id/revoke",
+			permission:         "apikey:Revoke",
+			resourceForHandler: apiKeyRevokeResource,
+			enabled:            func(h *Handler) bool { return h != nil && h.revokeAPIKeyUC != nil },
+			register:           func(r gin.IRouter, h *Handler) { r.POST("/api_keys/:id/revoke", h.RevokeAPIKey) },
 			spec: operationDefinition{
 				id:              "revokeAPIKey",
 				summary:         "Revoke one API key",
-				description:     "Revoke an API key. The key must belong to the caller's tenant and not already be revoked.",
+				description:     "Revoke an API key within its resolved owner and resource-group scope. Requires an explicit apikey:Revoke grant for that target; tenant identity alone does not grant cross-tenant authority. The key must not already be revoked.",
 				tags:            []string{"API Keys"},
 				parameterModels: []any{APIKeyURI{}},
 				responses: []responseDefinition{
@@ -1007,6 +1080,25 @@ func adminAPIRoutes() []routeDefinition {
 			},
 		},
 		// ==================== Policies ====================
+		{
+			method: stdhttp.MethodPatch, path: "/api_keys/:id", permission: "apikey:Update",
+			resource: apiKeyResource,
+			enabled:  func(h *Handler) bool { return h != nil && h.renameAPIKeyUC != nil },
+			register: func(r gin.IRouter, h *Handler) { r.PATCH("/api_keys/:id", h.RenameAPIKey) },
+			spec: operationDefinition{
+				id: "renameAPIKey", summary: "Rename an API key",
+				description: "Update only an API key's optional display name. Requires apikey:Update for the exact owner and key scope. An empty name clears the label; grants, credentials and revocation are unchanged.",
+				tags:        []string{"API Keys"}, parameterModels: []any{APIKeyURI{}},
+				requestBodyModel: RenameAPIKeyRequest{}, requestBodyRequired: true,
+				responses: []responseDefinition{
+					{statusCode: stdhttp.StatusOK, description: "Renamed API key", model: apikeycommand.APIKeyRenameResult{}},
+					{statusCode: stdhttp.StatusBadRequest, description: "Invalid name", model: errorModel},
+					{statusCode: stdhttp.StatusForbidden, description: "Key unavailable or permission denied", model: errorModel},
+					{statusCode: stdhttp.StatusNotFound, description: "API key not found", model: errorModel},
+					{statusCode: stdhttp.StatusInternalServerError, description: "Internal error", model: errorModel},
+				},
+			},
+		},
 		{
 			method:     stdhttp.MethodPost,
 			path:       "/policies",
@@ -1079,7 +1171,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "deletePolicy",
 				summary:         "Delete one policy",
-				description:     "Delete a policy the caller's tenant owns. Platform presets are never deletable, and a policy still bound to a key is refused rather than cascaded.",
+				description:     "Delete a policy the caller's tenant owns. Platform presets are immutable. API key bindings and workspace membership policy assignments or permission boundaries prevent deletion.",
 				tags:            []string{"Policies"},
 				parameterModels: []any{PolicyURI{}},
 				responses: []responseDefinition{
@@ -1145,7 +1237,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "listFunctions",
 				summary:         "List function definitions",
-				description:     "List the function definitions in the tenant, newest first. A function is a tenant-owned definition row; a key scoped to a resource group sees only that group's functions. limit defaults to 50 when omitted.",
+				description:     "List the function definitions in the tenant, newest first. Search is a case-insensitive literal substring of name or description, applied before pagination. A function is a tenant-owned definition row; a key scoped to a resource group sees only that group's functions. limit defaults to 50 when omitted.",
 				tags:            []string{"Functions"},
 				parameterModels: []any{ListFunctionsRequest{}},
 				responses: []responseDefinition{
@@ -1165,7 +1257,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "getFunction",
 				summary:         "Get one function definition",
-				description:     "Get one function definition by id. A function has no schedule: it is invoke-only, and every execution-shaping field is pinned into the revision each invocation runs.",
+				description:     "Get one function definition by id. A function has no schedule: it is invoke-only, and every execution-shaping field is pinned into the revision each invocation runs. version is the saved definition version; active_revision_id and active_revision_version describe the actual active projection independently. ready is true only for an active definition whose version matches that projection.",
 				tags:            []string{"Functions"},
 				parameterModels: []any{GetFunctionRequest{}},
 				responses: []responseDefinition{
@@ -1184,9 +1276,14 @@ func adminAPIRoutes() []routeDefinition {
 			enabled:    func(h *Handler) bool { return h != nil && h.invokeFunctionUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.POST("/functions/:id/invoke", h.InvokeFunction) },
 			spec: operationDefinition{
-				id:              "invokeFunction",
-				summary:         "Invoke a function",
-				description:     "Invoke a function by publishing a JobRun custom resource, exactly as a manual job trigger does; the operator materializes the ledger run from the pinned revision. The request carries no body: v1 functions are parameterless, and parameters are baked into the definition. With wait_seconds (capped at 60) the call polls the custom resource until a terminal phase or the budget expires, then answers with the phase observed. Every invocation is a cold pod, so latency is honest seconds, not milliseconds -- and the only result channel is the exit outcome: the platform returns a phase and a duration, never logs or a response body. Invoking a paused function is a conflict. Use the X-OrbitJob-Idempotency-Key header to prevent duplicate invocations.",
+				id:      "invokeFunction",
+				summary: "Invoke a function",
+				description: "Invoke the active Function revision. Send no request body. The revision supplies the command and arguments. Pass expected_version to require a reviewed version. " +
+					"A paused Function, a changed definition or an active revision that does not match the requested version returns 409. Omit expected_version to use the active revision while an edit is awaiting projection. " +
+					"The API publishes a JobRun. Each dispatched Attempt starts a new Kubernetes Job and Pod through the Operator and Kubernetes. Scheduling, image availability and container startup affect when the command runs. " +
+					"By default the API returns an asynchronous invocation receipt. Pass wait_seconds (1 to 60) to wait for a terminal phase. When the wait budget expires, the receipt reports the phase observed so far. Waiting does not limit the workload's execution timeout. " +
+					"The receipt contains no log text or function response body. Use invocation history for timestamps and exit details and the separate function:ReadLogs operation for retained output. " +
+					"To retry the same request, reuse its X-OrbitJob-Idempotency-Key. A version-pinned request also includes the reviewed version in its identity.",
 				tags:            []string{"Functions"},
 				parameterModels: []any{InvokeFunctionRequest{}, idempotencyKeyHeaderRequest{}},
 				responses: []responseDefinition{
@@ -1194,7 +1291,7 @@ func adminAPIRoutes() []routeDefinition {
 					{statusCode: stdhttp.StatusOK, description: "Existing invocation returned for idempotent replay, or the wait expired and the async reference is repeated", model: FunctionInvokeResult{}},
 					{statusCode: stdhttp.StatusBadRequest, description: "Invalid request", model: errorModel},
 					{statusCode: stdhttp.StatusNotFound, description: "Function not found", model: errorModel},
-					{statusCode: stdhttp.StatusConflict, description: "The function is paused, or has no active revision yet", model: errorModel},
+					{statusCode: stdhttp.StatusConflict, description: "The function is paused, the reviewed definition changed, or the required revision is not ready", model: errorModel},
 					{statusCode: stdhttp.StatusInternalServerError, description: "Internal error", model: errorModel},
 				},
 			},
@@ -1209,7 +1306,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "listFunctionRuns",
 				summary:         "List function invocations",
-				description:     "List a function's terminal invocations from the function_runs read model, newest first. The model records outcomes only -- success, failed, canceled -- because live progress lives on the run's JobRun custom resource and the ledger row.",
+				description:     "List a function's terminal invocations from the function_runs read model, ordered by triggered_at DESC then id DESC. Supports an exact occurrence_key filter from an invocation receipt and inclusive created_from/exclusive created_before RFC3339 bounds on triggered_at before offset/limit pagination. The filter returns a terminal row only when the complete key matches a unique same-tenant, same-Function ledger mapping for the pinned revision. An empty result leaves the terminal history unconfirmed. Unfiltered rows can have a null occurrence_key when their retained alignment is missing or ambiguous. Use the returned run_id to read invocation detail and retained attempts. Live progress is available through the Instances ledger.",
 				tags:            []string{"Functions"},
 				parameterModels: []any{ListFunctionRunsRequest{}},
 				responses: []responseDefinition{
@@ -1230,7 +1327,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "getFunctionRun",
 				summary:         "Get one function invocation",
-				description:     "Get one terminal invocation by its deterministic run id, which is derived from the ledger occurrence key so a replayed recording addresses the same row.",
+				description:     "Get one terminal invocation by its deterministic run id. A unique same-tenant, same-Function retained ledger mapping identifies its execution revision and Function definition version. With exact function:Get access, recorded_inputs gives the image, command and arguments from that pinned definition when retained. Attempts lists actual attempts in ascending attempt_number order through the same mapping; last_attempt is the largest retained number. An empty array confirms no attempt exists. A missing or ambiguous mapping returns attempts=null and last_attempt=null and omits the revision and recorded inputs. Log access retains its separate function:ReadLogs permission.",
 				tags:            []string{"Functions"},
 				parameterModels: []any{GetFunctionRunRequest{}},
 				responses: []responseDefinition{
@@ -1252,7 +1349,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "listWorkflows",
 				summary:         "List workflow definitions",
-				description:     "List the active revision of every WorkflowJob definition in the tenant. A workflow definition is a WorkflowJob custom resource, declared outside this API and read here through its projection; there is no create route. limit defaults to 50 when omitted.",
+				description:     "List the projected active revision of each WorkflowJob definition in the tenant. Search is a case-insensitive literal substring of name or namespace, applied before pagination. Create or update a WorkflowJob through the separate typed definition route, PUT /api/v1/definitions/workflows/{namespace}/{name}. An accepted definition becomes visible here after operator projection. limit defaults to 50 when omitted.",
 				tags:            []string{"Workflows"},
 				parameterModels: []any{ListWorkflowsRequest{}},
 				responses: []responseDefinition{
@@ -1267,7 +1364,7 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodGet,
 			path:       "/workflows/:id",
 			permission: "workflow:Get",
-			resource:   tenantScoped("workflow"),
+			resource:   tenantScopedNumeric("workflow", "id"),
 			enabled:    func(h *Handler) bool { return h != nil && h.getWorkflowUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/workflows/:id", h.GetWorkflow) },
 			spec: operationDefinition{
@@ -1289,13 +1386,13 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodPost,
 			path:       "/workflows/:id/runs",
 			permission: "workflow:Trigger",
-			resource:   tenantScoped("workflow"),
+			resource:   tenantScopedNumeric("workflow", "id"),
 			enabled:    func(h *Handler) bool { return h != nil && h.triggerWorkflowUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.POST("/workflows/:id/runs", h.TriggerWorkflow) },
 			spec: operationDefinition{
 				id:              "triggerWorkflow",
 				summary:         "Trigger a manual workflow run",
-				description:     "Publish a WorkflowRun custom resource for a manual workflow execution. The operator materializes the workflow run row from it, row-first, and then walks the DAG: each task is an ordinary run of the ScheduledJob definition the task names. The calling credential is recorded as the run's actor, so \"who triggered it\" is answerable after the fact. Triggering a suspended workflow is a conflict. Use the X-OrbitJob-Idempotency-Key header to prevent duplicate triggers.",
+				description:     "Publish a WorkflowRun custom resource for a manual workflow execution. The operator admits the run atomically before creating its ledger row and walking the DAG. Each task is an ordinary run of the ScheduledJob definition it names. The calling credential is recorded as the actor. Pausing a schedule stops automatic starts only; manual starts remain available. Under Forbid concurrency, an accepted resource waits in Pending with a ConcurrencyBlocked condition until admission succeeds. A missing history row does not prove rejection or execution failure. Use the X-OrbitJob-Idempotency-Key header to prevent duplicate triggers.",
 				tags:            []string{"Workflows"},
 				parameterModels: []any{jobIDURI{}, idempotencyKeyHeaderRequest{}},
 				responses: []responseDefinition{
@@ -1304,7 +1401,7 @@ func adminAPIRoutes() []routeDefinition {
 					{statusCode: stdhttp.StatusBadRequest, description: "Invalid request", model: errorModel},
 					{statusCode: stdhttp.StatusForbidden, description: "A group-scoped key cannot trigger workflows", model: errorModel},
 					{statusCode: stdhttp.StatusNotFound, description: "Workflow not found", model: errorModel},
-					{statusCode: stdhttp.StatusConflict, description: "Workflow is suspended", model: errorModel},
+					{statusCode: stdhttp.StatusConflict, description: "The Workflow definition cannot currently be triggered", model: errorModel},
 					{statusCode: stdhttp.StatusInternalServerError, description: "Internal error", model: errorModel},
 				},
 			},
@@ -1313,13 +1410,13 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodGet,
 			path:       "/workflows/:id/runs",
 			permission: "workflow:List",
-			resource:   tenantScoped("workflow"),
+			resource:   tenantScopedNumeric("workflow", "id"),
 			enabled:    func(h *Handler) bool { return h != nil && h.listWorkflowRunsUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/workflows/:id/runs", h.ListWorkflowRuns) },
 			spec: operationDefinition{
 				id:              "listWorkflowRuns",
 				summary:         "List workflow runs",
-				description:     "List one workflow's runs from the workflow ledger, newest first. Each entry carries the workflow-level phase -- the DAG's lifecycle, not any single step's -- its trigger, and the actor that asked for it.",
+				description:     "List one workflow's runs from the workflow ledger, ordered by created_at DESC then id DESC. The parent revision may be inactive; tenant and original source UID still define the authorized history. Filter by exact occurrence_key from an accepted trigger receipt or by inclusive created_from and exclusive created_before RFC3339 bounds before offset/limit pagination. When an exact manual occurrence has no ledger row and the query has no time bounds or offset, request_status can describe the Kubernetes request as present, not_observed, or unavailable. A present request can report a stable blocking_reason. These observations do not confirm execution, absence, or cancellation. Each ledger entry carries the workflow-level phase, trigger, and actor.",
 				tags:            []string{"Workflows"},
 				parameterModels: []any{ListWorkflowRunsRequest{}},
 				responses: []responseDefinition{
@@ -1334,14 +1431,14 @@ func adminAPIRoutes() []routeDefinition {
 		{
 			method:     stdhttp.MethodGet,
 			path:       "/workflows/:id/runs/:run_id",
-			permission: "workflow:Get",
-			resource:   tenantScoped("workflow"),
+			permission: readWorkflowAction,
+			resource:   tenantScopedNumeric("workflow", "id"),
 			enabled:    func(h *Handler) bool { return h != nil && h.getWorkflowRunUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/workflows/:id/runs/:run_id", h.GetWorkflowRun) },
 			spec: operationDefinition{
 				id:              "getWorkflowRun",
 				summary:         "Get one workflow run",
-				description:     "Get one workflow run by ledger id, with its step runs in the same response. Each step is an ordinary run of the ScheduledJob definition its task names, grouped under the workflow run; a task the walker decided not to create has no step -- its skip reason lives on the run's task decisions, visible in the phase trail.",
+				description:     "Read one tenant-scoped workflow run and its ledger step runs. Tasks come from the exact pinned immutable revision, including inactive revisions, when available; task_decisions preserves recorded skips and reasons. Step task names are mapped by deterministic occurrence keys, never guessed from source UID. pinned_revision_available=false and tasks=null explicitly signal unavailable pinned history. A historical parent route may name an inactive Workflow revision when its original source UID matches the run; mutating routes retain active-version requirements. deadline and missing_job_reference task decisions are execution failures, while legitimate condition skips retain success semantics. Existing run and definition identifiers retain their original meanings.",
 				tags:            []string{"Workflows"},
 				parameterModels: []any{workflowRunIDURI{}},
 				responses: []responseDefinition{
@@ -1357,7 +1454,7 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodPost,
 			path:       "/workflows/:id/runs/:run_id/cancel",
 			permission: "workflow:Trigger",
-			resource:   tenantScoped("workflow"),
+			resource:   tenantScopedNumeric("workflow", "id"),
 			enabled:    func(h *Handler) bool { return h != nil && h.cancelWorkflowRunUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.POST("/workflows/:id/runs/:run_id/cancel", h.CancelWorkflowRun) },
 			spec: operationDefinition{
@@ -1378,8 +1475,16 @@ func adminAPIRoutes() []routeDefinition {
 		},
 	}
 
+	routes = append(routes, accountRoutes()...)
+	routes = append(routes, workspaceDirectoryRoutes()...)
+	routes = append(routes, tenantManagementRoutes()...)
+	routes = append(routes, definitionLogRoutes()...)
+	routes = append(routes, archiveLogRoutes()...)
+	routes = append(routes, functionManagementRoutes()...)
+	routes = append(routes, workflowScheduleRoutes()...)
+	routes = append(routes, sourceControlRoutes()...)
 	for i := range routes {
-		routes[i].spec.responses = append(routes[i].spec.responses, unauthorizedResponse, rateLimitedResponse)
+		routes[i].spec.responses = append(routes[i].spec.responses, unauthorizedResponse, rateLimitedResponse, responseDefinition{statusCode: stdhttp.StatusServiceUnavailable, description: "Authentication, authorization or operation dependency unavailable; retain the original write identity", model: errorModel})
 	}
 
 	return routes
@@ -1402,7 +1507,7 @@ func buildOpenAPIDocument(h *Handler, includeAllAdminRoutes bool) OpenAPIDocumen
 		Info: OpenAPIInfo{
 			Title:       "OrbitJob API",
 			Version:     "0.1.0",
-			Description: "Code-first OpenAPI document generated from OrbitJob HTTP route metadata and DTOs.",
+			Description: "Use the OrbitJob Admin API to manage access and workload definitions, request executions, and read their results. Fetch /openapi.json from your installation to see its enabled routes.",
 		},
 		Paths: map[string]PathItem{},
 	}
@@ -1417,12 +1522,26 @@ func buildOpenAPIDocument(h *Handler, includeAllAdminRoutes bool) OpenAPIDocumen
 		}
 
 		path := toOpenAPIPath(adminAPIPrefix + route.path)
-		setPathItemOperation(doc.Paths, path, route.method, route.spec.build(registry))
+		op := route.spec.build(registry)
+		if strings.HasPrefix(route.path, "/auth/") {
+			if route.path != "/auth/session" && route.path != "/auth/login" && route.path != "/auth/setup" && route.path != "/auth/invitations/accept" && route.path != "/auth/password/reset" {
+				op.Security = []map[string][]string{{"ConsoleSession": {}}}
+			}
+		} else {
+			op.Security = []map[string][]string{{"APIKey": {}}, {"ConsoleSession": {}}}
+		}
+		op.Permission = route.permission
+		applyAdminOperationMetadata(route, &op, registry)
+		setPathItemOperation(doc.Paths, path, route.method, op)
 	}
 
 	if len(registry.components) > 0 {
 		doc.Components = &OpenAPIComponents{
 			Schemas: registry.components,
+			SecuritySchemes: map[string]SecurityScheme{
+				"ConsoleSession": {Type: "apiKey", In: "cookie", Name: middleware.SessionCookieName, Description: "HttpOnly human session. Unsafe requests also require the same-origin session X-CSRF-Token. Explicit Authorization takes precedence and never falls back to cookies."},
+				"APIKey":         {Type: "http", Scheme: "bearer", Description: "OrbitJob API key. Send Authorization: Bearer <key>. Each operation also requires its declared policy grant; successful authentication does not imply permission."},
+			},
 		}
 	}
 
@@ -1439,6 +1558,8 @@ func setPathItemOperation(paths map[string]PathItem, path string, method string,
 		pathItem.Post = &operation
 	case stdhttp.MethodPut:
 		pathItem.Put = &operation
+	case stdhttp.MethodPatch:
+		pathItem.Patch = &operation
 	case stdhttp.MethodDelete:
 		pathItem.Delete = &operation
 	}
@@ -1484,7 +1605,8 @@ func (d operationDefinition) build(registry *schemaRegistry) Operation {
 
 			item.Content = map[string]MediaType{
 				contentType: {
-					Schema: registry.schemaForModel(response.model, schemaModeResponse),
+					Schema:  registry.schemaForModel(response.model, schemaModeResponse),
+					Example: response.example,
 				},
 			}
 		}
@@ -1541,7 +1663,16 @@ func parametersFromModel(model any) []Parameter {
 			Schema:   inlineSchemaForType(field.Type),
 		}
 		applyBindingRules(&parameter.Schema, field.Tag.Get("binding"))
-		applyParameterDefaults(&parameter)
+		applyParameterDefaults(t, &parameter)
+		// Explicit binding defaults take precedence over use-case defaults.
+		for _, option := range strings.Split(field.Tag.Get("form"), ",")[1:] {
+			if value, ok := strings.CutPrefix(option, "default="); ok {
+				var decoded any
+				if json.Unmarshal([]byte(value), &decoded) == nil {
+					parameter.Schema.Default = decoded
+				}
+			}
+		}
 		parameters = append(parameters, parameter)
 	}
 
@@ -1569,23 +1700,42 @@ func openAPIParameterTag(field reflect.StructField) (string, string, bool) {
 	return "", "", false
 }
 
-func applyParameterDefaults(parameter *Parameter) {
+func applyParameterDefaults(model reflect.Type, parameter *Parameter) {
 	if parameter.In != "query" {
 		return
 	}
 
 	switch parameter.Name {
 	case "limit":
-		parameter.Schema.Default = jobquery.DefaultListLimit
+		switch model {
+		case reflect.TypeFor[ListJobsRequest](), reflect.TypeFor[ListInstancesRequest](),
+			reflect.TypeFor[ListChecksRequest](), reflect.TypeFor[ListCheckRunsRequest](),
+			reflect.TypeFor[ListSLIsRequest](), reflect.TypeFor[ListSLOsRequest](),
+			reflect.TypeFor[ListSLOBudgetsRequest](), reflect.TypeFor[ListSLOAlertsRequest](),
+			reflect.TypeFor[ListTenantsRequest](), reflect.TypeFor[ListFunctionsRequest](),
+			reflect.TypeFor[ListFunctionRunsRequest](), reflect.TypeFor[ListWorkflowsRequest](),
+			reflect.TypeFor[ListWorkflowRunsRequest]():
+			parameter.Schema.Default = jobquery.DefaultListLimit
+		case reflect.TypeFor[logarchive.Query]():
+			parameter.Schema.Default = 500
+			parameter.Schema.Description = "Pass 0 or omit the parameter to use the default page size of 500 records."
+		}
+	case "attempt":
+		if model == reflect.TypeFor[logarchive.Query]() {
+			parameter.Schema.Description = "Filter by Attempt number. Pass 0 or omit the parameter to include all Attempts."
+		}
 	case "offset":
 		parameter.Schema.Default = 0
+	case "created_from", "created_before":
+		parameter.Schema.Format = "date-time"
+		parameter.Schema.Description = "RFC3339 timestamp with timezone and at most nine fractional digits. created_from is inclusive; created_before is exclusive."
 	}
 }
 
 func newSchemaRegistry() *schemaRegistry {
 	return &schemaRegistry{
 		components: map[string]Schema{},
-		seen:       map[reflect.Type]string{},
+		seen:       map[schemaIdentity]string{},
 		owners:     map[string]reflect.Type{},
 	}
 }
@@ -1647,6 +1797,11 @@ func (r *schemaRegistry) schemaForType(t reflect.Type, mode schemaMode) Schema {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
+	// RawMessage serializes its contained JSON, not its underlying byte slice.
+	// The only raw body in this API is the validated policy document.
+	if t == reflect.TypeFor[json.RawMessage]() {
+		return r.schemaForType(reflect.TypeFor[policy.Document](), mode)
+	}
 
 	if isTimeType(t) {
 		return Schema{
@@ -1657,15 +1812,19 @@ func (r *schemaRegistry) schemaForType(t reflect.Type, mode schemaMode) Schema {
 
 	switch t.Kind() {
 	case reflect.Struct:
-		if name, ok := r.seen[t]; ok {
+		identity := schemaIdentity{typeOf: t, mode: mode}
+		if name, ok := r.seen[identity]; ok {
 			return Schema{Ref: "#/components/schemas/" + name}
 		}
 
 		name := r.uniqueComponentName(t)
-		r.seen[t] = name
+		r.seen[identity] = name
 		r.components[name] = Schema{}
 		schema := r.structSchema(t, mode)
 		r.applySchemaDefaults(name, &schema)
+		applyInputSchemaMetadata(t, mode, &schema)
+		applyResponseSchemaMetadata(t, mode, &schema)
+		applyAccountSchemaMetadata(t, mode, &schema)
 		r.components[name] = schema
 		return Schema{Ref: "#/components/schemas/" + name}
 	case reflect.Slice, reflect.Array:
@@ -1729,17 +1888,36 @@ func (r *schemaRegistry) structSchema(t reflect.Type, mode schemaMode) Schema {
 		}
 
 		jsonTag := field.Tag.Get("json")
-		if jsonTag == "" || jsonTag == "-" {
+		if jsonTag == "-" {
 			continue
+		}
+		if field.Anonymous && jsonTag == "" {
+			embeddedType := field.Type
+			for embeddedType.Kind() == reflect.Pointer {
+				embeddedType = embeddedType.Elem()
+			}
+			if embeddedType.Kind() == reflect.Struct {
+				embedded := r.structSchema(embeddedType, mode)
+				for name, property := range embedded.Properties {
+					schema.Properties[name] = property
+				}
+				required = append(required, embedded.Required...)
+				continue
+			}
 		}
 
 		name, options, _ := strings.Cut(jsonTag, ",")
 		if name == "" {
-			continue
+			name = field.Name
 		}
 
 		property := r.schemaForType(field.Type, mode)
 		if field.Type.Kind() == reflect.Pointer {
+			// A required request pointer distinguishes absence from a zero
+			// value. Gin rejects null, so the contract must reject it too.
+			property.Nullable = mode != schemaModeRequest || !hasBindingRule(field.Tag.Get("binding"), "required")
+		}
+		if mode == schemaModeResponse && field.Tag.Get("nullable") == "true" {
 			property.Nullable = true
 		}
 		applyBindingRules(&property, field.Tag.Get("binding"))
@@ -1817,21 +1995,37 @@ func applyBindingRules(schema *Schema, binding string) {
 	}
 
 	for _, rule := range strings.Split(binding, ",") {
+		if schema.Type == "number" && (strings.HasPrefix(rule, "min=") || strings.HasPrefix(rule, "max=")) {
+			kind, raw, _ := strings.Cut(rule, "=")
+			if bound, err := strconv.ParseFloat(raw, 64); err == nil {
+				if kind == "min" {
+					schema.Minimum = &bound
+				} else {
+					schema.Maximum = &bound
+				}
+			}
+			continue
+		}
 		switch {
+		case rule == "uuid":
+			schema.Format = "uuid"
 		case strings.HasPrefix(rule, "oneof="):
 			schema.Enum = strings.Fields(strings.TrimPrefix(rule, "oneof="))
 		case strings.HasPrefix(rule, "min="):
-			value, err := strconv.Atoi(strings.TrimPrefix(rule, "min="))
+			value, err := strconv.ParseFloat(strings.TrimPrefix(rule, "min="), 64)
 			if err != nil {
 				continue
 			}
 			switch schema.Type {
 			case "integer", "number":
-				minimum := float64(value)
+				minimum := value
 				schema.Minimum = &minimum
 			case "string":
-				minLength := value
+				minLength := int(value)
 				schema.MinLength = &minLength
+			case "array":
+				minItems := int(value)
+				schema.MinItems = &minItems
 			}
 		case strings.HasPrefix(rule, "len="):
 			value, err := strconv.Atoi(strings.TrimPrefix(rule, "len="))
@@ -1844,17 +2038,20 @@ func applyBindingRules(schema *Schema, binding string) {
 				schema.MaxLength = &length
 			}
 		case strings.HasPrefix(rule, "max="):
-			value, err := strconv.Atoi(strings.TrimPrefix(rule, "max="))
+			value, err := strconv.ParseFloat(strings.TrimPrefix(rule, "max="), 64)
 			if err != nil {
 				continue
 			}
 			switch schema.Type {
 			case "integer", "number":
-				maximum := float64(value)
+				maximum := value
 				schema.Maximum = &maximum
 			case "string":
-				maxLength := value
+				maxLength := int(value)
 				schema.MaxLength = &maxLength
+			case "array":
+				maxItems := int(value)
+				schema.MaxItems = &maxItems
 			}
 		}
 	}

@@ -11,6 +11,9 @@ workdir=
 archive_workdir=
 dsn_file=
 port_forward_pid=
+verify_published_upgrade=${ORBITJOB_VERIFY_PUBLISHED_UPGRADE:-false}
+upgrade_namespace=orbitjob-tasks
+upgrade_tenant=00000000000000000000000001
 
 assert_eq() {
   # An empty actual is "the check could not run", not "the check passed": a
@@ -110,33 +113,63 @@ trap cleanup EXIT
 require() { command -v "$1" >/dev/null || { printf '%s is required\n' "$1" >&2; exit 1; }; }
 for command in kind kubectl helm docker openssl go nc; do require "$command"; done
 
+mirror_helper="$root/scripts/registry-mirror-kind.sh"
+postgres_image=postgres:17-alpine
+postgres_reference=docker.io/library/$postgres_image
+postgres_mirror=$postgres_reference
+if [[ -n ${ORBITJOB_REGISTRY_MIRRORS:-} ]]; then
+  require python3
+  postgres_mirror=$(python3 "$root/scripts/registry_mirrors.py" reference "$postgres_reference")
+fi
 docker info >/dev/null
+if [[ $verify_published_upgrade == true ]]; then
+  require curl
+  require jq
+  if [[ -z ${KUBECONFIG:-} || $KUBECONFIG == *:* ]] || kind get clusters | grep -qx "$cluster"; then
+    printf 'Published upgrade validation requires a dedicated KUBECONFIG and a new kind cluster.\n' >&2
+    exit 1
+  fi
+fi
 if ! kind get clusters | grep -qx "$cluster"; then
-  kind create cluster --name "$cluster" --wait 5m
+  if [[ -n ${ORBITJOB_REGISTRY_MIRRORS:-} ]]; then
+    bash "$mirror_helper" create "$cluster" --wait 5m
+  else
+    kind create cluster --name "$cluster" --wait 5m
+  fi
   created_cluster=true
 fi
 kubectl config use-context "kind-$cluster" >/dev/null
 
-# kind's containerd does not inherit Docker Desktop registry mirrors. Pull the
-# database image through the host daemon first, then import a single-platform
-# Docker archive. Stripping the OCI index also avoids kind --all-platforms
-# following attestations and manifests the host daemon did not download.
-archive_workdir=$(mktemp -d "${TMPDIR:-/tmp}/orbitjob-verify.XXXXXX")
-node="${cluster}-control-plane"
-case "$(docker exec "$node" uname -m)" in
-  aarch64|arm64) platform=linux/arm64 ;;
-  x86_64|amd64) platform=linux/amd64 ;;
-  *) printf 'unsupported kind node architecture\n' >&2; exit 1 ;;
-esac
-postgres_image=postgres:17-alpine
-docker pull --platform "$platform" "$postgres_image"
-archive_dir="$archive_workdir/postgres-image"
-mkdir -p "$archive_dir"
-docker image save -o "$archive_dir/source.tar" "$postgres_image"
-tar -xf "$archive_dir/source.tar" -C "$archive_dir"
-tar -cf "$archive_dir/docker.tar" -C "$archive_dir" manifest.json blobs
-docker exec --privileged -i "$node" ctr --namespace=k8s.io images import \
-  --digests --snapshotter=overlayfs - <"$archive_dir/docker.tar"
+if [[ $postgres_mirror != "$postgres_reference" ]]; then
+  bash "$mirror_helper" pull "$cluster" "$postgres_reference"
+else
+  bash "$mirror_helper" apply "$cluster"
+  # kind's containerd does not inherit Docker Desktop registry mirrors. Pull the
+  # database image through the host daemon first, then import a single-platform
+  # Docker archive. Stripping the OCI index also avoids kind --all-platforms
+  # following attestations and manifests the host daemon did not download.
+  archive_workdir=$(mktemp -d "${TMPDIR:-/tmp}/orbitjob-verify.XXXXXX")
+  node="${cluster}-control-plane"
+  case "$(docker exec "$node" uname -m)" in
+    aarch64|arm64) platform=linux/arm64 ;;
+    x86_64|amd64) platform=linux/amd64 ;;
+    *) printf 'unsupported kind node architecture\n' >&2; exit 1 ;;
+  esac
+  docker pull --platform "$platform" "$postgres_image"
+  archive_dir="$archive_workdir/postgres-image"
+  mkdir -p "$archive_dir"
+  docker image save -o "$archive_dir/source.tar" "$postgres_image"
+  tar -xf "$archive_dir/source.tar" -C "$archive_dir"
+  tar -cf "$archive_dir/docker.tar" -C "$archive_dir" manifest.json blobs
+  # Reused verification clusters may have workers. Every schedulable node needs
+  # the same database image before applying the Deployment.
+  nodes=$(kind get nodes --name "$cluster")
+  [[ -n $nodes ]] || { printf 'verification cluster has no nodes\n' >&2; exit 1; }
+  while IFS= read -r node; do
+    docker exec --privileged -i "$node" ctr --namespace=k8s.io images import \
+      --digests --snapshotter=overlayfs - <"$archive_dir/docker.tar"
+  done <<<"$nodes"
+fi
 
 kubectl apply -f "$root/deploy/kind/postgres-17.yaml"
 kubectl rollout status deployment/orbitjob-postgres -n "$namespace" --timeout=3m
@@ -180,6 +213,18 @@ set -a
 # shellcheck disable=SC1091
 . "$config_dir/database.env"
 set +a
+# A reused verify cluster already binds the bootstrap key in PostgreSQL.
+# Prefer the successfully published key, then an interrupted install's input;
+# regenerating it would make the bootstrap hook conflict on the next run.
+bootstrap_key="$(kubectl get secret bootstrap-api-key -n "$namespace" \
+  -o jsonpath='{.data.api-key}' 2>/dev/null | base64 -d || true)"
+if [[ -z $bootstrap_key ]]; then
+  bootstrap_key="$(kubectl get secret orbitjob-database -n "$namespace" \
+    -o jsonpath='{.data.bootstrap-api-key}' 2>/dev/null | base64 -d || true)"
+fi
+if [[ -z $bootstrap_key ]]; then
+  bootstrap_key="otj_$(openssl rand -hex 24)"
+fi
 kubectl create secret generic orbitjob-database -n "$namespace" \
   --from-literal=bootstrap-owner-dsn="${BOOTSTRAP_OWNER_DSN/127.0.0.1:15432/orbitjob-postgres.orbitjob.svc:5432}" \
   --from-literal=migrator-dsn="${MIGRATOR_DSN/127.0.0.1:15432/orbitjob-postgres.orbitjob.svc:5432}" \
@@ -188,7 +233,7 @@ kubectl create secret generic orbitjob-database -n "$namespace" \
   --from-literal=migrator-password="$MIGRATOR_PASSWORD" \
   --from-literal=admin-password="$ADMIN_PASSWORD" \
   --from-literal=runtime-password="$RUNTIME_PASSWORD" \
-  --from-literal=bootstrap-api-key="otj_$(openssl rand -hex 24)" \
+  --from-literal=bootstrap-api-key="$bootstrap_key" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kill "$port_forward_pid" 2>/dev/null || true
 wait "$port_forward_pid" 2>/dev/null || true
@@ -210,32 +255,45 @@ helm_args=(
 # skipped here without a second list to keep in step. The repository-to-Docker-
 # target mapping is the Dockerfile's interface.
 rendered_images=$(helm template "$release" "$root/charts/orbitjob" "${helm_args[@]}" |
-  awk '/^[[:space:]]*image:[[:space:]]/ {print $2}' | tr -d '"' | sed 's/:[^:]*$//' | LC_ALL=C sort -u)
+  awk '/^[[:space:]]*image:[[:space:]]/ {print $2}' | tr -d '"' | LC_ALL=C sort -u)
 if [[ -z $rendered_images ]]; then
   printf 'the chart rendered no images; nothing to build\n' >&2
   exit 1
 fi
 while IFS= read -r image; do
   [[ -n $image ]] || continue
-  case "$image" in
+  repository=${image%:*}
+  case "$repository" in
     orbitjob-admin-api) target="admin" ;;
-    orbitjob-*) target=${image#orbitjob-} ;;
+    orbitjob-*) target=${repository#orbitjob-} ;;
     *)
+      expected_collector=$(sed -n 's/^  collectorImage: //p' "$root/charts/orbitjob/values.yaml")
+      if [[ $image == "$expected_collector" && $image == *@sha256:* ]]; then
+        bash "$root/scripts/load-log-collector.sh" "$cluster"
+        continue
+      fi
       printf 'cannot map image %s to a Docker build target\n' "$image" >&2
       exit 1
       ;;
   esac
-  docker build --target "$target" -t "$image:$tag" "$root"
-  kind load docker-image --name "$cluster" "$image:$tag"
+  bash "$mirror_helper" build --target "$target" -t "$image" "$root"
+  kind load docker-image --name "$cluster" "$image"
 done <<<"$rendered_images"
-
-helm upgrade --install "$release" "$root/charts/orbitjob" "${helm_args[@]}" \
-  --wait --wait-for-jobs --timeout 8m
 
 psql_exec() {
   kubectl exec -n "$namespace" deployment/orbitjob-postgres -- env "PGPASSWORD=${postgres_password}" \
-    psql -U postgres -d orbitjob -Atqc "$1"
+    psql -v ON_ERROR_STOP=1 -U postgres -d orbitjob -Atqc "$1"
 }
+
+if [[ $verify_published_upgrade == true ]]; then
+  # shellcheck source=published-upgrade.sh
+  . "$root/deploy/kind/published-upgrade.sh"
+  helm_args+=(--set-string "operator.namespaceTenants=$upgrade_namespace=$upgrade_tenant")
+  published_install
+fi
+
+helm upgrade --install "$release" "$root/charts/orbitjob" "${helm_args[@]}" \
+  --wait --wait-for-jobs --timeout 8m
 
 # schema_migrations must describe exactly the migrations in db/migrations. The
 # row count plus a name check per derived version pins the set both ways: a
@@ -311,6 +369,10 @@ open_partitions=$(psql_exec "
     AND NOT child.relrowsecurity")
 assert_eq "$open_partitions" 0 'every partition of an RLS-protected table has row level security'
 
+if [[ $verify_published_upgrade == true ]]; then
+  verify_published_history
+fi
+
 before=$(psql_exec 'SELECT count(*) FROM tenants')
 [[ $before =~ ^[0-9]+$ ]] || { printf 'tenant count read returned %q; absence is not success\n' "$before" >&2; exit 1; }
 helm upgrade "$release" "$root/charts/orbitjob" "${helm_args[@]}" --wait --wait-for-jobs --timeout 8m
@@ -325,7 +387,7 @@ fail_dest=$(printf '%04d_fail.up.sql' "$fail_version")
 fixture="$root/deploy/kind/fixtures/fail.up.sql"
 [[ -f $fixture ]] || { printf 'missing failure fixture: %s\n' "$fixture" >&2; exit 1; }
 
-workdir=$(mktemp -d)
+if [[ -z $workdir ]]; then workdir=$(mktemp -d); fi
 cp -R "$root/charts/orbitjob" "$workdir/chart"
 cp "$fixture" "$workdir/chart/migrations/$fail_dest"
 if helm upgrade "$release" "$workdir/chart" "${helm_args[@]}" --wait --wait-for-jobs --timeout 3m; then
@@ -339,7 +401,14 @@ assert_eq "$(psql_exec "SELECT to_regclass('public.failure_probe') IS NULL")" t 
 
 psql_exec "INSERT INTO tenants(id,slug,name,status) VALUES ('retain-marker','retain-marker','retain marker','active') ON CONFLICT DO NOTHING"
 helm uninstall "$release" -n "$namespace" --wait
+if [[ $verify_published_upgrade == true ]]; then
+  assert_eq "$(kubectl get namespace "$upgrade_namespace" -o jsonpath='{.metadata.uid}')" "$namespace_uid" 'execution namespace survives uninstall'
+  assert_eq "$(kubectl -n "$upgrade_namespace" get scheduledjob published-upgrade-history -o jsonpath='{.metadata.name}')" published-upgrade-history 'retained definition survives uninstall'
+fi
 assert_eq "$(psql_exec "SELECT count(*) FROM tenants WHERE id='retain-marker'")" 1 'the marker row survives helm uninstall'
 helm install "$release" "$root/charts/orbitjob" "${helm_args[@]}" --wait --wait-for-jobs --timeout 8m
 assert_eq "$(psql_exec "SELECT count(*) FROM tenants WHERE id='retain-marker'")" 1 'the marker row survives a reinstall'
+if [[ $verify_published_upgrade == true ]]; then
+  record_published_upgrade
+fi
 printf 'kind verification passed.\n'

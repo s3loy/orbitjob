@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // Cluster object names an install is expected to have. They follow from the
@@ -37,18 +38,53 @@ type statusFlags struct {
 // CheckLine is one diagnostic finding, printed as "<status> <detail>" and
 // shared by status and doctor.
 type CheckLine struct {
-	Status string `json:"status"` // [OK], [FAIL], WARN
-	Detail string `json:"detail"`
-	Failed bool   `json:"-"`
+	Status string        `json:"status"` // [OK], [FAIL], WARN
+	Detail string        `json:"detail"`
+	Target *statusTarget `json:"target,omitempty"`
+	Failed bool          `json:"-"`
+}
+
+type statusTarget struct {
+	Context    string  `json:"context"`
+	Namespace  string  `json:"namespace"`
+	Release    string  `json:"release"`
+	ClusterUID *string `json:"cluster_uid"`
+}
+
+type statusKubeRunner struct {
+	kube    kubeRunner
+	context string
+}
+
+func (k statusKubeRunner) run(ctx context.Context, args ...string) ([]byte, error) {
+	return k.kube.run(ctx, append([]string{"--context", k.context}, args...)...)
+}
+
+func statusContext(ctx context.Context, kube kubeRunner, requested string) (string, error) {
+	args := []string{"config", "current-context"}
+	if requested != "" {
+		args = []string{"config", "get-contexts", requested, "-o", "name"}
+	}
+	out, err := kube.run(ctx, args...)
+	if err != nil {
+		return "", err
+	}
+	selected := strings.TrimRight(string(out), "\r\n")
+	if selected == "" || (requested != "" && selected != requested) {
+		return "", fmt.Errorf("kubectl did not confirm the selected context")
+	}
+	return selected, nil
 }
 
 // statusCommand prints the install snapshot from kubectl only.
 func statusCommand(ctx context.Context, args []string) error {
-	usageLine := "orbitjob status [--namespace NS] [--release NAME] [--monitoring-namespace NS] [--json]"
+	usageLine := "orbitjob status [--context NAME] [--namespace NS] [--release NAME] [--monitoring-namespace NS] [--json]"
 	var conn connFlags
 	var flags statusFlags
+	var requestedContext string
 	fs := flagSet(usageLine)
 	conn.add(fs)
+	fs.StringVar(&requestedContext, "context", "", "Kubernetes context (default: current context in kubeconfig)")
 	fs.StringVar(&flags.namespace, "namespace", "orbitjob-system", "namespace the chart release lives in")
 	fs.StringVar(&flags.release, "release", "orbitjob", "helm release name of the install")
 	fs.StringVar(&flags.monitoringNS, "monitoring-namespace", "monitoring", "namespace the monitoring release lives in")
@@ -60,12 +96,39 @@ func statusCommand(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	lines, failed := inspectInstall(ctx, newKubeRunner(), flags)
-	if conn.json {
-		return emitJSON(lines)
+	kube := newKubeRunner()
+	target := statusTarget{Context: requestedContext, Namespace: flags.namespace, Release: flags.release}
+	selectedContext, contextErr := statusContext(ctx, kube, requestedContext)
+	var lines []CheckLine
+	var failed bool
+	if contextErr != nil {
+		lines = []CheckLine{{Status: "[FAIL]", Detail: "Kubernetes context selection failed: " + contextErr.Error(), Failed: true}}
+		failed = true
+	} else {
+		target.Context = selectedContext
+		selected := statusKubeRunner{kube: kube, context: selectedContext}
+		if namespace, err := kubeJSON(ctx, selected, "get", "namespace", "kube-system"); err == nil {
+			metadata, _ := namespace["metadata"].(map[string]any)
+			if uid, ok := metadata["uid"].(string); ok && uid != "" {
+				target.ClusterUID = &uid
+			}
+		}
+		lines, failed = inspectInstall(ctx, selected, flags)
 	}
-	for _, l := range lines {
-		_, _ = fmt.Fprintf(stdoutWriter, "%s %s\n", l.Status, l.Detail)
+	lines[0].Target = &target
+	if conn.json {
+		if err := emitJSON(lines); err != nil {
+			return err
+		}
+	} else {
+		uid := "unverified"
+		if target.ClusterUID != nil {
+			uid = *target.ClusterUID
+		}
+		lines[0].Detail += fmt.Sprintf(" (context %q, cluster UID %s)", target.Context, uid)
+		for _, l := range lines {
+			_, _ = fmt.Fprintf(stdoutWriter, "%s %s\n", l.Status, l.Detail)
+		}
 	}
 	if failed {
 		return failf(exitGeneral, "status found failures")
@@ -95,8 +158,10 @@ func inspectInstall(ctx context.Context, kube kubeRunner, flags statusFlags) ([]
 	}
 
 	for _, component := range installComponents {
-		ready, total, restarts := deploymentState(ctx, kube, flags.namespace, component)
+		ready, total, restarts, err := deploymentState(ctx, kube, flags.namespace, component)
 		switch {
+		case err != nil:
+			add("[FAIL]", fmt.Sprintf("deployment %s: inspection failed: %v", component, err))
 		case total == 0:
 			add("[FAIL]", fmt.Sprintf("deployment %s: not found in namespace %s", component, flags.namespace))
 		case ready == total:
@@ -183,10 +248,10 @@ var releaseSecretRevision = regexp.MustCompile(`\.v(\d+)$`)
 
 // deploymentState reads desired/ready replicas and summed restart counts for
 // one component's pods.
-func deploymentState(ctx context.Context, kube kubeRunner, namespace, component string) (ready, total, restarts int) {
+func deploymentState(ctx context.Context, kube kubeRunner, namespace, component string) (ready, total, restarts int, err error) {
 	decoded, err := kubeJSON(ctx, kube, "get", "deployment", component, "-n", namespace)
 	if err != nil {
-		return 0, 0, 0
+		return 0, 0, 0, err
 	}
 	status, _ := decoded["status"].(map[string]any)
 	spec, _ := decoded["spec"].(map[string]any)
@@ -201,28 +266,39 @@ func deploymentState(ctx context.Context, kube kubeRunner, namespace, component 
 	if desired == 0 {
 		desired = 1
 	}
-	restarts = podRestarts(ctx, kube, namespace, component)
-	return readyReplicas, desired, restarts
+	restarts, err = podRestarts(ctx, kube, namespace, component)
+	return readyReplicas, desired, restarts, err
 }
 
-// podRestarts sums container restarts across the component's pods.
-func podRestarts(ctx context.Context, kube kubeRunner, namespace, component string) int {
+// podRestarts sums observed container restarts across the component's pods.
+// Unreadable or absent evidence cannot establish a zero restart count.
+func podRestarts(ctx context.Context, kube kubeRunner, namespace, component string) (int, error) {
 	decoded, err := kubeJSON(ctx, kube, "get", "pods", "-n", namespace, "-l", "app.kubernetes.io/name="+component)
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("read pod restarts: %w", err)
 	}
-	items, _ := decoded["items"].([]any)
+	items, ok := decoded["items"].([]any)
+	if !ok || len(items) == 0 {
+		return 0, fmt.Errorf("pod restart evidence missing: expected a non-empty pod list")
+	}
 	restarts := 0
 	for _, item := range items {
 		obj, _ := item.(map[string]any)
 		status, _ := obj["status"].(map[string]any)
-		containers, _ := status["containerStatuses"].([]any)
+		containers, ok := status["containerStatuses"].([]any)
+		if !ok || len(containers) == 0 {
+			return 0, fmt.Errorf("pod restart evidence missing: container statuses unavailable")
+		}
 		for _, c := range containers {
 			container, _ := c.(map[string]any)
-			restarts += jsonInt(container["restartCount"])
+			count, ok := container["restartCount"].(float64)
+			if !ok || count < 0 || count != float64(int(count)) {
+				return 0, fmt.Errorf("invalid pod restart count")
+			}
+			restarts += int(count)
 		}
 	}
-	return restarts
+	return restarts, nil
 }
 
 // shippedSchemaVersion derives the applied schema_migrations version from the

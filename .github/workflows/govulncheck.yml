@@ -10,6 +10,7 @@ on:
       - main
       - dev
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -27,6 +28,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -42,4 +46,8 @@ jobs:
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
 
       - name: Run govulncheck
-        run: govulncheck ./...
+        run: |
+          for architecture in amd64 arm64; do
+            echo "Checking linux/$architecture"
+            GOOS=linux GOARCH="$architecture" CGO_ENABLED=0 govulncheck ./...
+          done

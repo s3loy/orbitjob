@@ -61,10 +61,10 @@ type stubListWorkflowRuns struct {
 	err    error
 }
 
-func (s *stubListWorkflowRuns) List(ctx context.Context, in WorkflowRunListInput) ([]WorkflowRunItem, error) {
+func (s *stubListWorkflowRuns) List(ctx context.Context, in WorkflowRunListInput) (workflowRunListResponse, error) {
 	s.called = true
 	s.in = in
-	return s.out, s.err
+	return workflowRunListResponse{Items: s.out}, s.err
 }
 
 type stubGetWorkflowRun struct {
@@ -193,10 +193,10 @@ func TestHandler_TriggerWorkflow_ReplayAnswers200(t *testing.T) {
 	}
 }
 
-func TestHandler_TriggerWorkflow_MapsSuspendedConflict(t *testing.T) {
+func TestHandler_TriggerWorkflow_MapsVersionConflict(t *testing.T) {
 	trigger := &stubTriggerWorkflow{err: &resource.ConflictError{
-		Resource: "workflow", ID: int64(5), Field: "suspend",
-		Message: "cannot trigger a suspended workflow",
+		Resource: "workflow", ID: int64(5), Field: "revision",
+		Message: "workflow revision has changed",
 	}}
 	_, router := newWorkflowHandler(nil, nil, trigger, nil, nil, nil, "")
 
@@ -248,12 +248,13 @@ func TestHandler_ListWorkflowRuns_DelegatesUnderWorkflowPrefix(t *testing.T) {
 	_, router := newWorkflowHandler(nil, nil, nil, listRuns, nil, nil, "")
 
 	resp := httptest.NewRecorder()
-	router.ServeHTTP(resp, httptest.NewRequest(stdhttp.MethodGet, "/api/v1/workflows/5/runs?limit=10&offset=2", nil))
+	router.ServeHTTP(resp, httptest.NewRequest(stdhttp.MethodGet, "/api/v1/workflows/5/runs?limit=10&offset=2&occurrence_key=confirmed-receipt", nil))
 
 	if resp.Code != stdhttp.StatusOK {
 		t.Fatalf("expected status=%d, got %d, body=%s", stdhttp.StatusOK, resp.Code, resp.Body.String())
 	}
-	if listRuns.in.WorkflowID != 5 || listRuns.in.Limit != 10 || listRuns.in.Offset != 2 {
+	if listRuns.in.WorkflowID != 5 || listRuns.in.Limit != 10 || listRuns.in.Offset != 2 ||
+		listRuns.in.OccurrenceKey != "confirmed-receipt" || listRuns.in.TenantID != "tenant-a" {
 		t.Fatalf("unexpected input: %+v", listRuns.in)
 	}
 }

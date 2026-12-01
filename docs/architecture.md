@@ -1,182 +1,195 @@
 # Architecture
 
-What OrbitJob is, structurally. This document describes **shape**, not status: it
-says what exists and where, not whether it works. Behaviour verdicts live in
-[status.md](status.md); decisions and their consequences live in
-`docs/superpowers/adr/` until they are moved here.
+OrbitJob runs workloads as Kubernetes Jobs and keeps definitions and execution
+history in PostgreSQL. When you trigger a job, the Admin API authorizes the
+request and publishes a JobRun. The Operator admits the Run, records its
+execution and creates a Kubernetes Job. Kubernetes starts the workload Pods.
+The Scheduler evaluates SLOs from recorded observations.
 
-Everything stated below was read from the code on 2026-09-18. Claims that could
-not be checked say so.
+## Components
 
-## What it is
-
-A Kubernetes-only run ledger. OrbitJob answers three questions about scheduled
-work — did it run, how many times, who triggered it. A tenant declares work as
-a `ScheduledJob` custom resource (a cron expression or nothing, a container
-image, a retry policy), and the platform materializes it, runs it when due or
-on a manual trigger, retries it, and records every attempt in the PostgreSQL
-ledger. Tenant isolation is enforced in the database with row level security,
-and authorization is a policy engine over API keys rather than a role on the
-key. Kubernetes is the only execution path; the legacy in-process pipeline that
-ran handlers inside OrbitJob processes was removed.
-
-## Processes
-
-Nine `cmd/` entrypoints. Three are long-running; the rest are tooling.
-
-| Process | Role |
+| Component | Responsibility |
 |---|---|
-| `admin-api` | The HTTP API. Tenant, key, policy, resource group, check and SLO management; read access to job definitions and runs; manual trigger; cancel. SELECT-only against the database. |
-| `scheduler` | Evaluates each active tenant's SLI snapshots against its error budgets on a five-minute loop and raises burn-rate alerts. It creates nothing. |
-| `operator` | Fires due schedules and due checks, reconciles `ScheduledJob` and `JobRun` custom resources into Kubernetes Jobs, and writes the run ledger plus the check-run read model. |
-| `configure` | Install-time CLI: `configure setup` generates the installation database state (bundled or external mode). |
-| `bootstrap` | Creates the first tenant and API key, then writes the key to a SecretWriter (local file or Kubernetes Secret). |
-| `migrate` | Applies `db/migrations`. Runs as a Helm hook. |
-| `openapi-gen` | Regenerates `api/openapi.yaml` from the handler definitions. |
-| `healthcheck` | Development and test helper. |
-| `orbitjob` | Developer CLI for an installed system: `checks`, `doctor`, `jobs`, `runs` and `status` subcommands. A client only — it talks to the admin API over HTTP and to the cluster through kubectl, and never opens a database connection. Exit codes 0, 1, 3 (not found) and 4 (auth). |
+| Admin API | Authenticates callers, enforces policies, writes management state and its transactional audit, publishes/cancels run resources, and reads execution history. It cannot write the execution ledger. |
+| Operator | Projects immutable revisions, admits runs, creates and observes Kubernetes Jobs, schedules jobs and Checks, synchronizes Functions, advances Workflows, recovers derived outcomes and prunes eligible history. |
+| Scheduler | Uses SLI snapshots to evaluate SLO budgets and burn alerts. It does not create workload Jobs. |
+| Definition admission | Validates final Job/Workflow definitions against checked-save identity before Kubernetes persistence, with explicit trusted native-writer exceptions. |
+| Log archive | Stores bounded execution evidence on a dedicated PVC and maintains a tenant-scoped PostgreSQL identity directory. It admits collector output and serves internal readers over mTLS. |
+| Fluent Bit collector | Reads mapped workload namespaces' node CRI output and forwards verified-source records to the archive. |
+| Console | Serves the browser authoring, execution, monitoring and access-management interface under the Admin API's `/console/` origin. |
+| CLI | Calls the HTTP API and uses kubectl for installation diagnostics; it has no database access. |
 
-## Layers
+Installation commands generate database credentials (`configure`), apply ordered
+checksummed migrations (`migrate`), deliver the bootstrap key and initialize
+the first Console account on a new Helm installation (`bootstrap`), and issue
+manual setup and recovery capabilities (`orbitjob-identity`). They
+require installation authority and are separate from ordinary workload clients.
+See [database setup](database-setup.md), [accounts](accounts.md) and
+[local deployment](local-deployment.md).
 
-```
-internal/
-  platform/     config, dbconfig, election, health, logger, metrics,
-                migrate, postgrestest, scan
-  core/         domain -> app -> store/postgres
-  admin/        app -> store/postgres -> http
-  operator/     the CRD reconciler
-  domain/       types shared across layers: resource, validation
-api/kubernetes/ CRD type definitions (ScheduledJob, JobRun)
-db/migrations/  schema authority
-```
+## Definitions and execution
 
-The dependency rule is one-way: `admin` and `operator` may import `core`;
-`core` may not import either. The compiler only catches the mutual case as an
-import cycle — a one-way `core` → `admin` import builds fine and quietly inverts
-the architecture. Check it directly:
+ScheduledJob and WorkflowJob are Kubernetes custom resources. Checks and
+Functions are stored through the Admin API. The Operator projects these
+configurations into immutable execution revisions. A JobRun represents a
+logical occurrence; a WorkflowRun coordinates its step Runs. Each platform
+Attempt binds to one Kubernetes Job. Kubernetes backoff can create multiple
+Pods within that Attempt.
 
-```bash
-go list -f '{{.ImportPath}} -> {{join .Imports " "}}' ./internal/core/... \
-  | grep -E "orbitjob/internal/(admin|operator)"
-```
+Manual job triggers and Function invocations publish JobRun resources;
+Workflow triggers publish WorkflowRun resources. The response includes the
+resource reference and occurrence key. The Operator later creates the ledger
+row, so an immediate history lookup can return no matches.
+Scheduled occurrences and workflow steps record their durable identity before
+publication. Reconciliation uses that stored identity after interruptions.
 
-On 2026-09-18 that returns nothing. `operator` imports
-`core/app/checkobserve`, `core/app/checkschedule`, `core/app/controlplane`,
-`core/app/execution`, `core/app/projection`, `core/domain/jobrun` and
-`core/domain/revision`, which is the permitted direction.
+The platform has one execution backend, Kubernetes Jobs. There is no
+in-process worker fallback. `timeoutSeconds` becomes a Kubernetes Job deadline
+for each Attempt; it does not bound the combined wall-clock time of all
+Attempts. [Execution model](concepts/execution-model.md) describes phases,
+retry budgets, concurrency and cancellation from a workload user's perspective.
 
-## Where state lives
+## Management and tenant boundaries
 
-PostgreSQL 17 is the only durable store. There is no cache and no second
-source of truth.
+A browser session identifies a personal user; an API key identifies an automation
+caller. Workspace membership and effective action/resource grants authorize
+workload requests. Installation-administrator status authorizes global account
+and workspace-metadata administration, with no implicit workload access.
 
-- **Tenant-owned tables** carry a `tenant_id` and row level security. The GUC
-  `app.tenant_id` is what the policies compare against; a connection that does
-  not set it sees nothing.
-- **`job_definition_revisions`** holds the materialized job definitions. The
-  operator projects each `ScheduledJob` custom resource into a revision here.
-- **`job_run_control_plane`** and **`job_run_attempts_control_plane`** are the
-  run ledger: one row per run and one per attempt, written by the operator in
-  the same transaction as it renders the Kubernetes Job. `orbitjob_admin` has
-  SELECT-only on all three tables — the API cannot write the ledger, which is
-  the product's anti-forgery claim.
-- **`audit_events`** is append-only and partitioned by `created_at`. It is the
-  only partitioned table.
+The API resolves trusted tenant, group and actor identity from authentication
+and the authorized target. Client JSON cannot replace those identities. Explicit
+Deny takes precedence. Missing grants deny access. Policy-boundary intersection
+and delegation containment fail closed when supported resource/action semantics
+cannot establish containment.
 
-Schema lives in `db/migrations/`: the baseline
-(`0001_baseline.up.sql`) plus `0002` (checks cut over to Kubernetes Jobs),
-`0003` (`resource_group_id` lineage on the ledger), `0004` (functions),
-`0005` (workflows) and `0006` (the tenant-admin actions that arm the
-function/workflow routes) — 20 relations carrying row level security. It is the
-authority; `charts/orbitjob/migrations/` is a generated copy, and `make
-helm-check` fails when the two drift.
+Group-aware resources and evidence resolve their actual parent group. Routes
+that cannot enforce group scope reject group-bound credentials. Platform callers
+select one authorized target tenant for both authorization and data access;
+a selector never grants cross-tenant access by itself. See
+[manage access](tasks/manage-access.md) and [security](../SECURITY.md).
 
-## Execution
+## Persistent state and database roles
 
-Kubernetes is the only execution path. The operator's schedule loop creates a
-`JobRun` custom resource for every due occurrence, its check loop does the same
-for due checks — the probe Jobs render from a digest-pinned curl image
-(`internal/core/app/projection/check.go:18`) — and the admin API creates one
-for a manual trigger; the operator renders each `JobRun` into a Kubernetes
-`batch/v1` Job from the definition's job template and records the run and its
-attempts in the ledger. A terminal run also upserts the check-run read model
-and the SLI snapshots from that outcome
-(`internal/core/app/checkobserve/recorder.go`). A cancel is a patch of
-`spec.cancelRequested` on the JobRun; the operator deletes the Kubernetes Job
-and closes the run as `Canceled`. The admin API's cluster identity is a
-per-namespace Role holding create/get/patch on `jobruns` and `workflowruns`,
-and nothing else (`charts/orbitjob/templates/admin-rbac.yaml`). A ledger row
-whose custom resource is missing resolves to `409 Conflict`, never `404`
-(`internal/admin/kube/jobrun.go:148`) — the API distinguishes "gone" from
-"never existed".
+PostgreSQL stores management state, immutable revisions, execution history,
+projection acknowledgements, audit events and the log identity directory.
 
-## Interfaces
+- `job_definition_revisions` stores executable snapshots.
+- `job_run_control_plane` and `job_run_attempts_control_plane` store Run and
+  Attempt facts; `workflow_run_control_plane` stores parent/step decisions.
+- Checks, Functions and their derived history expose management/query models.
+- SLI snapshots, SLO budgets and alerts record monitoring evidence.
+- Audit changes commit in the same transaction as their domain change.
+- `outcome_recorded_at` acknowledges required terminal projections;
+  `sli_snapshot_events` deduplicates a tenant/run/SLI increment with its snapshot
+  write. Deduplication facts outlive normal run pruning.
 
-**HTTP.** `api/openapi.yaml` (6,997 lines) is generated from the handler
-definitions and checked in. `make openapi-check` proves the file matches its
-generator. It does not prove either matches the handlers — a generator that
-omits a field makes both wrong together.
+Application roles do not own tenant tables. Repositories set transaction-local
+`app.tenant_id` before scoped queries, and RLS applies to those roles. The table
+owner is NOLOGIN; the migration identity can assume it. Admin has management
+writes and read-only execution history. Operator, scheduler, admission and
+archive use the Runtime login with their required runtime grants. Narrow SECURITY DEFINER operations
+cover identity resolution that must occur before a normal tenant transaction.
 
-**Kubernetes.** Four CRDs — `ScheduledJob`, `JobRun`, `WorkflowJob`,
-`WorkflowRun` — defined under `api/kubernetes/` and installed from
-`charts/orbitjob/crds/`. The operator reconciles all four: the workflow kinds
-have reconcilers in `internal/operator/` (`workflow.go`, `workflow_walker.go`,
-`workflow_retention.go`), the controller watches five resource kinds including
-`workflowruns` and `workflowjobs`, and `cmd/operator` runs the workflow
-advance, retention and function-sync loops under leader election
-(`internal/core/app/functionsync/`).
+The log archive uses the trusted Runtime DB identity. Admin reads its directory
+and commits audited cleanup requests; container output, manifests and lifecycle
+events live on the archive PVC. The database and filesystem do not share a
+transaction. [Execution logs](execution-logs.md) explains replay, capacity,
+retention and coordinated backup.
 
-## Deployment
+## Creation and immutable identity
 
-A Helm chart at `charts/orbitjob/`. Installation is ordered by hook weight, low
-first: `owner-init` creates and constrains the database roles (`-30`), the
-migrations ConfigMap is written (`-25`), `migrate` applies the schema (`-20`) —
-all on `pre-install,pre-upgrade`; the workloads come up; then `bootstrap` runs on
-`post-install,post-upgrade` (`-10`) to create the first tenant and key.
+Before requesting Job creation in Kubernetes, the Operator commits a
+`CreatingAttempt` intent with an empty UID. A subsequent transaction locks the
+Run and Attempt, checks current state and performs a bounded Job Ensure
+operation. An uncertain Kubernetes response cannot prove that no Job was
+created. Recovery resolves the original address, verifies complete identity
+and binds the confirmed UID.
 
-The chart takes a Secret name and a fixed set of key names for the database; it
-does not take a password per role.
+Later observations must match that immutable identity and preserve monotonic
+resourceVersion/phase processing. Names alone are insufficient. Current names
+retain complete occurrence digests; historical short names remain bounded lookup
+candidates only after complete identity checks. Mutation and retention use UID
+and resourceVersion guards against replacement resources.
 
-The chart installs the control plane into one namespace (`orbitjob-system` in
-the guides). Kubernetes Jobs and workload custom resources live in the exact
-namespaces configured by `operator.namespaceTenants`; each namespace maps to
-one tenant and receives namespaced operator RBAC. The kind development flow
-also uses `orbitjob` for PostgreSQL and `monitoring` for Prometheus and Grafana.
+Source admission and revision/lifecycle writes serialize through PostgreSQL
+locks in READ COMMITTED transactions. Replays resolve their original occurrence
+before admitting new work. Manual JobRun requests blocked by Forbid remain
+pending without a new ledger row. Scheduled skip/misfire handling and rejected
+Workflow occurrence receipts are separate admission contracts. Unknown
+executions retain their concurrency slot.
 
-The chart requires `operator.namespaceTenants`. It has no default on purpose:
-a default would bind a namespace to a tenant nobody chose.
+## Execution recovery and concurrent admission
 
-## Shape of the codebase
+A missing bound Job becomes nonterminal `ExecutionUnknown`. OrbitJob retains
+its original identity and observations; missing resources do not authorize
+another Attempt, a terminal outcome or release of a Forbid slot. Unknown
+Workflow steps block new work while already running siblings remain observable.
 
-Read on 2026-09-18, excluding `.git/` and `.claude/`:
+Cancellation patches intent with UID/resourceVersion checks. The Operator
+shortens the original Job deadline and requires controller stop acknowledgement
+before accepting a complete owned-Pod inventory. A deletion timestamp cannot
+establish that in-flight Pod creation ended. New workload Pods retain an
+Operator-owned termination-evidence finalizer so exit observations can survive
+controller cleanup.
 
-| | Files | Lines |
-|---|---|---|
-| Production Go (`cmd/`, `internal/`, `api/`) | 245 | 32,255 |
-| Test Go (`cmd/`, `internal/`, `api/`, `test/`, `db/`) | 240 | 45,201 |
-| `api/openapi.yaml` | 1 | 6,997 |
+The Operator commits complete owned-container evidence before releasing its
+finalizer with Pod UID/resourceVersion preconditions. Success, failure, retry
+and deadline handling preserve this persistence/release ordering before ledger
+progression. Cancellation deletes the original Job only after persisting stop
+proof and releasing the evidence finalizer, then checks that proof in a
+transaction before recording `Canceled`. A stopped or terminal Workflow parent blocks new child reservation/creation.
 
-Test code is about 1.4× production code. That ratio is not by itself good or
-bad; what it means depends on whether those tests run against the real
-dependencies, which is a question for [status.md](status.md).
+The cancellation confirmation window uses the persisted request timestamp; a
+restart does not extend it. A timeout preserves uncertainty and can recover from
+complete retained evidence. A definite evidence gap revokes proof and isolates
+the Attempt; a later narrower inventory cannot erase that gap. Legacy workloads
+without the evidence hold retain conservative recovery semantics. Node loss or
+external removal of evidence does not prove workload termination.
 
-## Where the truth lives
+Client-go Lease leadership coordinates singleton schedule, Check, Function,
+Workflow and retention loops. Lost leadership cancels and drains that term's
+work before recampaigning. Lease sessions do not provide universal fencing
+across PostgreSQL and Kubernetes. Transactional admission supplies the separate
+source-level concurrency boundary. Idempotent terminal-projection replay runs
+without requiring leadership.
 
-| Fact | Source |
-|---|---|
-| Go version, dependencies | `go.mod` |
-| HTTP contract | `api/openapi.yaml`, generated by `make openapi-gen` |
-| Database schema | `db/migrations/` |
-| Image tag, chart version | `charts/orbitjob/Chart.yaml` |
-| Environment variables | `deploy/env/*.env.example`, `charts/orbitjob/values.yaml` |
-| Commands and gates | `Makefile`, `CONTRIBUTING.md` |
-| Decisions and their consequences | `docs/superpowers/adr/` |
-| Known defects | `docs/known-issues.md` |
-| What works, what does not | [status.md](status.md) |
+## Terminal recovery and SLOs
 
-## What this document does not claim
+Terminal execution facts commit before derived Check, Function and SLI writes.
+Acknowledgement follows all required idempotent projections. Failed projections
+remain pending and protected from pruning. Per-tenant keyset scanning allows
+later healthy rows to progress despite earlier failures.
 
-It does not say that any of the above works. Structure being present and
-behaviour being correct are different claims, and this codebase has already been
-bitten once by treating the first as the second. Where a capability's status is
-not established, status.md says `unknown` rather than guessing.
+Migration 0012 preserves historical aggregates and acknowledges pre-cutover
+terminal rows. It does not reconstruct unprovable historical counts. Old
+operators must stop before that migration; see the
+[database cutover procedure](database-setup.md#writer-cutover).
+
+HTTP Checks execute digest-pinned probe containers. Confirmed outcomes produce
+Check results and five-minute SLI buckets. The scheduler evaluates SLO windows
+and burn alerts from those buckets. Criteria use produced status/duration facts;
+schedule adherence has no dedicated SLI derivation.
+
+## Browser and external interfaces
+
+The Admin image builds and serves a static Console. Its browser requests use a
+same-origin HttpOnly session cookie and an in-memory CSRF token. API keys remain
+separate automation credentials. The public documentation site accepts no
+installation credentials. Go-only API development can run without a frontend
+bundle; that does not establish a usable installed Console.
+
+Online definition routes accept typed Job/Workflow specs in mapped namespaces,
+with independent Apply permission, dry-run admission and UID/resourceVersion
+comparison. The default chart enables a fail-closed validating webhook that
+checks the final admitted spec against the reviewed digest and live operation.
+Explicit native writers still need a supported typed spec and bypass the
+checked-save receipt requirement. These routes do not expose arbitrary
+Kubernetes writes. Log reads resolve immutable ownership through retained history
+and require separate ReadLogs permission. The Admin API exposes no generic
+Kubernetes proxy, Secret, exec or attach interface.
+
+The HTTP contract is [OpenAPI](../api/openapi.yaml), served at `/openapi.json`.
+Structured logs, Prometheus metrics and `X-Trace-ID` support observation and
+request correlation. Distributed tracing spans and an OpenTelemetry exporter
+are not implemented. [Verification](verification.md) records scoped test and
+installation evidence; [known issues](known-issues.md) records remaining limits.

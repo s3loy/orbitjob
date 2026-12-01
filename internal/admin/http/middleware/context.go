@@ -3,6 +3,8 @@ package middleware
 import (
 	"context"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -20,6 +22,7 @@ const (
 
 const (
 	TenantSourceAPIKey  = "api_key"
+	TenantSourceSession = "session"
 	TenantSourceHeader  = "x-tenant-id"
 	TenantSourceDefault = "default"
 )
@@ -36,15 +39,37 @@ const (
 // Principal is the authenticated identity behind a request. It carries the
 // credential's own scope so handlers never have to re-read the key row.
 type Principal struct {
-	KeyID            string
-	TenantID         string // empty for a platform principal
-	Kind             string
-	ResourceGroupID  string
-	BoundaryPolicyID string
+	SubjectType       string
+	UserID            string
+	Username          string
+	DisplayName       string
+	InstallationAdmin bool
+	MembershipRole    string
+	SessionID         string
+	RecentAuthAt      time.Time
+	KeyID             string
+	TenantID          string // empty for a platform principal
+	Kind              string
+	ResourceGroupID   string
+	BoundaryPolicyID  string
+}
+
+func (p Principal) IsHuman() bool { return p.SubjectType == "user" && p.UserID != "" }
+func (p Principal) ActorID() string {
+	if p.IsHuman() {
+		return p.UserID
+	}
+	return p.KeyID
+}
+func (p Principal) ActorType() string {
+	if p.IsHuman() {
+		return "user"
+	}
+	return "api_key"
 }
 
 // IsPlatform reports whether this identity acts outside any tenant.
-func (p Principal) IsPlatform() bool { return p.Kind == KindPlatform }
+func (p Principal) IsPlatform() bool { return !p.IsHuman() && p.Kind == KindPlatform }
 
 // SetPrincipal records the authenticated identity on the request. The auth
 // middleware is the only caller; everything else reads it via PrincipalFrom.
@@ -100,3 +125,33 @@ func ResolveTenantID(c *gin.Context, fromRequest string) (string, error) {
 	}
 	return tid, nil
 }
+
+// ErrTenantMismatch denies a credential attempting to switch tenant scope.
+var ErrTenantMismatch = errors.New("tenant mismatch")
+
+// ResolveEffectiveTenant binds request targets to the authenticated credential.
+// Platform credentials have no default tenant and must select one explicitly.
+func ResolveEffectiveTenant(c *gin.Context, explicit string) (string, error) {
+	explicit = strings.TrimSpace(explicit)
+	p, ok := PrincipalFrom(c)
+	if !ok {
+		return "", ErrTenantRequired
+	}
+	if p.IsPlatform() {
+		if explicit == "" {
+			return "", ErrTenantRequired
+		}
+		return explicit, nil
+	}
+	if explicit != "" && explicit != p.TenantID {
+		return "", ErrTenantMismatch
+	}
+	if p.TenantID == "" {
+		return "", ErrTenantRequired
+	}
+	return p.TenantID, nil
+}
+
+// Resource lookup errors are classified without disclosing row existence.
+var ErrResourceUnavailable = errors.New("resource unavailable")
+var ErrAuthorizationLookup = errors.New("authorization lookup failed")

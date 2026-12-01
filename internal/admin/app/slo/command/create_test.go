@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"orbitjob/internal/core/domain/slo"
+	"orbitjob/internal/domain/validation"
+
+	"orbitjob/internal/platform/scan"
 )
 
 type stubSLOWriter struct {
@@ -43,7 +46,7 @@ func (s *stubSLOStatusChanger) ChangeStatus(_ context.Context, _, _ string, _ in
 
 func validSLOInput() CreateInput {
 	return CreateInput{
-		Name: "slo-1", TenantID: "t1", SLIID: 1, Target: 0.99,
+		Name: "slo-1", TenantID: sloCreateFixtureTenantID, SLIID: 1, Target: 0.99,
 		WindowType:        slo.WindowTypeRolling,
 		WindowDuration:    30 * 24 * time.Hour,
 		AlertFastBurnRate: 0.1,
@@ -96,7 +99,7 @@ func TestDeleteSLO_Success(t *testing.T) {
 	repo := &stubSLODeleter{}
 	uc := NewDeleteSLOUseCase(repo)
 
-	if err := uc.Delete(context.Background(), DeleteInput{TenantID: "t1", ID: 5, Version: 2}); err != nil {
+	if err := uc.Delete(context.Background(), DeleteInput{TenantID: sloCreateFixtureTenantID, ID: 5, Version: 2}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if repo.lastID != 5 {
@@ -108,7 +111,7 @@ func TestDeleteSLO_RepoError(t *testing.T) {
 	repo := &stubSLODeleter{err: errors.New("not found")}
 	uc := NewDeleteSLOUseCase(repo)
 
-	if err := uc.Delete(context.Background(), DeleteInput{TenantID: "t1", ID: 5, Version: 2}); err == nil {
+	if err := uc.Delete(context.Background(), DeleteInput{TenantID: sloCreateFixtureTenantID, ID: 5, Version: 2}); err == nil {
 		t.Fatal("expected error")
 	}
 }
@@ -117,7 +120,7 @@ func TestDeleteSLO_InvalidID(t *testing.T) {
 	repo := &stubSLODeleter{}
 	uc := NewDeleteSLOUseCase(repo)
 
-	if err := uc.Delete(context.Background(), DeleteInput{TenantID: "t1", ID: 0, Version: 2}); err == nil {
+	if err := uc.Delete(context.Background(), DeleteInput{TenantID: sloCreateFixtureTenantID, ID: 0, Version: 2}); err == nil {
 		t.Fatal("expected validation error for id<=0")
 	}
 	if repo.lastID != 0 {
@@ -129,7 +132,7 @@ func TestChangeSLOStatus_Success(t *testing.T) {
 	repo := &stubSLOStatusChanger{out: slo.Snapshot{ID: 5, Status: slo.StatusPaused}}
 	uc := NewChangeSLOStatusUseCase(repo)
 
-	result, err := uc.ChangeStatus(context.Background(), "t1", ChangeStatusInput{ID: 5, Version: 2, Status: slo.StatusPaused})
+	result, err := uc.ChangeStatus(context.Background(), sloCreateFixtureTenantID, ChangeStatusInput{ID: 5, Version: 2, Status: slo.StatusPaused})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -142,7 +145,7 @@ func TestChangeSLOStatus_InvalidID(t *testing.T) {
 	repo := &stubSLOStatusChanger{}
 	uc := NewChangeSLOStatusUseCase(repo)
 
-	_, err := uc.ChangeStatus(context.Background(), "t1", ChangeStatusInput{ID: 0, Status: slo.StatusPaused})
+	_, err := uc.ChangeStatus(context.Background(), sloCreateFixtureTenantID, ChangeStatusInput{ID: 0, Status: slo.StatusPaused})
 	if err == nil {
 		t.Fatal("expected validation error for id<=0")
 	}
@@ -152,7 +155,7 @@ func TestChangeSLOStatus_InvalidStatus(t *testing.T) {
 	repo := &stubSLOStatusChanger{}
 	uc := NewChangeSLOStatusUseCase(repo)
 
-	_, err := uc.ChangeStatus(context.Background(), "t1", ChangeStatusInput{ID: 5, Status: "bogus"})
+	_, err := uc.ChangeStatus(context.Background(), sloCreateFixtureTenantID, ChangeStatusInput{ID: 5, Status: "bogus"})
 	if err == nil {
 		t.Fatal("expected validation error for invalid status")
 	}
@@ -162,7 +165,7 @@ func TestChangeSLOStatus_RepoError(t *testing.T) {
 	repo := &stubSLOStatusChanger{err: errors.New("stale version")}
 	uc := NewChangeSLOStatusUseCase(repo)
 
-	_, err := uc.ChangeStatus(context.Background(), "t1", ChangeStatusInput{ID: 5, Status: slo.StatusPaused})
+	_, err := uc.ChangeStatus(context.Background(), sloCreateFixtureTenantID, ChangeStatusInput{ID: 5, Status: slo.StatusPaused})
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -172,7 +175,7 @@ func TestPauseSLO_SetsPausedStatus(t *testing.T) {
 	repo := &stubSLOStatusChanger{out: slo.Snapshot{ID: 5, Status: slo.StatusPaused}}
 	uc := NewChangeSLOStatusUseCase(repo)
 
-	_, err := uc.Pause(context.Background(), "t1", ChangeStatusInput{ID: 5, Version: 2})
+	_, err := uc.Pause(context.Background(), sloCreateFixtureTenantID, ChangeStatusInput{ID: 5, Version: 2})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -185,11 +188,67 @@ func TestResumeSLO_SetsActiveStatus(t *testing.T) {
 	repo := &stubSLOStatusChanger{out: slo.Snapshot{ID: 5, Status: slo.StatusActive}}
 	uc := NewChangeSLOStatusUseCase(repo)
 
-	_, err := uc.Resume(context.Background(), "t1", ChangeStatusInput{ID: 5, Version: 3})
+	_, err := uc.Resume(context.Background(), sloCreateFixtureTenantID, ChangeStatusInput{ID: 5, Version: 3})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if repo.lastStatus != slo.StatusActive {
 		t.Fatalf("expected status active, got %q", repo.lastStatus)
+	}
+}
+
+var sloCreateFixtureTenantID = scan.GenerateID()
+
+type precisionSLOWriter struct {
+	calls    int
+	duration time.Duration
+}
+
+func (s *precisionSLOWriter) Create(_ context.Context, _ string, spec slo.CreateSpec) (slo.Snapshot, error) {
+	s.calls++
+	s.duration = spec.WindowDuration
+	return slo.Snapshot{ID: 1, WindowDuration: spec.WindowDuration}, nil
+}
+
+func TestCreateSLO_WindowDurationPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		duration time.Duration
+		valid    bool
+	}{
+		{name: "zero", duration: 0},
+		{name: "negative", duration: -time.Second},
+		{name: "nanosecond", duration: time.Nanosecond},
+		{name: "millisecond", duration: time.Millisecond},
+		{name: "below one second", duration: 999 * time.Millisecond},
+		{name: "fractional seconds", duration: 1500 * time.Millisecond},
+		{name: "above maximum", duration: slo.MaxWindowDuration + time.Second},
+		{name: "one second", duration: time.Second, valid: true},
+		{name: "two seconds", duration: 2 * time.Second, valid: true},
+		{name: "one day", duration: 24 * time.Hour, valid: true},
+		{name: "maximum", duration: slo.MaxWindowDuration, valid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &precisionSLOWriter{}
+			in := validSLOInput()
+			in.WindowDuration = tc.duration
+			out, err := NewCreateSLOUseCase(repo).Create(context.Background(), in)
+			if tc.valid {
+				if err != nil {
+					t.Fatalf("valid duration rejected: %v", err)
+				}
+				if repo.calls != 1 || repo.duration != tc.duration || out.WindowDuration != tc.duration.String() {
+					t.Fatalf("duration changed: calls=%d stored=%v output=%q, want %v", repo.calls, repo.duration, out.WindowDuration, tc.duration)
+				}
+				return
+			}
+			var validationErr *validation.Error
+			if !validation.As(err, &validationErr) || validationErr.Field != "window_duration" {
+				t.Fatalf("expected window_duration validation error, got %v", err)
+			}
+			if repo.calls != 0 {
+				t.Fatalf("invalid duration reached repository %d times", repo.calls)
+			}
+		})
 	}
 }

@@ -1,0 +1,17 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { uiLocale } from '../i18n';
+const { base, link, t } = uiLocale(Astro.url.pathname);
+const hasArchive = Boolean(process.env.BENCHMARK_ARCHIVE);
+---
+<StarlightPage frontmatter={{ title: t('Benchmark process', '基准测试'), description: t('Look up Go benchmark results and rerun a measurement at the same commit.', '查询 Go 基准结果，在产生结果的提交上复测。'), tableOfContents: false, prev: false, next: false }}>
+  <p>{t('Each point in the benchmark history links to the commit that produced it. The workflow runs Go benchmarks with make bench and records time and allocation measurements for the selected packages.', '历史图表中的每个数据点都链接到产生结果的提交。Benchmark 工作流通过 make bench 在指定 Go 包中运行基准，记录耗时和内存分配。')}</p>
+  <ul>
+    {hasArchive && <li><a href={`${base}/dev/bench/`}>{t('Open the recorded benchmark history', '查看原始基准测试历史')}</a></li>}
+    <li><a href="https://github.com/s3loy/orbitjob/actions/workflows/benchmark.yml">{t('View Benchmark workflow runs', '查看 Benchmark 工作流运行记录')}</a></li>
+    <li><a href={`${link('docs/contribute/overview')}#benchmarks`}>{t('Reproduce a benchmark measurement', '复测一条基准结果')}</a></li>
+  </ul>
+  <h2>{t('Cluster load testing', '集群负载测试')}</h2>
+  <p>{t('Use a cluster load test to measure end-to-end throughput. The Go benchmarks measure in-process code and exclude cluster and database execution.', '端到端吞吐量由集群负载测试测量。Go 基准测试只测量进程内的代码，耗时不包含集群中的执行或数据库查询。')}</p>
+  <p><a href={link('docs/contribute/load-testing')}>{t('Run a cluster load test', '运行集群负载测试')}</a></p>
+</StarlightPage>

@@ -1,0 +1,18 @@
+apiVersion: workloads.orbitjob.io/v1alpha1
+kind: ScheduledJob
+metadata:
+  name: published-upgrade-history
+  namespace: orbitjob-tasks
+spec:
+  schedule: "0 0 30 2 *"
+  concurrencyPolicy: Forbid
+  timeoutSeconds: 120
+  history:
+    successfulRuns: 10
+    failedRuns: 10
+  retryPolicy:
+    maxAttempts: 1
+  jobTemplate:
+    image: busybox:1.37.0
+    command: ["sh", "-c", "echo published-upgrade-history"]
+    backoffLimit: 0

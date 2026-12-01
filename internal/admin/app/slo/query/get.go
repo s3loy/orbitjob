@@ -13,7 +13,7 @@ type sloReader interface {
 
 // budgetReader retrieves current budgets.
 type budgetReader interface {
-	GetCurrent(ctx context.Context, tenantID string, sloID int64) (slo.Budget, error)
+	GetCurrent(ctx context.Context, tenantID, resourceGroupID string, sloID int64) (slo.Budget, error)
 }
 
 // GetSLOUseCase handles SLO retrieval with current budget.
@@ -64,7 +64,7 @@ type BudgetItem struct {
 }
 
 // Get retrieves a single SLO with its current budget.
-func (uc *GetSLOUseCase) Get(ctx context.Context, tenantID, resourceGroupID string, id int64) (GetItem, error) {
+func (uc *GetSLOUseCase) Get(ctx context.Context, tenantID, resourceGroupID string, id int64, includeBudget bool) (GetItem, error) {
 	snap, err := uc.sloRepo.Get(ctx, tenantID, resourceGroupID, id)
 	if err != nil {
 		return GetItem{}, err
@@ -86,8 +86,13 @@ func (uc *GetSLOUseCase) Get(ctx context.Context, tenantID, resourceGroupID stri
 		UpdatedAt:         snap.UpdatedAt.Format("2006-01-02T15:04:05Z"),
 	}
 
+	// Only the HTTP authorization decision can request embedded evidence.
+	if !includeBudget {
+		return item, nil
+	}
+
 	// Try to get current budget (may not exist yet).
-	budget, err := uc.budgetRepo.GetCurrent(ctx, tenantID, snap.ID)
+	budget, err := uc.budgetRepo.GetCurrent(ctx, tenantID, resourceGroupID, snap.ID)
 	if err == nil {
 		item.CurrentBudget = &BudgetItem{
 			WindowStart:     budget.WindowStart.Format("2006-01-02T15:04:05Z"),

@@ -5,9 +5,10 @@
 #     dispatcher, or worker-pdb objects of any kind;
 #   - for each namespace in operator.namespaceTenants: exactly one Role and one
 #     RoleBinding named orbitjob-admin-api, granting the verbs create, get,
-#     patch on jobruns.workloads.orbitjob.io and on
-#     workflowruns.workloads.orbitjob.io in that namespace -- no more, no
-#     less, and no other namespaced Role grants jobruns anywhere;
+#     patch on jobruns/workflowruns and definitions; get Jobs and pods/log;
+#     get/list Pods in that namespace (ADR0010);
+#   - the log archive is granted JobRun and Pod watches in the configured
+#     workload namespaces, with exact read-only rules and RoleBindings;
 #   - with operator.enabled=false: the operator Deployment and the
 #     per-namespace admin RBAC do not render, while the admin ServiceAccount is
 #     retained (it renders unconditionally by chart contract);
@@ -247,6 +248,67 @@ count_doc() { # <kind> <namespace-or-empty> <name> <facts-file>
     '$1 == "DOC" && $3 == k && $4 == ns && $5 == n { c++ } END { print c + 0 }' "$4"
 }
 
+# Bootstrap retries verify an existing delivery Secret after a database commit.
+# The writer has a fixed name; the legacy chart value never configured it.
+# A custom value must neither break delivery nor broaden Secret read access.
+bootstrap_secret_name=$(sed -n 's/^[[:space:]]*defaultSecretName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
+  "$repo_root/internal/admin/bootstrap/bootstrap.go")
+bootstrap_create_rule='apiGroups=[""];resources=["secrets"];verbs=["create"]'
+bootstrap_install_read_rule='apiGroups=[""];resources=["secrets"];resourceNames=["bootstrap-api-key","orbitjob-initial-admin"];verbs=["get"]'
+bootstrap_upgrade_read_rule='apiGroups=[""];resources=["secrets"];resourceNames=["bootstrap-api-key"];verbs=["get"]'
+if [[ $bootstrap_secret_name != bootstrap-api-key ]]; then
+  fail "bootstrap-secret-target: bootstrap writer target is [$bootstrap_secret_name], expected bootstrap-api-key"
+else
+  ok "bootstrap-secret-target: writer uses the expected fixed delivery name"
+fi
+
+assert_bootstrap_rbac() { # <facts-file> <case> <secret-read-rule>
+  local bootstrap_facts=$1 case_name=$2 read_rule=$3 bootstrap_rule bootstrap_ref bootstrap_subj
+  bootstrap_rule=$(awk -F'\t' -v ns="$release_ns" '
+    $1 == "DOC" && $3 == "Role" && $4 == ns && $5 == "orbitjob-bootstrap-secret" { d = $2 }
+    $1 == "RULE" && $2 == d { print $3 }' "$bootstrap_facts")
+  bootstrap_ref=$(awk -F'\t' -v ns="$release_ns" '
+    $1 == "DOC" && $3 == "RoleBinding" && $4 == ns && $5 == "orbitjob-bootstrap-secret" { d = $2 }
+    $1 == "RB" && $2 == d { print $3 }' "$bootstrap_facts")
+  bootstrap_subj=$(awk -F'\t' -v ns="$release_ns" '
+    $1 == "DOC" && $3 == "RoleBinding" && $4 == ns && $5 == "orbitjob-bootstrap-secret" { d = $2 }
+    $1 == "SUBJ" && $2 == d { print $3 "/" $4 "@" $5 }' "$bootstrap_facts")
+  if [[ $(count_doc Role "$release_ns" orbitjob-bootstrap-secret "$bootstrap_facts") == 1 && \
+    $(count_doc RoleBinding "$release_ns" orbitjob-bootstrap-secret "$bootstrap_facts") == 1 && \
+    $bootstrap_rule == "$bootstrap_create_rule"$'\n'"$read_rule" && \
+    $bootstrap_ref == Role/orbitjob-bootstrap-secret && \
+    $bootstrap_subj == "ServiceAccount/orbitjob-bootstrap@$release_ns" ]]; then
+    ok "bootstrap-secret-rbac:$case_name limits reads to the expected bootstrap Secrets"
+  else
+    fail "bootstrap-secret-rbac:$case_name unexpected rules [$bootstrap_rule], roleRef [$bootstrap_ref] or subjects [$bootstrap_subj]"
+  fi
+}
+
+assert_bootstrap_rbac "$facts" install "$bootstrap_install_read_rule"
+bootstrap_custom_manifest=$workdir/manifest-bootstrap-custom.yaml
+if helm template chart-assert "$chart_dir" --namespace "$release_ns" \
+  -f "$values_enabled" --set-string bootstrap.secretName=unrelated-secret \
+  >"$bootstrap_custom_manifest" 2>"$workdir/render-bootstrap-custom.err"; then
+  extract_facts "$bootstrap_custom_manifest" "$workdir/facts-bootstrap-custom.tsv"
+  assert_bootstrap_rbac "$workdir/facts-bootstrap-custom.tsv" deprecated-custom-value "$bootstrap_install_read_rule"
+else
+  fail "bootstrap-secret-rbac: render failed with the deprecated custom value"
+fi
+bootstrap_upgrade_manifest=$workdir/manifest-bootstrap-upgrade.yaml
+if helm template chart-assert "$chart_dir" --namespace "$release_ns" \
+  --is-upgrade -f "$values_enabled" >"$bootstrap_upgrade_manifest"; then
+  extract_facts "$bootstrap_upgrade_manifest" "$workdir/facts-bootstrap-upgrade.tsv"
+  assert_bootstrap_rbac "$workdir/facts-bootstrap-upgrade.tsv" upgrade "$bootstrap_upgrade_read_rule"
+  if grep -q 'name: ORBITJOB_INITIAL_ADMIN_JOB_UID' "$manifest" &&
+    ! grep -q 'name: ORBITJOB_INITIAL_ADMIN_JOB_UID' "$bootstrap_upgrade_manifest"; then
+    ok "initial-admin-bootstrap: runs only on Helm install"
+  else
+    fail "initial-admin-bootstrap: job identity must be present on install and absent on upgrade"
+  fi
+else
+  fail "initial-admin-bootstrap: upgrade render failed"
+fi
+
 # --- rendered contract with the operator enabled ---------------------------
 
 for name in orbitjob-admin-api orbitjob-scheduler orbitjob-operator; do
@@ -256,6 +318,36 @@ for name in orbitjob-admin-api orbitjob-scheduler orbitjob-operator; do
     ok "workloads-rendered: Deployment $name"
   else
     fail "workloads-rendered: expected exactly 1 Deployment $name, found $c"
+  fi
+done
+
+# Scheduler readiness must exercise its DB-backed endpoint. Admin currently
+# exposes only /healthz; liveness/startup stay independent of the database.
+for name in orbitjob-admin-api orbitjob-scheduler; do
+  readiness=/healthz
+  [[ $name == orbitjob-scheduler ]] && readiness=/readyz
+  probes=$(awk -v deployment="$name" '
+    /^kind: / { kind = $2; name = ""; probe = "" }
+    /^  name:/ && name == "" { name = $2 }
+    /^          (readinessProbe|livenessProbe|startupProbe):/ {
+      probe = $1; sub(/:$/, "", probe)
+    }
+    kind == "Deployment" && name == deployment && probe != "" && /httpGet:.*path:/ {
+      path = $0
+      sub(/^.*path:[[:space:]]*/, "", path)
+      sub(/[,}].*$/, "", path)
+      gsub(/[[:space:]]/, "", path)
+      print probe "=" path
+      probe = ""
+    }
+  ' "$manifest")
+  expected_probes="readinessProbe=$readiness
+livenessProbe=/healthz
+startupProbe=/healthz"
+  if [[ $probes == "$expected_probes" ]]; then
+    ok "health-probes:$name readiness $readiness; liveness/startup /healthz"
+  else
+    fail "health-probes:$name probes are [$probes], want [$expected_probes]"
   fi
 done
 
@@ -278,7 +370,8 @@ for crd_name in jobruns.workloads.orbitjob.io workflowjobs.workloads.orbitjob.io
   fi
 done
 
-# Two rules, in document order: jobruns first, workflowruns second. Same verbs
+# Exact ADR0010 rules in document order. Definition writes and immutable log
+# ownership reads are namespaced and carry no delete/status/exec grant. Same verbs
 # on both -- create publishes, get answers a replayed trigger, patch carries a
 # cancel request (fan-out to step JobRuns in the workflow case).
 expected_rule_jobruns='apiGroups=["workloads.orbitjob.io"];resources=["jobruns"];verbs=["create","get","patch"]'
@@ -296,10 +389,15 @@ for entry in "${tenants[@]}"; do
   rule=$(awk -F'\t' -v ns="$ns" '
     $1 == "DOC" && $3 == "Role" && $4 == ns && $5 == "orbitjob-admin-api" { d = $2 }
     $1 == "RULE" && $2 == d { print $3 }' "$facts")
-  expected_rule="$expected_rule_jobruns
+  expected_rule='apiGroups=["workloads.orbitjob.io"];resources=["scheduledjobs","workflowjobs"];verbs=["get","create","patch"]
+apiGroups=["batch"];resources=["jobs"];verbs=["get"]
+apiGroups=[""];resources=["pods"];verbs=["get","list"]
+apiGroups=[""];resources=["pods/log"];verbs=["get"]'
+  expected_rule="$expected_rule
+$expected_rule_jobruns
 $expected_rule_workflowruns"
   if [[ $rule == "$expected_rule" ]]; then
-    ok "admin-rbac-rule:$ns grants only create,get,patch on jobruns and workflowruns"
+    ok "admin-rbac-rule:$ns grants exactly ADR0010 definition, run and bounded log access"
   else
     fail "admin-rbac-rule:$ns Role rules are [$rule], want [$expected_rule]"
   fi
@@ -358,10 +456,11 @@ for entry in "${tenants[@]}"; do
     $1 == "RULE" && $2 == d { print $3 }' "$facts")
   expected_operator_rule='apiGroups=["workloads.orbitjob.io"];resources=["scheduledjobs"];verbs=["get","list","watch","update","patch"]
 apiGroups=["workloads.orbitjob.io"];resources=["jobruns"];verbs=["get","list","watch","create","update","patch","delete"]
-apiGroups=["workloads.orbitjob.io"];resources=["workflowjobs","workflowruns"];verbs=["get","list","watch","patch"]
+apiGroups=["workloads.orbitjob.io"];resources=["workflowjobs"];verbs=["get","list","watch","patch"]
+apiGroups=["workloads.orbitjob.io"];resources=["workflowruns"];verbs=["get","list","watch","create","patch","delete"]
 apiGroups=["workloads.orbitjob.io"];resources=["scheduledjobs/status","jobruns/status","workflowruns/status","workflowjobs/status"];verbs=["get","update","patch"]
 apiGroups=["batch"];resources=["jobs"];verbs=["get","list","watch","create","update","patch","delete"]
-apiGroups=[""];resources=["pods"];verbs=["get","list","watch"]'
+apiGroups=[""];resources=["pods"];verbs=["get","list","watch","patch"]'
   if [[ $operator_rule == "$expected_operator_rule" ]]; then
     ok "operator-rbac-rule:$ns grants the exact reconciliation surface"
   else
@@ -386,6 +485,58 @@ apiGroups=[""];resources=["pods"];verbs=["get","list","watch"]'
     fail "operator-rbac-subject:$ns subjects are [$operator_subj], want [ServiceAccount/orbitjob-operator@$release_ns]"
   fi
 done
+
+expected_archive_rule='apiGroups=["workloads.orbitjob.io"];resources=["jobruns"];verbs=["get","list","watch"]
+apiGroups=["batch"];resources=["jobs"];verbs=["get"]
+apiGroups=[""];resources=["pods"];verbs=["get","list","watch"]
+apiGroups=[""];resources=["events"];verbs=["get","list"]'
+for entry in "${tenants[@]}"; do
+  ns=${entry%%=*}
+  for kind in Role RoleBinding; do
+    count=$(count_doc "$kind" "$ns" orbitjob-log-archive "$facts")
+    if [[ $count != 1 ]]; then
+      fail "archive-rbac:$ns expected exactly 1 $kind orbitjob-log-archive, found $count"
+    fi
+  done
+  archive_rule=$(awk -F'\t' -v ns="$ns" '
+    $1 == "DOC" && $3 == "Role" && $4 == ns && $5 == "orbitjob-log-archive" { d = $2 }
+    $1 == "RULE" && $2 == d { print $3 }' "$facts")
+  if [[ $archive_rule == "$expected_archive_rule" ]]; then
+    ok "archive-rbac-rule:$ns grants the exact read-only watch surface"
+  else
+    fail "archive-rbac-rule:$ns Role rules are [$archive_rule], want [$expected_archive_rule]"
+  fi
+  archive_binding=$(awk -F'\t' -v ns="$ns" '
+    $1 == "DOC" && $3 == "RoleBinding" && $4 == ns && $5 == "orbitjob-log-archive" { d = $2 }
+    $1 == "RB" && $2 == d { print $3 }
+    $1 == "SUBJ" && $2 == d { print $3 "/" $4 "@" $5 }' "$facts")
+  if [[ $archive_binding == "Role/orbitjob-log-archive
+ServiceAccount/orbitjob-log-archive@$release_ns" ]]; then
+    ok "archive-rbac-binding:$ns binds the archive ServiceAccount to the namespaced Role"
+  else
+    fail "archive-rbac-binding:$ns binding is [$archive_binding]"
+  fi
+done
+
+unexpected_archive_grants=$(awk -F'\t' -v release_ns="$release_ns" \
+  -v first_ns="${tenants[0]%%=*}" -v second_ns="${tenants[1]%%=*}" '
+  $1 == "DOC" {
+    kind[$2] = $3; ns[$2] = $4; name[$2] = $5
+    if (($3 == "Role" || $3 == "RoleBinding" || $3 == "ClusterRole" || $3 == "ClusterRoleBinding") &&
+        $5 == "orbitjob-log-archive" && !($3 ~ /^Role/ && ($4 == first_ns || $4 == second_ns)))
+      print $3 " " $4 "/" $5
+    next
+  }
+  $1 == "SUBJ" && $3 == "ServiceAccount" && $4 == "orbitjob-log-archive" && $5 == release_ns &&
+    !(kind[$2] == "RoleBinding" && ((name[$2] == "orbitjob-log-archive" && (ns[$2] == first_ns || ns[$2] == second_ns)) ||
+      (name[$2] == "orbitjob-log-volume" && ns[$2] == release_ns))) {
+    print kind[$2] " " ns[$2] "/" name[$2]
+  }' "$facts")
+if [[ -z $unexpected_archive_grants ]]; then
+  ok "archive-rbac-scope: no archive workload grant renders outside configured namespaces"
+else
+  fail "archive-rbac-scope: unexpected grants [$unexpected_archive_grants]"
+fi
 
 cluster_grants=$(awk -F'\t' '$1 == "DOC" && ($3 == "ClusterRole" || $3 == "ClusterRoleBinding") && $5 == "orbitjob-operator" { c++ } END { print c + 0 }' "$facts")
 if [[ $cluster_grants == 0 ]]; then
@@ -440,13 +591,13 @@ fi
 rogue=$(awk -F'\t' '
   $1 == "DOC" { rkind[$2] = $3; rns[$2] = $4; rname[$2] = $5; next }
   $1 == "RULE" && index($3, "resources=[\"jobruns\"]") > 0 {
-    if (rkind[$2] == "Role" && (rname[$2] == "orbitjob-admin-api" || rname[$2] == "orbitjob-operator")) next
+    if (rkind[$2] == "Role" && (rname[$2] == "orbitjob-admin-api" || rname[$2] == "orbitjob-operator" || rname[$2] == "orbitjob-log-archive")) next
     if (rkind[$2] == "Role") print "  Role " rname[$2] " ns=" rns[$2] ": " $3
   }' "$facts")
 if [[ -z $rogue ]]; then
-  ok "admin-rbac-rogue: no namespaced Role other than orbitjob-admin-api grants jobruns"
+  ok "workload-rbac-rogue: only the admin, operator and archive Roles grant jobruns"
 else
-  fail "admin-rbac-rogue: unexpected namespaced jobruns grants:
+  fail "workload-rbac-rogue: unexpected namespaced jobruns grants:
 $rogue"
 fi
 

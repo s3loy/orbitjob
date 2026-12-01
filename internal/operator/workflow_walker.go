@@ -3,6 +3,7 @@ package operator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"orbitjob/internal/core/domain/jobrun"
 	"orbitjob/internal/core/domain/revision"
 	"orbitjob/internal/core/domain/workflow"
+	corepostgres "orbitjob/internal/core/store/postgres"
 )
 
 // ActorWorkflowWalker names the walker in the ledger when it creates a step.
@@ -23,12 +25,14 @@ import (
 // non-empty CHECK, so the writer states who acted: the walker's role name.
 const ActorWorkflowWalker = "orbitjob-workflow-walker"
 
+var errWorkflowDurationUnavailable = errors.New("workflow duration unavailable")
+
 // WorkflowPublisher publishes step runs as JobRun CRs and patches a stop
 // request onto them. RunPublisher satisfies it; the narrow interface keeps the
 // walker from reaching for the dynamic client itself.
 type WorkflowPublisher interface {
 	Publish(ctx context.Context, run v1alpha1.JobRun) error
-	RequestCancel(ctx context.Context, namespace, name string) error
+	RequestCancel(ctx context.Context, namespace, name string, identity ...v1alpha1.RunIdentity) error
 }
 
 // WorkflowWalker advances open workflow runs: it creates ready tasks as
@@ -50,9 +54,11 @@ type WorkflowWalker struct {
 	Workflows WorkflowRunStore
 	Revisions WorkflowRevisionSource
 	Publisher WorkflowPublisher
+	// ObserveResource verifies the bound live CR and reads its cancel intent.
+	ObserveResource func(context.Context, string, workflow.Run) (bool, error)
 	// Outcomes, when set, supplies a terminal step's attempt timing so
 	// duration_ms conditions evaluate against the same fact the read models
-	// see. Without it those rules read a zero duration.
+	// see. Evaluating a duration rule without a reader is refused.
 	Outcomes controlplane.OutcomeReader
 	Tenants  []string
 	// Actor is the identity recorded against every step this walker creates.
@@ -74,7 +80,7 @@ type WorkflowWalker struct {
 // wedged workflow cannot stop the others; only a failure to list a tenant's
 // runs aborts the tick.
 func (w WorkflowWalker) Tick(ctx context.Context) (int, error) {
-	if w.Workflows == nil || w.Revisions == nil || w.Publisher == nil {
+	if w.Workflows == nil || w.Revisions == nil || w.Publisher == nil || w.ObserveResource == nil {
 		return 0, fmt.Errorf("workflow walker dependencies are required")
 	}
 	created := 0
@@ -109,10 +115,22 @@ func (w WorkflowWalker) Tick(ctx context.Context) (int, error) {
 // A task names its definition, a step row carries only the definition's uid;
 // the active-revision list answers both directions in one read per tick.
 func definitionIndex(defs []revision.Revision) map[string]revision.Revision {
-	index := make(map[string]revision.Revision, 2*len(defs))
+	index := make(map[string]revision.Revision, len(defs))
 	for _, rev := range defs {
-		index["name:"+rev.Identity.Name] = rev
 		index["uid:"+rev.Identity.SourceUID] = rev
+	}
+	return index
+}
+
+// workflowNamespaceIndex prevents a same-name definition of another namespace or
+// workload kind from entering a task's execution path.
+func workflowNamespaceIndex(all map[string]revision.Revision, namespace string) map[string]revision.Revision {
+	index := make(map[string]revision.Revision)
+	for _, rev := range all {
+		if rev.Identity.SourceMode == "kubernetes" && rev.Identity.Namespace == namespace {
+			index["name:"+rev.Identity.Name] = rev
+			index["uid:"+rev.Identity.SourceUID] = rev
+		}
 	}
 	return index
 }
@@ -131,6 +149,10 @@ func (w WorkflowWalker) now() time.Time {
 	return time.Now().UTC()
 }
 
+func (w WorkflowWalker) pastDeadline(run workflow.Run, dag workflow.DAG) bool {
+	return dag.TimeoutSeconds > 0 && w.now().Sub(run.CreatedAt) > time.Duration(dag.TimeoutSeconds)*time.Second
+}
+
 // advanceRun moves one open workflow run to its next state and reports how
 // many steps it created.
 //
@@ -141,28 +163,102 @@ func (w WorkflowWalker) now() time.Time {
 // write is idempotent or refused-and-harmless on replay, so a repeated pass
 // lands on the same state.
 func (w WorkflowWalker) advanceRun(ctx context.Context, tenant string, run workflow.Run, index map[string]revision.Revision) (int, error) {
-	dag, err := w.pinnedDAG(ctx, tenant, run)
+	if run.ResourceUID == "" {
+		workflowScheduleDecisions.WithLabelValues("waiting_publication").Inc()
+		return 0, nil
+	}
+	cancel, err := w.ObserveResource(ctx, tenant, run)
+	resourceLost := errors.Is(err, errWorkflowResourceLost)
+	if err != nil && !resourceLost {
+		return 0, err
+	}
+	if cancel && run.Phase != workflow.PhaseCancelRequested && run.Phase != workflow.PhaseCancelUnknown && !workflow.Terminal(run.Phase) {
+		if _, err := w.Workflows.UpdatePhase(ctx, tenant, run.ID, workflow.PhaseCancelRequested, nil); err != nil {
+			return 0, err
+		}
+		run.Phase = workflow.PhaseCancelRequested
+	}
+	dag, namespace, err := w.pinnedDAG(ctx, tenant, run)
 	if err != nil {
 		return 0, err
 	}
 
+	index = workflowNamespaceIndex(index, namespace)
+	if run.SnapshotVersion != 0 {
+		index, err = w.snapshotDefinitions(ctx, tenant, run, dag, namespace)
+		if err != nil {
+			return 0, err
+		}
+	}
 	steps, err := w.Workflows.Steps(ctx, tenant, run.ID)
 	if err != nil {
 		return 0, fmt.Errorf("list steps for workflow run %d: %w", run.ID, err)
 	}
-	stepByTask, states := w.stepFacts(ctx, tenant, run, dag, steps)
-
-	// A stopping run creates no new steps. CancelRequested is a user's stop;
-	// CancelUnknown is a stop the platform could not confirm, whose workflow
-	// can never complete — a CancelUnknown step has no transition out — so
-	// creating more work under either would be pretending the stop did not
-	// happen. FailFast stops on the first terminally failed step; in-flight
+	stepByTask, states := stepFacts(run, dag, steps)
+	canceling := run.Phase == workflow.PhaseCancelRequested || run.Phase == workflow.PhaseCancelUnknown
+	if resourceLost {
+		// The bound parent no longer exists. Resolve completed work from the
+		// ledger and stop outstanding work without using a replacement parent.
+		w.ProjectStatus = nil
+		_, terminal := workflow.DerivePhase(taskNames(dag), states, run.TaskDecisions)
+		if terminal {
+			return 0, w.recordOutcome(ctx, tenant, run, dag, steps, states, nil, 0, canceling)
+		}
+		if !canceling {
+			changed, err := w.Workflows.UpdatePhase(ctx, tenant, run.ID, workflow.PhaseCancelRequested, nil)
+			if err != nil {
+				return 0, err
+			}
+			if !changed {
+				return 0, nil
+			}
+			workflowScheduleDecisions.WithLabelValues("resource_lost").Inc()
+			slog.WarnContext(ctx, "stopping workflow after its original WorkflowRun was lost",
+				"tenant_id", tenant, "workflow_run_id", run.ID, "resource_uid", run.ResourceUID)
+			run.Phase = workflow.PhaseCancelRequested
+			canceling = true
+		}
+	}
+	deadlinePassed := false
+	isStopping := func() bool {
+		deadlinePassed = deadlinePassed || w.pastDeadline(run, dag)
+		return canceling || deadlinePassed
+	}
+	stopRequested := false
+	stopIfNeeded := func() error {
+		if stopRequested || !isStopping() {
+			return nil
+		}
+		stopRequested = true
+		return w.fanCancel(ctx, tenant, namespace, run, dag, steps, index)
+	}
+	// Repair may create the CR needed for cancellation. A failure on one step
+	// must still allow the stop request to reach every other step.
+	repairErr := w.repairStepObjects(ctx, tenant, namespace, run, steps, index, isStopping)
+	if err := errors.Join(repairErr, stopIfNeeded()); err != nil {
+		return 0, err
+	}
+	// A stopping run creates no new steps. CancelUnknown retains unresolved
+	// stop intent; retained trusted evidence may later confirm cancellation,
+	// but uncertainty never permits more work. FailFast stops on the first
+	// terminally failed step; in-flight
 	// steps are respected, not preempted. The deadline is the workflow's own
 	// wall clock: past it the run stops creating steps and asks the in-flight
 	// ones to stop, the same mechanics a cancel fans out.
-	canceling := run.Phase == workflow.PhaseCancelRequested || run.Phase == workflow.PhaseCancelUnknown
 	failFastTripped := dag.FailPolicy == workflow.FailPolicyFailFast && anyStepFailed(steps)
-	deadlinePassed := dag.TimeoutSeconds > 0 && w.now().Sub(run.CreatedAt) > time.Duration(dag.TimeoutSeconds)*time.Second
+	if dag.FailPolicy == workflow.FailPolicyFailFast {
+		for _, decision := range run.TaskDecisions {
+			if decision.Skipped && (decision.Reason == workflow.ReasonMissingJob || decision.Reason == workflow.ReasonDeadline) {
+				failFastTripped = true
+			}
+		}
+	}
+	uncertain := run.Phase == workflow.PhaseExecutionUnknown
+	for _, step := range steps {
+		if step.Phase == jobrun.ExecutionUnknown || step.Phase == jobrun.CancelUnknown {
+			uncertain = true
+		}
+	}
 
 	order, err := workflow.TopologicalSort(dag)
 	if err != nil {
@@ -181,6 +277,9 @@ func (w WorkflowWalker) advanceRun(ctx context.Context, tenant string, run workf
 		if _, decided := run.TaskDecisions[taskName]; decided {
 			continue
 		}
+		if uncertain && !stopRequested {
+			continue
+		}
 		task, err := dagTask(dag, taskName)
 		if err != nil {
 			return created, err
@@ -193,45 +292,80 @@ func (w WorkflowWalker) advanceRun(ctx context.Context, tenant string, run workf
 			continue
 		}
 
-		reason := sweepStopReason(canceling, failFastTripped, deadlinePassed)
+		reason := sweepStopReason(canceling, failFastTripped)
 		if reason == "" {
-			reason, err = taskSkipReason(task, states, run.TaskDecisions, decisions, run)
-			if err != nil {
-				return created, err
+			reason, err = w.taskSkipReason(ctx, tenant, task, stepByTask, states, run.TaskDecisions, decisions, run)
+			// Reading a duration can carry the pass across the deadline.
+			if stopErr := stopIfNeeded(); stopErr != nil {
+				return created, errors.Join(err, stopErr)
 			}
+			if err != nil {
+				if !deadlinePassed || !errors.Is(err, errWorkflowDurationUnavailable) {
+					return created, err
+				}
+				slog.Warn("workflow deadline reached with unavailable condition duration",
+					"tenant_id", tenant, "workflow_run_id", run.ID, "task", taskName, "error", err)
+			}
+		}
+		if reason == "" && deadlinePassed {
+			reason = workflow.ReasonDeadline
 		}
 		if reason != "" {
 			decisions[taskName] = workflow.TaskDecision{Skipped: true, Reason: reason}
 			continue
 		}
 
-		if err := w.createStep(ctx, tenant, run, task, index); err != nil {
+		if _, found := index["name:"+task.JobRef]; !found {
+			decisions[taskName] = workflow.TaskDecision{Skipped: true, Reason: workflow.ReasonMissingJob}
+			workflowScheduleDecisions.WithLabelValues("missing_job_reference").Inc()
+			slog.Warn("workflow task references an unavailable ScheduledJob", "tenant_id", tenant, "workflow_run_id", run.ID, "namespace", namespace, "task", task.Name, "job_ref", task.JobRef)
+			if dag.FailPolicy == workflow.FailPolicyFailFast {
+				failFastTripped = true
+			}
+			continue
+		}
+		step, createErr := w.createStep(ctx, tenant, namespace, run, task, index, isStopping)
+		if step.ID != 0 {
+			steps = append(steps, step)
+		}
+		switch {
+		case createErr == nil:
+			created++
+		case errors.Is(createErr, jobrun.ErrAdmissionBlocked), errors.Is(createErr, corepostgres.ErrWorkflowBlocked):
+			createErr = nil
+		}
+		if err := errors.Join(createErr, stopIfNeeded()); err != nil {
 			return created, err
 		}
-		created++
 	}
 
-	return created, w.recordOutcome(ctx, tenant, run, dag, steps, states, decisions, created, canceling || deadlinePassed, index)
+	if err := stopIfNeeded(); err != nil {
+		return created, err
+	}
+	return created, w.recordOutcome(ctx, tenant, run, dag, steps, states, decisions, created, stopRequested)
 }
 
 // pinnedDAG loads the run's pinned workflow revision and decodes it into the
 // walker's view. The revision — not the WorkflowJob's current spec — is what a
 // run executes, so editing the definition cannot reshape a run already in
 // flight.
-func (w WorkflowWalker) pinnedDAG(ctx context.Context, tenant string, run workflow.Run) (workflow.DAG, error) {
+func (w WorkflowWalker) pinnedDAG(ctx context.Context, tenant string, run workflow.Run) (workflow.DAG, string, error) {
 	rev, err := w.Revisions.RevisionByID(ctx, tenant, run.RevisionID)
 	if err != nil {
-		return workflow.DAG{}, fmt.Errorf("load pinned revision %d for workflow run %d: %w", run.RevisionID, run.ID, err)
+		return workflow.DAG{}, "", fmt.Errorf("load pinned revision %d for workflow run %d: %w", run.RevisionID, run.ID, err)
+	}
+	if rev.Identity.SourceMode != workflow.SourceModeWorkflow || rev.Identity.SourceUID != run.SourceUID {
+		return workflow.DAG{}, "", fmt.Errorf("workflow run %d pinned identity mismatch", run.ID)
 	}
 	var declared v1alpha1.WorkflowJobSpec
 	if err := json.Unmarshal([]byte(rev.NormalizedSpec), &declared); err != nil {
-		return workflow.DAG{}, fmt.Errorf("decode pinned revision %d: %w", rev.ID, err)
+		return workflow.DAG{}, "", fmt.Errorf("decode pinned revision %d: %w", rev.ID, err)
 	}
 	dag := workflow.DAGFromSpec(declared)
 	if err := workflow.ValidateDAG(dag); err != nil {
-		return workflow.DAG{}, fmt.Errorf("workflow revision %d is not a valid DAG: %w", rev.ID, err)
+		return workflow.DAG{}, "", fmt.Errorf("workflow revision %d is not a valid DAG: %w", rev.ID, err)
 	}
-	return dag, nil
+	return dag, rev.Identity.Namespace, nil
 }
 
 // stepFacts maps step rows back to their tasks — the ledger row does not carry
@@ -240,16 +374,13 @@ func (w WorkflowWalker) pinnedDAG(ctx context.Context, tenant string, run workfl
 // over. The set holds a task's state only once the step has resolved: a
 // terminal phase, or CancelUnknown, which is terminal-but-undecided and
 // dominates the roll-up. A step still running is absent, which is what keeps
-// the workflow Running. A resolved step's attempt timing is not on its row, so
-// duration_ms operands are enriched from the same terminal-outcome read the
-// read models use, only when the walker was wired with a reader.
-func (w WorkflowWalker) stepFacts(ctx context.Context, tenant string, run workflow.Run, dag workflow.DAG, steps []workflow.StepRun) (map[string]workflow.StepRun, map[string]workflow.StepState) {
+// the workflow Running. Attempt timing is loaded only for conditions that the
+// walker evaluates; cancellation and phase derivation need no timing operand.
+func stepFacts(run workflow.Run, dag workflow.DAG, steps []workflow.StepRun) (map[string]workflow.StepRun, map[string]workflow.StepState) {
 	byKey := make(map[string]workflow.StepRun, len(steps))
 	for _, step := range steps {
 		byKey[step.OccurrenceKey] = step
 	}
-	needDurations := dagHasDurationRules(dag) && w.Outcomes != nil
-
 	stepByTask := make(map[string]workflow.StepRun, len(steps))
 	states := make(map[string]workflow.StepState, len(steps))
 	for _, task := range dag.Tasks {
@@ -258,33 +389,23 @@ func (w WorkflowWalker) stepFacts(ctx context.Context, tenant string, run workfl
 			continue
 		}
 		stepByTask[task.Name] = step
-		if !jobrun.Terminal(step.Phase) && step.Phase != jobrun.CancelUnknown {
+		if !jobrun.Terminal(step.Phase) && step.Phase != jobrun.CancelUnknown && step.Phase != jobrun.ExecutionUnknown {
 			continue
 		}
-		state := workflow.StepState{Phase: step.Phase, Attempt: step.Attempt}
-		if needDurations && jobrun.Terminal(step.Phase) {
-			outcome, err := w.Outcomes.TerminalOutcome(ctx, tenant, step.ID)
-			if err == nil && !outcome.StartedAt.IsZero() && !outcome.CompletedAt.IsZero() {
-				state.DurationMs = outcome.CompletedAt.Sub(outcome.StartedAt).Milliseconds()
-			}
-		}
-		states[task.Name] = state
+		states[task.Name] = workflow.StepState{Phase: step.Phase, Attempt: step.Attempt}
 	}
 	return stepByTask, states
 }
 
-// sweepStopReason decides whether a sweep-level stop applies to a task that
-// has neither a step nor a decision yet. Precedence follows what actually
-// happened to the run: a stop first, then the fail policy, then the deadline
-// the run outlived.
-func sweepStopReason(canceling, failFastTripped, deadlinePassed bool) string {
+// sweepStopReason selects the stop reason that takes precedence over task
+// conditions. A deadline only supersedes work that cannot be skipped based
+// on those conditions.
+func sweepStopReason(canceling, failFastTripped bool) string {
 	switch {
 	case canceling:
 		return workflow.ReasonCanceled
 	case failFastTripped:
 		return workflow.ReasonFailFast
-	case deadlinePassed:
-		return workflow.ReasonDeadline
 	default:
 		return ""
 	}
@@ -300,7 +421,7 @@ func dependenciesResolved(
 	passDecisions map[string]workflow.TaskDecision,
 ) bool {
 	for _, dep := range task.DependsOn {
-		if _, resolved := states[dep]; resolved {
+		if state, resolved := states[dep]; resolved && jobrun.Terminal(state.Phase) {
 			continue
 		}
 		if decision, decided := storedDecisions[dep]; decided && decision.Skipped {
@@ -321,10 +442,11 @@ func dependenciesResolved(
 // never ran". A declared condition is evaluated once, here, against the
 // resolved states: EvaluateCondition errors when a rule reads a task with no
 // recorded state, and since validation pins rules to dependencies and
-// resolution pins dependencies to states, an error is a walker bug and is
-// surfaced, never swallowed into a skip.
-func taskSkipReason(
-	task workflow.Task, states map[string]workflow.StepState,
+// resolution pins dependencies to states, evaluation errors are surfaced.
+// Missing duration evidence prevents evaluation independently of validation.
+func (w WorkflowWalker) taskSkipReason(
+	ctx context.Context, tenant string, task workflow.Task,
+	steps map[string]workflow.StepRun, states map[string]workflow.StepState,
 	storedDecisions map[string]workflow.TaskDecision,
 	passDecisions map[string]workflow.TaskDecision, run workflow.Run,
 ) (string, error) {
@@ -342,6 +464,28 @@ func taskSkipReason(
 	if task.Condition == nil {
 		return "", nil
 	}
+	for _, rule := range task.Condition.Rules {
+		if rule.Field != workflow.FieldDurationMs {
+			continue
+		}
+		if w.Outcomes == nil {
+			return "", fmt.Errorf("%w: workflow duration rules require outcome reader", errWorkflowDurationUnavailable)
+		}
+		step, found := steps[rule.Task]
+		if !found || !jobrun.Terminal(step.Phase) {
+			return "", fmt.Errorf("duration operand for task %s has no terminal step", rule.Task)
+		}
+		outcome, err := w.Outcomes.TerminalOutcome(ctx, tenant, step.ID)
+		if err != nil {
+			return "", fmt.Errorf("%w: read duration for terminal step %d: %w", errWorkflowDurationUnavailable, step.ID, err)
+		}
+		if outcome.StartedAt.IsZero() || outcome.CompletedAt.IsZero() {
+			return "", fmt.Errorf("%w: terminal step %d has no measured duration", errWorkflowDurationUnavailable, step.ID)
+		}
+		state := states[rule.Task]
+		state.DurationMs = outcome.CompletedAt.Sub(outcome.StartedAt).Milliseconds()
+		states[rule.Task] = state
+	}
 	pass, err := workflow.EvaluateCondition(task.Condition, states)
 	if err != nil {
 		return "", fmt.Errorf("evaluate condition for task %s of workflow run %d: %w", task.Name, run.ID, err)
@@ -356,32 +500,33 @@ func taskSkipReason(
 // order: the row is the ledger's fact and the run reconciler refuses a CR
 // without it, so a crash between the two leaves a row the next tick
 // re-publishes for — never a CR the ledger does not know.
-func (w WorkflowWalker) createStep(ctx context.Context, tenant string, run workflow.Run, task workflow.Task, index map[string]revision.Revision) error {
+func (w WorkflowWalker) createStep(ctx context.Context, tenant, namespace string, run workflow.Run, task workflow.Task, index map[string]revision.Revision, isStopping func() bool) (workflow.StepRun, error) {
 	def, ok := index["name:"+task.JobRef]
-	if !ok {
-		return fmt.Errorf("workflow run %d task %s references unknown definition %q", run.ID, task.Name, task.JobRef)
+	if !ok || def.Identity.SourceMode != "kubernetes" || def.Identity.Namespace != namespace {
+		return workflow.StepRun{}, fmt.Errorf("workflow run %d task %s references unknown definition %q", run.ID, task.Name, task.JobRef)
 	}
 	var declared v1alpha1.ScheduledJobSpec
 	if err := json.Unmarshal([]byte(def.NormalizedSpec), &declared); err != nil {
-		return fmt.Errorf("decode definition %s revision %d: %w", def.Identity.Name, def.ID, err)
+		return workflow.StepRun{}, fmt.Errorf("decode definition %s revision %d: %w", def.Identity.Name, def.ID, err)
 	}
 	key := workflow.StepOccurrenceKey(run.SourceUID, run.OccurrenceKey, task.Name)
-	if _, _, err := w.Workflows.CreateStepForTenant(ctx, tenant, run.ID, workflow.StepRun{
+	stored, _, err := w.Workflows.CreateStepForTenant(ctx, tenant, run.ID, workflow.StepRun{
 		SourceUID:     def.Identity.SourceUID,
 		RevisionID:    def.ID,
 		OccurrenceKey: key,
 		Trigger:       jobrun.Workflow,
 		Phase:         jobrun.Pending,
-	}, declared.RetryPolicy.EffectiveMaxAttempts(), w.actor()); err != nil {
-		return fmt.Errorf("create step for task %s of workflow run %d: %w", task.Name, run.ID, err)
+	}, declared.RetryPolicy.EffectiveMaxAttempts(), w.actor())
+	if err != nil {
+		return workflow.StepRun{}, fmt.Errorf("create step for task %s of workflow run %d: %w", task.Name, run.ID, err)
 	}
 	// Publish unconditionally, the scheduler's repair move: dedup makes the
 	// row insert a no-op on replay, and an idempotent publish repairs a CR
 	// lost to a crash between row and object.
-	if err := w.Publisher.Publish(ctx, w.stepObject(def, declared, run, key)); err != nil {
-		return fmt.Errorf("publish step for task %s of workflow run %d: %w", task.Name, run.ID, err)
+	if err := w.repairStepObject(ctx, tenant, namespace, run, stored, index, isStopping); err != nil {
+		return stored, fmt.Errorf("publish step for task %s of workflow run %d: %w", task.Name, run.ID, err)
 	}
-	return nil
+	return stored, nil
 }
 
 // stepObject renders the JobRun CR for one step: an ordinary run of the
@@ -432,36 +577,32 @@ func (w WorkflowWalker) stepObject(def revision.Revision, declared v1alpha1.Sche
 //
 // The phase write is one call even when decisions and a terminal verdict land
 // together: UpdatePhase merges decisions per task and refuses a write to a run
-// that already finished, so a replay of a finished run costs nothing. A
-// workflow with a CancelUnknown step records CancelUnknown once — it is sticky
-// and non-terminal, and the store refuses every later write, which is exactly
-// the once-only bookkeeping the phase needs.
+// that already finished, so a replay of a finished run costs nothing.
+// A child cancellation gap isolates a parent without its own stop intent.
 func (w WorkflowWalker) recordOutcome(
 	ctx context.Context, tenant string, run workflow.Run, dag workflow.DAG,
 	steps []workflow.StepRun, states map[string]workflow.StepState,
-	decisions map[string]workflow.TaskDecision, created int, fanCancel bool,
-	index map[string]revision.Revision,
+	decisions map[string]workflow.TaskDecision, created int, stopping bool,
 ) error {
-	if fanCancel {
-		if err := w.fanCancel(ctx, tenant, run, dag, steps, index); err != nil {
-			return err
-		}
-	}
-
 	merged := mergeDecisions(run, decisions)
 	phase, terminal := workflow.DerivePhase(taskNames(dag), states, merged)
 	next := run.Phase
 	switch {
+	case terminal && (run.Phase == workflow.PhaseCancelRequested || run.Phase == workflow.PhaseCancelUnknown):
+		next = workflow.PhaseCanceled
 	case terminal:
 		next = phase
 	case phase == workflow.PhaseCancelUnknown:
-		// CancelUnknown dominates the roll-up and the row alike: a stop the
-		// platform could not confirm is not an outcome, the workflow stays
-		// non-terminal, and no later phase — not even a recorded stop
-		// request — may overwrite the one honest signal the row holds. Every
-		// decision-trail write that follows carries the same phase until the
-		// unknown resolves.
+		if stopping {
+			next = phase
+		} else {
+			// A stop of one child is not a stop request for its siblings.
+			next = workflow.PhaseExecutionUnknown
+		}
+	case phase == workflow.PhaseExecutionUnknown && !stopping:
 		next = phase
+	case run.Phase == workflow.PhaseExecutionUnknown && phase == workflow.PhaseRunning:
+		next = workflow.PhaseRunning
 	case run.Phase == workflow.PhasePending && (len(steps) > 0 || len(decisions) > 0 || created > 0):
 		next = workflow.PhaseRunning
 	}
@@ -490,49 +631,32 @@ func (w WorkflowWalker) recordOutcome(
 
 // fanCancel patches the stop request onto every in-flight step of a stopping
 // run. Terminal steps are done and left alone; a CancelUnknown step is
-// deliberately skipped — its run already carries a stop the platform could
-// not confirm, and re-patching would push its reconciliation into a phase
-// transition the run lifecycle refuses. Each patched step then travels the
-// ordinary per-run cancel path, which deletes the Kubernetes Job and observes
-// it gone before recording Canceled; the workflow-level Canceled waits for
-// those facts, it does not presume them.
-func (w WorkflowWalker) fanCancel(ctx context.Context, tenant string, run workflow.Run, dag workflow.DAG, steps []workflow.StepRun, index map[string]revision.Revision) error {
+// deliberately skipped because its cancellation intent is already committed.
+// Its recovery path can still confirm a trusted stop after a deletion delay.
+// Each patched step uses the ordinary per-run cancellation path: controller
+// acknowledgement, persisted termination evidence, hold release and confirmed
+// Job removal. The workflow-level Canceled waits for those facts.
+func (w WorkflowWalker) fanCancel(ctx context.Context, tenant, namespace string, run workflow.Run, dag workflow.DAG, steps []workflow.StepRun, index map[string]revision.Revision) error {
 	byKey := make(map[string]workflow.StepRun, len(steps))
 	for _, step := range steps {
 		byKey[step.OccurrenceKey] = step
 	}
+	var failures []error
 	for _, task := range dag.Tasks {
 		step, ok := byKey[workflow.StepOccurrenceKey(run.SourceUID, run.OccurrenceKey, task.Name)]
 		if !ok || jobrun.Terminal(step.Phase) || step.Phase == jobrun.CancelUnknown {
 			continue
 		}
-		def, ok := index["name:"+task.JobRef]
-		if !ok {
-			// The definition is gone; its CRs went with it via the owner
-			// reference, so there is nothing to patch and nothing will run.
-			continue
+		def, err := w.stepRevision(ctx, tenant, namespace, run, step, index)
+		if err == nil {
+			identity := v1alpha1.RunIdentity{SourceUID: step.SourceUID, OccurrenceKey: step.OccurrenceKey, RevisionID: step.RevisionID, Trigger: v1alpha1.Workflow}
+			err = w.Publisher.RequestCancel(ctx, namespace, def.Identity.Name, identity)
 		}
-		key := workflow.StepOccurrenceKey(run.SourceUID, run.OccurrenceKey, task.Name)
-		name := v1alpha1.RunObjectName(def.Identity.Name, key)
-		if err := w.Publisher.RequestCancel(ctx, def.Identity.Namespace, name); err != nil {
-			return fmt.Errorf("request cancel for step %s of workflow run %d: %w", task.Name, run.ID, err)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("request cancel for step %s of workflow run %d: %w", task.Name, run.ID, err))
 		}
 	}
-	return nil
-}
-
-func dagHasDurationRules(dag workflow.DAG) bool {
-	for _, task := range dag.Tasks {
-		if task.Condition == nil {
-			continue
-		}
-		for _, rule := range task.Condition.Rules {
-			if rule.Field == workflow.FieldDurationMs {
-				return true
-			}
-		}
-	}
-	return false
+	return errors.Join(failures...)
 }
 
 func ptr[T any](v T) *T { return &v }

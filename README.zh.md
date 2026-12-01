@@ -1,109 +1,117 @@
-# OrbitJob
+<p align="center">
+  <img src="site/public/favicon.svg" alt="OrbitJob 标识" width="80" height="80">
+</p>
 
-[![Go](https://img.shields.io/badge/Go-1.27.1-00ADD8?logo=go)](https://go.dev)
-[![License](https://img.shields.io/github/license/s3loy/orbitjob)](./LICENSE)
-[![golangci-lint](https://github.com/s3loy/orbitjob/actions/workflows/lint.yml/badge.svg)](https://github.com/s3loy/orbitjob/actions/workflows/lint.yml)
-[![Build Status](https://github.com/s3loy/orbitjob/actions/workflows/ci.yml/badge.svg)](https://github.com/s3loy/orbitjob/actions/workflows/ci.yml)
-[![govulncheck](https://github.com/s3loy/orbitjob/actions/workflows/govulncheck.yml/badge.svg)](https://github.com/s3loy/orbitjob/actions/workflows/govulncheck.yml)
-[![Coverage Status](https://codecov.io/gh/s3loy/orbitjob/graph/badge.svg)](https://codecov.io/gh/s3loy/orbitjob)
+<h1 align="center" id="orbitjob">OrbitJob</h1>
 
-[English](./README.md)
+<p align="center">
+  <strong>在 Kubernetes 上运行容器作业与工作流</strong>
+</p>
 
-一个跑在 Kubernetes 上的 run ledger
+<p align="center">
+  <a href="https://github.com/s3loy/orbitjob/actions/workflows/ci.yml?query=branch%3Adev"><img src="https://github.com/s3loy/orbitjob/actions/workflows/ci.yml/badge.svg?branch=dev" alt="dev 分支 CI"></a>
+  <a href="https://github.com/s3loy/orbitjob/releases"><img src="https://img.shields.io/github/v/release/s3loy/orbitjob?color=3977b8" alt="最新发布版本"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-3977b8" alt="BSD 3-Clause 许可证"></a>
+</p>
 
-## 快速启动
+<p align="center">
+  <a href="#开始使用">开始使用</a> ·
+  <a href="https://dev.orbitjob.pages.dev/zh-cn/">开发文档</a> ·
+  <a href="#参与贡献">参与贡献</a> ·
+  <a href="README.md">English</a>
+</p>
 
-使用已发布版本快速安装需要 `kind`、`kubectl`、`helm` 和 `make`：
+OrbitJob 在 Kubernetes 上按计划或按需运行容器工作负载。在 Console 中定义作业，
+将多个作业编排为 Workflow，或通过 Function 调用指定版本的容器定义。
+HTTP API 和 CLI 可将执行操作接入现有工具。
 
-```bash
-# 1. 创建 kind 集群
-make kind-up
+每次运行都会记录定义修订版本、触发标识和执行尝试。工作负载清理后仍可读取保留的归档日志，
+其中会标出已知的采集缺口。
 
-# 2. 安装 PostgreSQL 并生成 orbitjob-database Secret
-make kind-db
+## 主要功能
 
-# 3. 安装 v0.2.1 镜像；values 文件提供本地 tenant 映射
-helm upgrade --install orbitjob ./charts/orbitjob \
-  --namespace orbitjob-system \
-  -f deploy/kind/values-dev.yaml \
-  --set-string global.imageTag=v0.2.1 \
-  --set-string global.imagePullPolicy=IfNotPresent \
-  --wait --timeout=10m
+- **作业：** 手动与 cron 触发、时区、并发策略、重试、截止时间和取消。
+- **工作流：** 作业依赖、定时与手动启动、失败策略，以及对工作流任务的取消。
+- **Function：** 容器定义的版本管理、调用及执行历史。
+- **执行历史与日志：** 定义修订版本、请求身份、Attempt 结果，以及包含采集缺口说明的归档输出。
+- **HTTP 监测：** 定期 Check、服务等级指标与目标、错误预算和消耗速率告警。
+- **工作区访问：** 个人账户、工作区成员、范围受限的授权，以及供自动化使用的专用 API key。
 
-# 4. 导出 API key 并验证
-source <(make kind-env)
-kubectl -n orbitjob-system port-forward svc/orbitjob-admin-api 18080:8080 &
-curl -H "Authorization: Bearer $ORBITJOB_API_KEY" http://localhost:18080/api/v1/tenants
-```
+## 开始使用
 
-验证本地源码时运行 `bash scripts/quickstart.sh`，它会构建并加载 `:dev`
-镜像。完整流程见 [`docs/local-deployment.md`](docs/local-deployment.md)。
+从当前开发源码构建，在本地 kind 集群中运行一个 Shell 作业。
+使用已发布版本时，按该版本 Git 标签中的文档和配套产物安装。
 
-Admin API 顺带暴露 `/metrics` 和 `/openapi.json`。
+### 使用要求
 
-监控是独立的 kube-prometheus-stack 发布：
+- 支持 BuildKit 的 Docker，至少分配 4 个 vCPU 和 8 GiB 内存，其存储磁盘至少有 40 GiB 可用空间。
+- Git、Bash、Go 1.27.4 或更高版本、GNU make、kind、Helm 4、kubectl、netcat、OpenSSL 和 shasum。
+  kubectl 的主、次版本号应与 kind 集群的 Kubernetes 服务端一致。构建在 Docker 内运行 Node.js。
+- 本地端口 15432 和 18080 可用，供数据库配置和 Console 访问使用。
 
-```bash
-make monitoring-up
-kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090:9090 &
-kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80 &
-```
-
-镜像从 `ghcr.io/s3loy` 拉取，CI 在打 tag 时构建推送。
-
-本地集群验证，见 [`docs/local-deployment.md`](docs/local-deployment.md)。
-
-## Helm
+### 运行首个作业
 
 ```bash
-helm upgrade --install orbitjob charts/orbitjob \
-  --namespace orbitjob-system --create-namespace \
-  -f my-values.yaml \
-  --set-string global.imageTag=v0.2.1
-```
-
-`operator.namespaceTenants` 必填，是 namespace 到 tenant 的映射。
-
-Chart 不带 PostgreSQL，数据库配置见 [`docs/database-setup.md`](docs/database-setup.md)。
-
-## 开发
-
-```bash
-git clone https://github.com/s3loy/orbitjob.git
+git clone --branch dev https://github.com/s3loy/orbitjob.git
 cd orbitjob
-
-make test          # 单元测试
-make test-cover    # 覆盖率
-make check         # lint + vet + race + openapi-check + tidy-check
-make integration   # 集成测试（需要 TEST_DATABASE_DSN）
+bash scripts/quickstart.sh
 ```
 
-分支策略、测试分层、commit 格式见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+辅助脚本准备共享的 `orbitjob-dev` 集群，构建并加载镜像，然后安装 OrbitJob。
+它会将当前 Kubernetes 上下文切换为 `kind-orbitjob-dev`。
+看到 `[quickstart] [OK] quickstart complete` 后，继续[打开 Console](https://dev.orbitjob.pages.dev/zh-cn/docs/getting-started/#open-the-console)，
+完成登录、创建手动 Shell 作业，并在日志中读取 `hello from OrbitJob`。
+保存定义和触发执行是两个独立步骤。
 
-## 功能
+如果集群中已有安装或数据库，脚本会停止。需要保留数据时，按[升级流程](https://dev.orbitjob.pages.dev/zh-cn/docs/operations/upgrading/)操作。
+团队已经提供安装和账户时，从[运行第一个作业](https://dev.orbitjob.pages.dev/zh-cn/docs/tutorials/first-job/)开始。
 
-功能列表，不完备：
+### 安装或从源码构建
 
-* 定时任务（Cron）与手动触发
-* 重试（attempt 计数）、并发控制、misfire 与历史保留策略
-* 取消运行
-* DAG 工作流，task 依赖与条件放行
-* Serverless 函数，HTTP 调用
-* 多租户隔离：API key grant、PostgreSQL role + RLS、同事务审计
-* 巡检（Check）产出 SLI，绑定 SLO 后按错误预算与燃烧率告警
-* Prometheus metrics、Grafana dashboard、结构化日志、trace ID
-* Leader election（Kubernetes Lease，scheduler 可选 etcd）
+在已有 Kubernetes 集群中安装时，按[安装 OrbitJob](https://dev.orbitjob.pages.dev/zh-cn/docs/setup/installation/)操作。
+准备 PostgreSQL 以及持久化的数据库和日志存储，使用与所选版本匹配的 Chart、迁移文件和镜像。
+指南说明凭据、命名空间映射、网络配置和安装检查。
+
+源码开发按[本地开发](https://dev.orbitjob.pages.dev/zh-cn/docs/contribute/local-development/)操作。
+本地任务共享 `orbitjob-dev`，使用独立的命名空间和租户。
+环境要求通过其他地址拉取镜像时，使用[镜像站配置](https://dev.orbitjob.pages.dev/zh-cn/docs/operations/registry-mirrors/)。
 
 ## 文档
 
-- [USAGE.md](./USAGE.md) - 部署、API 示例、运维、排障
-- [CONTRIBUTING.md](./CONTRIBUTING.md) - 分支、依赖、测试、migration、commit、PR
-- [SECURITY.md](./SECURITY.md) - 安全模型、漏洞报告、PostgreSQL role 与 RLS、容器安全
-- [docs/database-setup.md](docs/database-setup.md) - PostgreSQL 配置、TLS、Kubernetes Secret 契约
-- [docs/local-deployment.md](docs/local-deployment.md) - 完整 kind 本地开发指南
-- [docs/architecture.md](docs/architecture.md) - 组件、进程与数据流向
-- [api/openapi.yaml](./api/openapi.yaml) - API schema
+[文档预览](https://dev.orbitjob.pages.dev/zh-cn/)跟随 `dev` 更新，同时提供中文和[英文](https://dev.orbitjob.pages.dev/)。
 
-## License
+<a id="后续阅读"></a>
 
-[BSD 3-Clause](./LICENSE)
+| 入口 | 内容 |
+| --- | --- |
+| [教程和任务](https://dev.orbitjob.pages.dev/zh-cn/docs/tasks/) | 编写、触发和取消工作负载，读取日志，管理访问权限。 |
+| [概念](https://dev.orbitjob.pages.dev/zh-cn/docs/concepts/) | 定义修订版本、Run 与 Attempt 状态、重试和执行保证。 |
+| [参考](https://dev.orbitjob.pages.dev/zh-cn/docs/reference/) | 工作负载字段、配置项和 CLI 命令。 |
+| [运维](https://dev.orbitjob.pages.dev/zh-cn/docs/operations/) | 监控、备份、恢复和故障排查。 |
+| [架构](https://dev.orbitjob.pages.dev/zh-cn/docs/concepts/architecture/) | 组件职责、数据库写入权限和 Kubernetes 执行过程。 |
+| [安全](https://dev.orbitjob.pages.dev/zh-cn/docs/concepts/security/) | 认证、授权和信任边界。 |
+
+API 客户端从[调用 Admin API](https://dev.orbitjob.pages.dev/zh-cn/docs/tasks/call-api/)开始。
+实际安装开放的接口以该环境的 `/openapi.json` 为准；仓库内的契约是 [api/openapi.yaml](api/openapi.yaml)。
+
+## 参与贡献
+
+欢迎贡献代码、测试和文档。通过 [GitHub Issues](https://github.com/s3loy/orbitjob/issues)报告问题或提出功能建议。
+涉及公共接口、执行行为或安装要求的改动，在实现前与维护者讨论。
+
+[贡献指南](https://dev.orbitjob.pages.dev/zh-cn/docs/contribute/overview/)说明开发环境、分支约定和必要检查。
+贡献以 `dev` 为目标分支。文档改动按[文档维护指南](https://dev.orbitjob.pages.dev/zh-cn/docs/contribute/documentation/)执行。
+
+## 项目状态
+
+本 README 描述当前开发源码。已发布版本及其说明见 [Releases](https://github.com/s3loy/orbitjob/releases)
+和[变更日志（英文）](CHANGELOG.md)。[Release 工作流](https://dev.orbitjob.pages.dev/zh-cn/docs/contribute/ci/#installation-and-image-publication)
+发布配套的 Chart 安装包和组件镜像。
+
+[实现状态（英文）](docs/status.md)、[已知限制](https://dev.orbitjob.pages.dev/zh-cn/docs/operations/limitations/)
+和[验证记录（英文）](docs/verification.md)说明当前行为、已检查的环境与场景。
+工作负载重试可能重复产生外部效果；重复操作会导致错误结果时，工作负载需要实现幂等处理。
+
+## 许可证
+
+OrbitJob 使用 [BSD 3-Clause 许可证](LICENSE)。

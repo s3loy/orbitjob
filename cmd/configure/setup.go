@@ -26,6 +26,9 @@ type setupOptions struct {
 	BundledEndpoint  string
 	BundledOwner     dbconfig.Credentials
 	Reconfigure      bool
+	CheckOnly        bool
+	ExpectedDatabase string
+	ExpectedUser     string
 }
 
 type setupDeps struct {
@@ -41,11 +44,18 @@ func defaultSetupDeps() setupDeps {
 const databasePingTimeout = 5 * time.Second
 
 func runSetup(ctx context.Context, opts setupOptions, deps setupDeps) error {
-	if deps.OpenDB == nil || deps.Random == nil {
+	if deps.OpenDB == nil || (!opts.CheckOnly && deps.Random == nil) {
 		return fmt.Errorf("setup dependencies are incomplete")
 	}
 	if deps.Out == nil {
 		deps.Out = io.Discard
+	}
+	if opts.CheckOnly {
+		_, bootstrapDSN, err := readBootstrapInput(opts.BootstrapDSNFile)
+		if err != nil {
+			return err
+		}
+		return checkExternalDatabase(ctx, deps, opts, bootstrapDSN)
 	}
 	release, err := acquireSetupLock(opts.StatePath)
 	if err != nil {
@@ -64,6 +74,11 @@ func runSetup(ctx context.Context, opts setupOptions, deps setupDeps) error {
 		if err != nil {
 			return err
 		}
+		if opts.ExpectedDatabase != "" {
+			if err := checkExternalDatabase(ctx, deps, opts, bootstrapDSN); err != nil {
+				return fmt.Errorf("check existing database configuration: %w", err)
+			}
+		}
 		if err := replaceRuntimeEnv(opts.RuntimeEnvPath, installation, bootstrapDSN); err != nil {
 			return err
 		}
@@ -78,8 +93,10 @@ func runSetup(ctx context.Context, opts setupOptions, deps setupDeps) error {
 		return err
 	}
 	if opts.Mode == dbconfig.ModeExternal {
-		_, _ = fmt.Fprintf(deps.Out, "Checking PostgreSQL at %s...\n", dbconfig.RedactDSN(bootstrapDSN))
-		if err := initializeExternalDatabase(ctx, deps, installation, bootstrapDSN); err != nil {
+		if opts.ExpectedDatabase == "" {
+			_, _ = fmt.Fprintf(deps.Out, "Checking PostgreSQL at %s...\n", dbconfig.RedactDSN(bootstrapDSN))
+		}
+		if err := initializeExternalDatabase(ctx, deps, opts, installation, bootstrapDSN); err != nil {
 			return err
 		}
 	}
@@ -123,14 +140,26 @@ func pingDatabase(ctx context.Context, db *sql.DB) error {
 	return db.PingContext(pingCtx)
 }
 
-func initializeExternalDatabase(ctx context.Context, deps setupDeps, installation dbconfig.Installation, bootstrapDSN string) error {
+func initializeExternalDatabase(ctx context.Context, deps setupDeps, opts setupOptions, installation dbconfig.Installation, bootstrapDSN string) error {
 	bootstrapDB, err := deps.OpenDB(bootstrapDSN)
 	if err != nil {
+		if opts.ExpectedDatabase != "" {
+			return preflightQueryError(err)
+		}
 		return fmt.Errorf("open bootstrap database: %w", err)
 	}
 	defer func() { _ = bootstrapDB.Close() }()
-	if err := pingDatabase(ctx, bootstrapDB); err != nil {
-		return fmt.Errorf("check bootstrap database: %w", err)
+	if opts.ExpectedDatabase != "" {
+		if err := verifyExternalDatabase(ctx, bootstrapDB, opts, bootstrapDSN, deps.Out, true); err != nil {
+			return err
+		}
+	} else {
+		if err := pingDatabase(ctx, bootstrapDB); err != nil {
+			return fmt.Errorf("check bootstrap database: %w", err)
+		}
+		if err := checkManagedRoleAdministration(ctx, bootstrapDB); err != nil {
+			return err
+		}
 	}
 	if err := platformmigrate.EnsureRoles(ctx, bootstrapDB); err != nil {
 		return err
@@ -177,18 +206,7 @@ func validatePrivateFile(path string) error {
 
 func buildInstallation(opts setupOptions, random io.Reader) (dbconfig.Installation, string, error) {
 	if opts.Mode == dbconfig.ModeExternal {
-		if opts.BootstrapDSNFile == "" {
-			return dbconfig.Installation{}, "", fmt.Errorf("--database-dsn-file is required in external mode")
-		}
-		if err := validatePrivateFile(opts.BootstrapDSNFile); err != nil {
-			return dbconfig.Installation{}, "", err
-		}
-		content, err := os.ReadFile(opts.BootstrapDSNFile)
-		if err != nil {
-			return dbconfig.Installation{}, "", fmt.Errorf("read bootstrap DSN file: %w", err)
-		}
-		raw := strings.TrimSpace(string(content))
-		installation, err := dbconfig.ParseBootstrapDSN(raw)
+		installation, raw, err := readBootstrapInput(opts.BootstrapDSNFile)
 		if err != nil {
 			return dbconfig.Installation{}, "", err
 		}
@@ -208,6 +226,38 @@ func buildInstallation(opts setupOptions, random io.Reader) (dbconfig.Installati
 	}
 	bootstrapDSN, err := dbconfig.DeriveDSN(installation.Endpoint, installation.Bootstrap)
 	return installation, bootstrapDSN, err
+}
+
+func readBootstrapInput(path string) (dbconfig.Installation, string, error) {
+	if path == "" {
+		return dbconfig.Installation{}, "", fmt.Errorf("--database-dsn-file is required in external mode")
+	}
+	if err := validatePrivateFile(path); err != nil {
+		return dbconfig.Installation{}, "", err
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return dbconfig.Installation{}, "", fmt.Errorf("read bootstrap DSN file: %w", err)
+	}
+	raw := strings.TrimSpace(string(content))
+	installation, err := dbconfig.ParseBootstrapDSN(raw)
+	if err != nil {
+		return dbconfig.Installation{}, "", err
+	}
+
+	// The runtime DSNs inherit the endpoint, not the workstation environment.
+	query := installation.Endpoint.Query()
+	var missing []string
+	if os.Getenv("PGSSLMODE") != "" && query.Get("sslmode") == "" {
+		missing = append(missing, "sslmode for PGSSLMODE")
+	}
+	if os.Getenv("PGSSLROOTCERT") != "" && query.Get("sslrootcert") == "" && query.Get("sslmode") != "disable" {
+		missing = append(missing, "sslrootcert for PGSSLROOTCERT")
+	}
+	if len(missing) != 0 {
+		return dbconfig.Installation{}, "", fmt.Errorf("external PostgreSQL DSN must specify %s explicitly or clear the corresponding workstation settings", strings.Join(missing, " and "))
+	}
+	return installation, raw, nil
 }
 
 func replaceRuntimeEnv(path string, installation dbconfig.Installation, bootstrapDSN string) error {

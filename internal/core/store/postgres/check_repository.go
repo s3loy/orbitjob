@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"orbitjob/internal/core/domain/audit"
 	"orbitjob/internal/core/domain/check"
-	"orbitjob/internal/core/domain/tenant"
 	"orbitjob/internal/domain/resource"
 )
 
@@ -80,7 +80,7 @@ func (r *CheckRepository) Create(ctx context.Context, spec check.CreateSpec) (ch
 		) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17)
 		RETURNING id, name, description, tenant_id, resource_group_id, status, check_type, check_config, assertion_rules,
 		          schedule_type, cron_expr, interval_sec, timezone, timeout_sec, retry_limit,
-		          priority, labels, next_run_at, version, created_at, updated_at
+		          priority, labels, next_run_at, version, created_at, updated_at, execution_policy_version
 	`, spec.Name, description, spec.TenantID, check.StatusActive, spec.CheckType,
 		checkConfigBytes, rulesBytes, spec.ScheduleType, cronExpr, intervalSec,
 		spec.Timezone, spec.TimeoutSec, spec.RetryLimit, spec.Priority, labelsBytes, nextRunAtParam,
@@ -89,7 +89,7 @@ func (r *CheckRepository) Create(ctx context.Context, spec check.CreateSpec) (ch
 		&snap.ID, &snap.Name, &snap.Description, &snap.TenantID, &resourceGroup, &snap.Status, &snap.CheckType,
 		&checkConfigRaw, &assertionRulesRaw, &snap.ScheduleType, &snap.CronExpr, &snap.IntervalSec,
 		&snap.Timezone, &snap.TimeoutSec, &snap.RetryLimit, &snap.Priority, &labelsRaw,
-		&nextRunAt, &snap.Version, &snap.CreatedAt, &snap.UpdatedAt,
+		&nextRunAt, &snap.Version, &snap.CreatedAt, &snap.UpdatedAt, &snap.ExecutionPolicyVersion,
 	)
 	if err != nil {
 		return check.Snapshot{}, fmt.Errorf("insert check: %w", err)
@@ -110,16 +110,14 @@ func (r *CheckRepository) Create(ctx context.Context, spec check.CreateSpec) (ch
 
 	// Audit
 	diff := map[string]any{
-		"name":          spec.Name,
-		"check_type":    spec.CheckType,
-		"schedule_type": spec.ScheduleType,
+		"name":              spec.Name,
+		"check_type":        spec.CheckType,
+		"schedule_type":     spec.ScheduleType,
+		"version":           snap.Version,
+		"resource_group_id": snap.ResourceGroupID,
 	}
-	diffBytes, _ := json.Marshal(diff)
-	if _, err = tx.ExecContext(ctx, `
-		INSERT INTO audit_events (tenant_id, actor_type, actor_id, event_type, resource_type, resource_id, diff)
-		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-	`, spec.TenantID, tenant.ActorTypeSystem, "scheduler", "check.created", "check", snap.ID, diffBytes); err != nil {
-		return check.Snapshot{}, fmt.Errorf("insert audit: %w", err)
+	if err = auditMonitoringMutation(ctx, tx, spec.TenantID, "check.created", "check", snap.ID, diff); err != nil {
+		return check.Snapshot{}, err
 	}
 
 	if err = tx.Commit(); err != nil {
@@ -179,12 +177,12 @@ func (r *CheckRepository) ChangeStatus(ctx context.Context, tenantID, resourceGr
 		WHERE tenant_id = $2 AND id = $3 AND version = $4 AND deleted_at IS NULL
 		RETURNING id, name, description, tenant_id, resource_group_id, status, check_type, check_config, assertion_rules,
 		          schedule_type, cron_expr, interval_sec, timezone, timeout_sec, retry_limit,
-		          priority, labels, next_run_at, version, created_at, updated_at
+		          priority, labels, next_run_at, version, created_at, updated_at, execution_policy_version
 	`, nextStatus, tenantID, id, version).Scan(
 		&snap.ID, &snap.Name, &snap.Description, &snap.TenantID, &resourceGroup, &snap.Status, &snap.CheckType,
 		&checkConfigRaw, &assertionRulesRaw, &snap.ScheduleType, &snap.CronExpr, &snap.IntervalSec,
 		&snap.Timezone, &snap.TimeoutSec, &snap.RetryLimit, &snap.Priority, &labelsRaw,
-		&nextRunAt, &snap.Version, &snap.CreatedAt, &snap.UpdatedAt,
+		&nextRunAt, &snap.Version, &snap.CreatedAt, &snap.UpdatedAt, &snap.ExecutionPolicyVersion,
 	)
 	if len(checkConfigRaw) > 0 {
 		_ = json.Unmarshal(checkConfigRaw, &snap.CheckConfig)
@@ -222,12 +220,8 @@ func (r *CheckRepository) ChangeStatus(ctx context.Context, tenantID, resourceGr
 		"from_version": version,
 		"to_version":   snap.Version,
 	}
-	diffBytes, _ := json.Marshal(diff)
-	if _, err = tx.ExecContext(ctx, `
-		INSERT INTO audit_events (tenant_id, actor_type, actor_id, event_type, resource_type, resource_id, diff)
-		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-	`, tenantID, tenant.ActorTypeSystem, "scheduler", "check.status_changed", "check", id, diffBytes); err != nil {
-		return check.Snapshot{}, fmt.Errorf("insert audit: %w", err)
+	if err = auditMonitoringMutation(ctx, tx, tenantID, "check.status_changed", "check", id, diff); err != nil {
+		return check.Snapshot{}, err
 	}
 
 	if err = tx.Commit(); err != nil {
@@ -274,13 +268,9 @@ func (r *CheckRepository) Delete(ctx context.Context, tenantID, resourceGroupID 
 	}
 
 	// Audit
-	diff := map[string]any{"action": "delete", "from_version": version}
-	diffBytes, _ := json.Marshal(diff)
-	if _, err = tx.ExecContext(ctx, `
-		INSERT INTO audit_events (tenant_id, actor_type, actor_id, event_type, resource_type, resource_id, diff)
-		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-	`, tenantID, tenant.ActorTypeSystem, "scheduler", "check.deleted", "check", id, diffBytes); err != nil {
-		return fmt.Errorf("insert audit: %w", err)
+	diff := map[string]any{"action": "delete", "from_version": version, "to_version": version + 1}
+	if err = auditMonitoringMutation(ctx, tx, tenantID, "check.deleted", "check", id, diff); err != nil {
+		return err
 	}
 
 	if err = tx.Commit(); err != nil {
@@ -312,10 +302,15 @@ func (r *CheckRepository) ListDue(ctx context.Context, tenantID string, now time
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, name, description, tenant_id, resource_group_id, status, check_type, check_config, assertion_rules,
 		       schedule_type, cron_expr, interval_sec, timezone, timeout_sec, retry_limit,
-		       priority, labels, next_run_at, version, created_at, updated_at
+		       priority, labels, next_run_at, version, created_at, updated_at, execution_policy_version
 		FROM checks
 		WHERE tenant_id = $1 AND status = 'active' AND next_run_at <= $2 AND deleted_at IS NULL
-		ORDER BY next_run_at ASC, priority DESC
+		  AND NOT EXISTS (
+		    SELECT 1 FROM execution_source_controls s
+		    WHERE s.tenant_id=checks.tenant_id AND s.source_mode='check' AND s.source_uid='check-' || checks.id::text
+		      AND (s.schedule_paused OR s.execution_paused OR s.tombstoned)
+		  )
+		ORDER BY next_run_at ASC, priority DESC, id
 		LIMIT $3
 	`, tenantID, now, limit)
 	if err != nil {
@@ -333,7 +328,7 @@ func (r *CheckRepository) ListDue(ctx context.Context, tenantID string, now time
 			&snap.ID, &snap.Name, &snap.Description, &snap.TenantID, &resourceGroup, &snap.Status, &snap.CheckType,
 			&checkConfigRaw, &assertionRulesRaw, &snap.ScheduleType, &snap.CronExpr, &snap.IntervalSec,
 			&snap.Timezone, &snap.TimeoutSec, &snap.RetryLimit, &snap.Priority, &labelsRaw,
-			&nextRunAt, &snap.Version, &snap.CreatedAt, &snap.UpdatedAt,
+			&nextRunAt, &snap.Version, &snap.CreatedAt, &snap.UpdatedAt, &snap.ExecutionPolicyVersion,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan check: %w", err)
@@ -364,41 +359,39 @@ func (r *CheckRepository) ListDue(ctx context.Context, tenantID string, now time
 	return checks, nil
 }
 
-// UpdateNextRunAt advances the check's scheduling cursor in a tenant-scoped
-// transaction, for the same RLS reason as ListDue: an unscoped UPDATE matches
-// no rows the policy does not reveal.
-func (r *CheckRepository) UpdateNextRunAt(ctx context.Context, tenantID string, id int64, nextRunAt time.Time) error {
+// UpdateNextRunAt advances only the active snapshot the scheduler observed.
+// A changed version, cursor or status leaves the newer state untouched and
+// returns false, so the next tick reads that state instead of overwriting it.
+func (r *CheckRepository) UpdateNextRunAt(ctx context.Context, tenantID string, id int64, version int, previous, nextRunAt time.Time) (bool, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin update next_run_at tx: %w", err)
+		return false, fmt.Errorf("begin update next_run_at tx: %w", err)
 	}
 	// Unconditional release: no return path below is required to keep err
 	// non-nil, so a rollback keyed on it would strand the tx.
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err = tx.ExecContext(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
-		return fmt.Errorf("set tenant context: %w", err)
+		return false, fmt.Errorf("set tenant context: %w", err)
 	}
 
 	result, err := tx.ExecContext(ctx, `
 		UPDATE checks SET next_run_at = $1, updated_at = now()
-		WHERE tenant_id = $2 AND id = $3 AND deleted_at IS NULL
-	`, nextRunAt, tenantID, id)
+		WHERE tenant_id = $2 AND id = $3 AND version = $4
+		  AND next_run_at = $5 AND status = 'active' AND deleted_at IS NULL
+	`, nextRunAt, tenantID, id, version, previous)
 	if err != nil {
-		return fmt.Errorf("update next_run_at: %w", err)
+		return false, fmt.Errorf("update next_run_at: %w", err)
 	}
 	updated, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("read next_run_at update: %w", err)
-	}
-	if updated == 0 {
-		return &resource.NotFoundError{Resource: "check", ID: id}
+		return false, fmt.Errorf("read next_run_at update: %w", err)
 	}
 
 	if err = tx.Commit(); err != nil {
-		return fmt.Errorf("commit update next_run_at: %w", err)
+		return false, fmt.Errorf("commit update next_run_at: %w", err)
 	}
-	return nil
+	return updated > 0, nil
 }
 
 // GetByID reads one check inside a tenant-scoped transaction. The checks table
@@ -427,14 +420,14 @@ func (r *CheckRepository) GetByID(ctx context.Context, tenantID string, id int64
 	scanErr := tx.QueryRowContext(ctx, `
 		SELECT id, name, description, tenant_id, resource_group_id, status, check_type, check_config, assertion_rules,
 		       schedule_type, cron_expr, interval_sec, timezone, timeout_sec, retry_limit,
-		       priority, labels, next_run_at, version, created_at, updated_at
+		       priority, labels, next_run_at, version, created_at, updated_at, execution_policy_version
 		FROM checks
 		WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
 	`, tenantID, id).Scan(
 		&snap.ID, &snap.Name, &snap.Description, &snap.TenantID, &resourceGroup, &snap.Status, &snap.CheckType,
 		&checkConfigRaw, &assertionRulesRaw, &snap.ScheduleType, &snap.CronExpr, &snap.IntervalSec,
 		&snap.Timezone, &snap.TimeoutSec, &snap.RetryLimit, &snap.Priority, &labelsRaw,
-		&nextRunAt, &snap.Version, &snap.CreatedAt, &snap.UpdatedAt,
+		&nextRunAt, &snap.Version, &snap.CreatedAt, &snap.UpdatedAt, &snap.ExecutionPolicyVersion,
 	)
 	if scanErr == sql.ErrNoRows {
 		return check.Snapshot{}, &resource.NotFoundError{Resource: "check", ID: id}
@@ -460,4 +453,22 @@ func (r *CheckRepository) GetByID(ctx context.Context, tenantID string, id int64
 		return check.Snapshot{}, fmt.Errorf("commit get check: %w", err)
 	}
 	return snap, nil
+}
+
+func auditMonitoringMutation(ctx context.Context, tx *sql.Tx, tenantID, eventType, resourceType string, resourceID int64, diff map[string]any) error {
+	actorID, actorType, err := audit.Actor(ctx)
+	if err != nil {
+		return fmt.Errorf("read mutation actor: %w", err)
+	}
+	diffBytes, err := json.Marshal(diff)
+	if err != nil {
+		return fmt.Errorf("marshal mutation audit: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO audit_events (tenant_id, actor_type, actor_id, event_type, resource_type, resource_id, diff)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+	`, tenantID, actorType, actorID, eventType, resourceType, resourceID, diffBytes); err != nil {
+		return fmt.Errorf("insert mutation audit: %w", err)
+	}
+	return nil
 }

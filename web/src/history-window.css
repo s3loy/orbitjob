@@ -1,0 +1,37 @@
+.history-window {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-block: 16px;
+}
+.history-range {
+  flex: 1 1 116px;
+  min-width: 0;
+  margin: 0;
+}
+.history-range[open] {
+  flex-basis: 100%;
+}
+.history-range > summary {
+  width: fit-content;
+  max-width: 100%;
+  padding-block: 8px;
+  color: var(--console-muted);
+  font-size: 13px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.history-range > summary:focus-visible {
+  outline: 2px solid var(--console-link);
+  outline-offset: 2px;
+}
+.history-range > form {
+  margin-top: 12px;
+}
+@media (pointer: coarse) {
+  .history-range > summary {
+    min-height: 44px;
+    align-content: center;
+  }
+}

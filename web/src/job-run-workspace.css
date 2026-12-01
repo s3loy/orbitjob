@@ -1,0 +1,309 @@
+/* Task context for job and execution views; the global shell owns its own styling. */
+.jobs-list .page-heading {
+  align-items: center;
+  margin-bottom: 20px;
+}
+.jobs-list .page-heading > .rt-Box {
+  flex: 1 1 auto;
+}
+.jobs-heading-actions .rt-Button {
+  min-height: 36px;
+  padding-inline: 12px;
+}
+.jobs-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 12px;
+  max-width: 520px;
+  margin-bottom: 20px;
+}
+@media (min-width: 601px) {
+  .jobs-filters[data-schedule-filter='true'] {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.85fr);
+    max-width: 720px;
+  }
+}
+.job-schedule-filter .rt-SelectTrigger {
+  min-height: 36px;
+  width: 100%;
+}
+.jobs-filters label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--console-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.jobs-filters .rt-TextFieldRoot {
+  min-height: 36px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--console-muted) 72%, var(--console-paper));
+}
+.jobs-filters .rt-TextFieldRoot:focus-within {
+  outline: 2px solid var(--console-link);
+  outline-offset: 2px;
+}
+.jobs-filters .rt-TextFieldInput:focus-visible {
+  outline: none;
+}
+.jobs-list .jobs-table .rt-TableCell {
+  padding: 8px;
+  line-height: 20px;
+}
+.jobs-list .jobs-table .rt-TableColumnHeaderCell {
+  background: var(--console-soft);
+}
+.jobs-list .jobs-table .job-action-col {
+  width: 96px;
+}
+.jobs-table .rt-TableCell:last-child {
+  text-align: end;
+}
+.jobs-table tbody .rt-TableRow:focus-within {
+  background: var(--console-soft);
+}
+.jobs-table .record-link {
+  color: var(--console-link);
+  font-weight: 500;
+  line-height: 20px;
+}
+.jobs-table .record-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.jobs-table .rt-TableRowHeaderCell p {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.jobs-table .job-mode {
+  display: block;
+  color: var(--console-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.jobs-table .job-mode.is-paused {
+  color: var(--console-warn);
+}
+.jobs-table .job-schedule,
+.jobs-list .paging {
+  font-variant-numeric: tabular-nums;
+}
+.jobs-table .compact-schedule {
+  display: none;
+}
+.jobs-table tbody .rt-Button {
+  margin: 0;
+  background: transparent;
+  font-weight: 400;
+}
+@media (max-width: 900px) {
+  .jobs-list .jobs-table .job-name-col {
+    width: auto;
+  }
+  .jobs-list .jobs-table .job-mode-col {
+    width: 32%;
+  }
+  .jobs-table .compact-schedule {
+    display: block;
+    margin-top: 4px;
+    color: var(--console-muted);
+    font-size: 12px;
+    line-height: 16px;
+  }
+}
+@media (max-width: 600px) {
+  .jobs-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .jobs-list .jobs-table .job-action-col {
+    width: 88px;
+  }
+}
+@media (pointer: coarse) {
+  .jobs-heading-actions .rt-Button,
+  .jobs-filters .rt-TextFieldRoot {
+    min-height: 44px;
+  }
+}
+.run-phase-filter {
+  display: grid;
+  gap: 4px;
+}
+.run-phase-filter .rt-SelectTrigger {
+  min-width: 132px;
+}
+.run-summary {
+  margin-block: 0 16px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--console-soft);
+}
+.run-counts {
+  gap: 4px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.run-observation {
+  margin-block: 0 20px;
+}
+.run-filter-identity {
+  min-width: 0;
+  flex: 1 1 240px;
+  font-size: 13px;
+  color: var(--console-muted);
+}
+.run-filter-identity > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.run-filter-identity > summary:focus-visible {
+  outline: 2px solid var(--console-link);
+  outline-offset: 4px;
+}
+.run-investigation {
+  border-top: 1px solid var(--console-line);
+  padding-top: 16px;
+  margin-bottom: 16px;
+}
+.run-investigation h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 500;
+}
+.run-investigation p {
+  margin: 0 0 12px;
+  max-width: 76ch;
+  color: var(--console-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.run-attempt-evidence {
+  margin-top: 16px;
+  border-top: 1px solid var(--console-line);
+  padding-top: 16px;
+}
+.run-attempt-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--console-muted);
+}
+.run-attempt-picker select {
+  min-height: 36px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--console-line);
+  border-radius: 6px;
+  background: var(--console-paper);
+  color: var(--console-ink);
+  font: inherit;
+}
+.run-attempt-timing {
+  margin: 24px 0;
+  border-top: 1px solid var(--console-line);
+  padding-top: 16px;
+}
+.run-attempt-picker select:focus-visible {
+  outline: 2px solid var(--console-link);
+  outline-offset: 3px;
+}
+#run-output,
+#attempt-diagnostics {
+  scroll-margin-top: 20px;
+}
+.workload-detail .page-heading {
+  margin-bottom: 12px;
+}
+.workload-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.workload-detail > .execution-controls {
+  margin-block: 16px;
+  padding-block: 12px;
+}
+.workload-detail .execution-control-form {
+  max-width: 880px;
+  column-gap: 24px;
+}
+.workload-detail .execution-control-form > .rt-Flex,
+.workload-detail .execution-control-review > .rt-Flex {
+  flex-wrap: wrap;
+}
+.workload-detail .execution-control-row {
+  gap: 12px;
+  padding-block: 8px;
+}
+.workload-detail .execution-control-row .rt-SwitchRoot {
+  flex-shrink: 0;
+}
+.workload-detail .job-tabs .rt-TabsTrigger[data-state='active']::before {
+  background: var(--console-link);
+}
+.runs-table tbody .rt-TableRow:focus-within {
+  background: var(--console-soft);
+}
+.runs-table .rt-TableColumnHeaderCell {
+  background: var(--console-soft);
+}
+@media (min-width: 1101px) {
+  .jobs-list .jobs-table .rt-TableCell,
+  :is(.runs-table, .workflow-collection, .function-collection) .rt-TableCell {
+    padding: 8px 12px;
+    line-height: 20px;
+  }
+  :is(.jobs-table, .runs-table, .workflow-collection, .function-collection)
+    .rt-TableColumnHeaderCell {
+    padding-block: 8px;
+  }
+  .runs-table .rt-TableRowHeaderCell p {
+    margin-top: 4px;
+    line-height: 16px;
+  }
+  :is(.runs-table, .workflow-collection) .rt-TableCell:last-child {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+  .workload-list-tools .rt-TextFieldRoot,
+  .run-phase-filter .rt-SelectTrigger,
+  .run-phase-filter + .history-range > summary {
+    min-height: 36px;
+  }
+  .run-phase-filter + .history-range > summary {
+    align-content: center;
+  }
+  .workload-detail .execution-control-form {
+    max-width: 760px;
+  }
+  .workload-detail
+    .execution-control-form:not(:has(> .execution-control-row + .execution-control-row)) {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 400px;
+  }
+  .workload-detail .execution-control-row {
+    align-items: start;
+  }
+}
+@media (max-width: 900px) {
+  .runs-table .run-id-col {
+    width: 44%;
+  }
+  .runs-table .run-phase-col {
+    width: 30%;
+  }
+  .runs-table .phase-label {
+    white-space: normal;
+  }
+}
+@media (max-width: 600px) {
+  .runs-table .rt-TableRowHeaderCell p {
+    display: block;
+    overflow: visible;
+  }
+}

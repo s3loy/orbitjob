@@ -1,7 +1,5 @@
-// cmd/bootstrap is a standalone CLI to ensure the default tenant and initial
-// API key exist. It persists the key to a SecretWriter backend (local file or
-// Kubernetes Secret) and prints status messages to stderr, making it suitable
-// for scripted first-time setup.
+// cmd/bootstrap prepares the default tenant and its bootstrap API key. On a
+// fresh Helm installation it also initializes the first Console account.
 package main
 
 import (
@@ -10,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	"orbitjob/internal/admin/bootstrap"
 	adminpostgres "orbitjob/internal/admin/store/postgres"
@@ -58,6 +57,22 @@ func main() {
 	res, err := bootstrap.EnsureDefault(context.Background(), db, opts)
 	if err != nil {
 		log.Fatalf("bootstrap: %v", err)
+	}
+
+	if jobUID, enabled := os.LookupEnv("ORBITJOB_INITIAL_ADMIN_JOB_UID"); enabled {
+		secretWriter, ok := writer.(*bootstrap.K8sSecretWriter)
+		if !ok {
+			log.Fatal("initial admin bootstrap requires a Kubernetes Secret writer")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		created, err := bootstrap.EnsureInitialAdmin(ctx, adminpostgres.NewAccountRepository(db), secretWriter, jobUID)
+		if err != nil {
+			log.Fatalf("initialize admin: %v", err)
+		}
+		if created {
+			fmt.Fprintln(os.Stderr, "Initial Console account admin created.")
+		}
 	}
 
 	if res.KeyCreated {
