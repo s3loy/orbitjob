@@ -5,19 +5,191 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"orbitjob/internal/admin/app/account"
+	"orbitjob/internal/admin/bootstrap"
 	adminpostgres "orbitjob/internal/admin/store/postgres"
 	"orbitjob/internal/core/domain/apikey"
 	"orbitjob/internal/core/domain/audit"
+	"orbitjob/internal/platform/migrate"
 	"orbitjob/internal/platform/postgrestest"
 	"orbitjob/internal/platform/scan"
+
+	"github.com/lib/pq"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestMain(m *testing.M) { os.Exit(postgrestest.Run(m)) }
+
+func TestCredentialSetPreservesBootstrappedAdmin(t *testing.T) {
+	ctx := context.Background()
+	db, password := openBootstrappedFixture(t, ctx)
+	before := readInitialAdmin(t, ctx, db)
+	if before.claimedAt == "" || before.status != "active" || !before.installationAdmin ||
+		before.membershipRole != "admin" || before.membershipStatus != "active" ||
+		account.VerifyPassword(password, before.passwordHash) != nil {
+		t.Fatal("Helm bootstrap did not create the expected administrator and installation claim")
+	}
+
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	o := options{manifest: path, tenant: bootstrap.DefaultTenantID}
+	execute := executeFixtureTransaction(db)
+	if err := createCredentialSet(ctx, o, execute); err != nil {
+		t.Fatalf("prepare fixtures with the initial admin present: %v", err)
+	}
+	state := readCredentialState(t, path)
+	if state["authPrepared"] != true {
+		t.Fatal("fixture credential preparation was not recorded")
+	}
+	for _, id := range state["userIds"].([]any) {
+		if id == before.id {
+			t.Fatal("the fixture manifest claims ownership of the initial admin")
+		}
+	}
+	if after := readInitialAdmin(t, ctx, db); after != before {
+		t.Fatal("fixture preparation changed the initial admin or installation claim")
+	}
+	if err := retireCredentials(ctx, o, execute); err != nil {
+		t.Fatalf("retire fixture credentials: %v", err)
+	}
+	if readCredentialState(t, path)["retired"] != true {
+		t.Fatal("fixture credential retirement was not recorded")
+	}
+	if after := readInitialAdmin(t, ctx, db); after != before {
+		t.Fatal("fixture retirement changed the initial admin or installation claim")
+	}
+}
+
+func TestCredentialSetRejectsAdditionalExistingAccount(t *testing.T) {
+	ctx := context.Background()
+	db, _ := openBootstrappedFixture(t, ctx)
+	before := readInitialAdmin(t, ctx, db)
+	unrelated := scan.GenerateID()
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO account_users(id,username,password_hash) VALUES($1,'unrelated-account',$2)
+	`, unrelated, before.passwordHash); err != nil {
+		t.Fatalf("create unrelated account: %v", err)
+	}
+
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	o := options{manifest: path, tenant: bootstrap.DefaultTenantID}
+	err := createCredentialSet(ctx, o, executeFixtureTransaction(db))
+	var pgErr *pq.Error
+	if !errors.As(err, &pgErr) || pgErr.Message != "browser fixtures require a fresh dedicated installation" {
+		t.Fatalf("expected the fixture installation guard to reject the existing account, got %v", err)
+	}
+	if readCredentialState(t, path)["authPrepared"] != false {
+		t.Fatal("rejected fixture credential preparation was recorded as successful")
+	}
+	if after := readInitialAdmin(t, ctx, db); after != before {
+		t.Fatal("rejected fixture preparation changed the initial admin or installation claim")
+	}
+	var users, fixtureKeys int
+	var status string
+	if err := db.QueryRowContext(ctx, `
+		SELECT (SELECT count(*) FROM account_users),
+		       (SELECT count(*) FROM api_keys WHERE created_by LIKE 'console-installed-%'), status
+		FROM account_users WHERE id=$1
+	`, unrelated).Scan(&users, &fixtureKeys, &status); err != nil {
+		t.Fatalf("read state after rejected fixture preparation: %v", err)
+	}
+	if users != 2 || fixtureKeys != 0 || status != "active" {
+		t.Fatalf("unexpected state after rejected fixture preparation: %d users, %d fixture keys, unrelated account %s", users, fixtureKeys, status)
+	}
+}
+
+func openBootstrappedFixture(t *testing.T, ctx context.Context) (*sql.DB, string) {
+	t.Helper()
+	db := postgrestest.Open(t)
+	if err := postgrestest.SeedPresetPolicies(ctx, db); err != nil {
+		t.Fatalf("restore migration-owned seeds: %v", err)
+	}
+	const password = "itest-admin"
+	if err := migrate.EnsureRolePasswords(ctx, db, map[string]string{
+		migrate.RoleMigrator: "itest-migrator",
+		migrate.RoleAdmin:    password,
+		migrate.RoleRuntime:  "itest-runtime",
+	}); err != nil {
+		t.Fatalf("provision deployment role passwords: %v", err)
+	}
+	var searchPath string
+	if err := db.QueryRowContext(ctx, "SHOW search_path").Scan(&searchPath); err != nil {
+		t.Fatalf("read integration schema search path: %v", err)
+	}
+	dsn, err := url.Parse(postgrestest.DSN(t))
+	if err != nil {
+		t.Fatal("parse integration database DSN")
+	}
+	dsn.User = url.UserPassword(migrate.RoleAdmin, password)
+	query := dsn.Query()
+	query.Set("search_path", searchPath)
+	dsn.RawQuery = query.Encode()
+	adminDB, err := sql.Open("postgres", dsn.String())
+	if err != nil {
+		t.Fatal("open deployment admin connection")
+	}
+	t.Cleanup(func() { _ = adminDB.Close() })
+
+	// Both database calls run as orbitjob_admin, as the Helm bootstrap hook does.
+	client := fake.NewSimpleClientset()
+	writer := &bootstrap.K8sSecretWriter{Client: client, Namespace: fixtureNamespace}
+	if _, err := bootstrap.EnsureDefault(ctx, adminDB, bootstrap.Options{Writer: writer}); err != nil {
+		t.Fatalf("bootstrap default tenant and API key: %v", err)
+	}
+	created, err := bootstrap.EnsureInitialAdmin(ctx, adminpostgres.NewAccountRepository(adminDB), writer, "fixture-bootstrap-job")
+	if err != nil || !created {
+		t.Fatalf("bootstrap initial admin: created=%t, err=%v", created, err)
+	}
+	secret, err := client.CoreV1().Secrets(fixtureNamespace).Get(ctx, "orbitjob-initial-admin", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read bootstrap admin Secret: %v", err)
+	}
+	return db, secret.StringData["password"]
+}
+
+type initialAdminState struct {
+	id, passwordHash, status         string
+	membershipRole, membershipStatus string
+	claimedAt                        string
+	installationAdmin                bool
+}
+
+func readInitialAdmin(t *testing.T, ctx context.Context, db *sql.DB) initialAdminState {
+	t.Helper()
+	var state initialAdminState
+	if err := db.QueryRowContext(ctx, `
+		SELECT u.id, u.password_hash, u.status, m.role, m.status, i.claimed_at::text, u.installation_admin
+		FROM account_users u
+		JOIN account_memberships m ON m.user_id=u.id AND m.tenant_id=$1
+		CROSS JOIN account_installation i
+		WHERE u.username='admin' AND i.singleton
+	`, bootstrap.DefaultTenantID).Scan(
+		&state.id, &state.passwordHash, &state.status, &state.membershipRole, &state.membershipStatus, &state.claimedAt, &state.installationAdmin,
+	); err != nil {
+		t.Fatalf("read bootstrap admin and installation claim: %v", err)
+	}
+	return state
+}
+
+func executeFixtureTransaction(db *sql.DB) func(context.Context, options, string) error {
+	return func(ctx context.Context, _ options, input string) error {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err = conn.ExecContext(ctx, input); err != nil {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+		return err
+	}
+}
 
 func TestCredentialRetirementRecoversAuditedCreatorsWithoutJournals(t *testing.T) {
 	db := postgrestest.Open(t)

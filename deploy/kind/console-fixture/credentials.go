@@ -176,7 +176,42 @@ func createCredentialSet(ctx context.Context, o options, execute func(context.Co
 	}
 	b := credentialBuilder{state: map[string]any{}, owner: "console-installed-" + fmt.Sprint(time.Now().UnixMilli()), tenant: o.tenant, foreign: scan.GenerateID(), group: scan.GenerateID()}
 	b.sql.WriteString("BEGIN;\n")
-	b.sql.WriteString("DO $$ BEGIN IF EXISTS(SELECT 1 FROM account_users) OR EXISTS(SELECT 1 FROM account_installation WHERE claimed_at IS NOT NULL) THEN RAISE EXCEPTION 'browser fixtures require an unclaimed dedicated installation'; END IF; END $$;\n")
+	// A fresh Helm installation already contains the initial administrator.
+	// Lock the same installation row used by account setup before checking that state.
+	fmt.Fprintf(&b.sql, `DO $fixture_guard$
+DECLARE
+    claimed boolean;
+BEGIN
+    SELECT claimed_at IS NOT NULL INTO STRICT claimed
+    FROM account_installation WHERE singleton FOR UPDATE;
+    IF NOT claimed AND NOT EXISTS (SELECT 1 FROM account_users) THEN
+        RETURN;
+    END IF;
+    IF claimed AND (SELECT count(*) FROM account_users) = 1
+        AND NOT EXISTS (SELECT 1 FROM account_sessions)
+        AND NOT EXISTS (
+            SELECT 1 FROM installation_audit_events
+            WHERE event_type NOT IN ('installation.capability_issued', 'installation.claimed')
+                OR details->>'kind' IS DISTINCT FROM 'setup'
+        )
+        AND EXISTS (
+            SELECT 1
+            FROM account_users AS initial_admin
+            JOIN account_memberships AS membership ON membership.user_id = initial_admin.id
+            JOIN installation_audit_events AS claim
+                ON claim.actor_id = initial_admin.id AND claim.resource_id = initial_admin.id
+            WHERE initial_admin.username = 'admin' AND initial_admin.status = 'active'
+                AND initial_admin.installation_admin
+                AND membership.tenant_id = %s AND membership.role = 'admin'
+                AND membership.status = 'active' AND membership.boundary_policy_id IS NULL
+                AND claim.event_type = 'installation.claimed' AND claim.details->>'kind' = 'setup'
+        )
+    THEN
+        RETURN;
+    END IF;
+    RAISE EXCEPTION 'browser fixtures require a fresh dedicated installation';
+END $fixture_guard$;
+`, quoteSQL(b.tenant))
 	fmt.Fprintf(&b.sql, "INSERT INTO tenants(id,name,slug,metadata) VALUES(%s,%s,%s,jsonb_build_object('console_fixture',%s));\n", quoteSQL(b.foreign), quoteSQL(b.owner+"-foreign"), quoteSQL(b.owner+"-foreign"), quoteSQL(b.owner))
 	fmt.Fprintf(&b.sql, "INSERT INTO resource_groups(id,tenant_id,name,slug) VALUES(%s,%s,%s,%s);\n", quoteSQL(b.group), quoteSQL(b.tenant), quoteSQL(b.owner+"-group"), quoteSQL(b.owner+"-group"))
 	full := b.policy("tenant-full", b.tenant, document(grant(policy.KnownActions, "orbitjob:self:*:*/*")))

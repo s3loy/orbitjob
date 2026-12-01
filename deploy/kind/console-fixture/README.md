@@ -31,14 +31,15 @@ credentials. The helper does not invoke Functions itself.
 
 Use [the installed Console harness](../../../docs/local-deployment.md#isolated-installation-and-console-checks)
 for normal preparation, execution and cleanup. Its `prepare` command calls
-`credentials` with a private manifest and the existing Default tenant ID. It
-requires a fresh, unclaimed installation with no `account_users`; production
-setup or a previous credential seed makes this guard fail. Use a fresh dedicated
-database, rather than clearing account state to bypass it.
+`credentials` with a private manifest and the existing Default tenant ID.
+Use a fresh dedicated database. The helper accepts an unclaimed installation
+without accounts or a fresh Helm installation whose only account is the
+initial administrator and whose audit history is limited to account setup.
 
 The helper creates personal accounts with Argon2id passwords and explicit
-memberships matching the supported tenant API permission profiles. It marks the
-fixture installation claimed in the same transaction. The private JSON contains
+memberships matching the supported tenant API permission profiles. It claims
+unclaimed installations in the same transaction and preserves any existing
+initial administrator and claim timestamp. The private JSON contains
 `username`, `password` and `userId` for the primary browser account and
 `accountsByKey[rawKey] = { username, password, userId }` for the other supported
 profiles. API keys remain available for direct HTTP probes. Group, platform,
