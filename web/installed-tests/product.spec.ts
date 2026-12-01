@@ -101,7 +101,12 @@ test('installed product creates, invokes, reads logs and edits Function state th
   await logs.getByRole('button', { name: 'Read logs', exact: true }).click();
   await expect(logs.getByLabel('Container log snapshot')).toHaveValue(/product-ui-executed/);
   await page.screenshot({ path: join(evidenceDir, 'installed-function-logs.png'), fullPage: true });
-  await page.getByRole('link', { name: `Function #${item.id}`, exact: true }).click();
+  const currentFunction = page.getByRole('link', { name: 'Open current function', exact: true });
+  await expect(currentFunction).toHaveAttribute(
+    'href',
+    `/console/functions/${item.id}?tab=configuration`,
+  );
+  await currentFunction.click();
   await page.getByRole('link', { name: 'Edit function', exact: true }).click();
   await page.getByRole('combobox', { name: 'Invocation state' }).click();
   await page.getByRole('option', { name: 'Paused', exact: true }).click();
@@ -162,27 +167,42 @@ test('installed workload forms create a manual Job and a paused scheduled Workfl
   await page.getByRole('option', { name: 'Scheduled and manual' }).click();
   // Asia/Shanghai shares UTC's minute field. Leave time to review before the first start.
   const startMinute = (new Date().getUTCMinutes() + 30) % 60;
-  await page
-    .getByRole('textbox', { name: 'Configured schedule', exact: true })
-    .fill(`${startMinute} * * * *`);
-  await page.getByRole('textbox', { name: 'Time zone', exact: true }).fill('Asia/Shanghai');
+  const schedule = `${startMinute} * * * *`;
+  const timeZone = 'Asia/Shanghai';
+  await page.getByRole('textbox', { name: 'Configured schedule', exact: true }).fill(schedule);
+  await page.getByRole('textbox', { name: 'Time zone', exact: true }).fill(timeZone);
   await page
     .getByRole('checkbox', { name: 'Pause automatic starts; manual runs stay available' })
     .check();
-  const previewed = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === '/api/v1/workflows/schedule-preview' &&
-      response.request().method() === 'POST',
-  );
-  await page.getByRole('button', { name: 'Preview next starts' }).click();
-  expect((await previewed).status()).toBe(200);
-  await expect(page.getByText('Times shown in Asia/Shanghai', { exact: true })).toBeVisible();
+  const preview = page.getByRole('region', { name: 'Schedule preview', exact: true });
+  const [previewed] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/v1/workflows/schedule-preview' &&
+        response.request().method() === 'POST',
+    ),
+    preview.getByRole('button', { name: 'Preview schedule times', exact: true }).click(),
+  ]);
+  expect(previewed.status()).toBe(200);
+  expect(previewed.request().postDataJSON()).toEqual({ schedule, time_zone: timeZone, count: 5 });
+  const result: { time_zone: string; upcoming: string[] } = await previewed.json();
+  expect(result.time_zone).toBe(timeZone);
+  expect(result.upcoming).toHaveLength(5);
+  await expect(preview.getByText(`Times shown in ${timeZone}`, { exact: true })).toBeVisible();
+  const times = preview.locator('.schedule-times time');
+  await expect(times).toHaveCount(result.upcoming.length);
+  for (const [index, instant] of result.upcoming.entries()) {
+    expect(new Date(instant).getUTCMinutes()).toBe(startMinute);
+    await expect(times.nth(index)).toHaveAttribute('datetime', instant);
+  }
   await page.getByRole('tab', { name: 'Tasks', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Task name', exact: true }).fill('first');
+  const taskName = page.getByRole('textbox', { name: 'Task name', exact: true });
+  await taskName.fill('first');
+  await taskName.press('Enter');
   await page.getByRole('textbox', { name: 'Referenced Job name', exact: true }).fill(jobName);
   await page.getByRole('button', { name: 'Review and save', exact: true }).click();
   await saveDefinition(page, 'workflows', workflowName);
-  await page.getByRole('link', { name: 'Open workload and run' }).click();
+  await page.getByRole('link', { name: 'Open workflow', exact: true }).click();
   await expect(page.getByText('Automatic starts paused', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: `Trigger ${workflowName}` }).click();
   await page.getByRole('button', { name: 'Confirm trigger', exact: true }).click();

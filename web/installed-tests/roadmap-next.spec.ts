@@ -624,15 +624,8 @@ test('native UI unknown write retains request and reconciles real accepted defin
   const name = `${runPrefix}-ui`;
   names.add(name);
   record();
-  await page.goto('/console/connection');
+  await page.goto('/console/definitions/jobs');
   await signInAccount(page, credentials.key);
-  await page
-    .getByRole('navigation', { name: 'Main navigation' })
-    .getByRole('link', { name: 'Jobs', exact: true })
-    .click();
-  const sourceName = [...names].filter((value) => value.endsWith('-logs')).at(-1) ?? jobName;
-  await page.getByRole('link', { name: sourceName, exact: true }).click();
-  await page.getByRole('link', { name: 'Edit definition', exact: true }).click();
   await page.getByLabel('Definition namespace', { exact: true }).fill(namespace);
   await page.getByLabel('Definition name', { exact: true }).fill(name);
   await page.locator('summary').filter({ hasText: 'Advanced spec JSON' }).click();

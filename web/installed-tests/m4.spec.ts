@@ -1,6 +1,12 @@
 import { accountWriteHeaders, signInAccount } from './account-support';
 import { test, expect, type Page } from '@playwright/test';
-import type { Workflow, WorkflowRun, FunctionRun, FunctionDefinition } from '../src/api/m4';
+import type {
+  Workflow,
+  WorkflowRun,
+  WorkflowRunDetail,
+  FunctionRun,
+  FunctionDefinition,
+} from '../src/api/m4';
 import type { Run, RunDetail } from '../src/api/contracts';
 type Attempt = RunDetail['attempts'][number];
 type TaskDecision = { task: string; phase: string; attempt: number; skipped?: boolean };
@@ -424,10 +430,23 @@ test('native M4 grants, group/tenant scope, independent step permission and revo
   await page.getByRole('link', { name: dag.name, exact: true }).click();
   await page.getByRole('tab', { name: 'Runs', exact: true }).click();
   await page.getByRole('link', { name: `#${run.id}`, exact: true }).click();
-  const detail = await get(page, `workflows/${dag.id}/runs/${run.id}`, c.workflowKey);
-  await page.getByRole('link', { name: `#${detail.steps[0].id}`, exact: true }).click();
+  const detail: WorkflowRunDetail = await get(
+    page,
+    `workflows/${dag.id}/runs/${run.id}`,
+    c.workflowKey,
+  );
+  const [step] = detail.steps;
+  expect(step).toBeTruthy();
+  const stepPath = `/console/runs/${step.id}`;
+  await expect(
+    page.getByRole('rowheader', { name: `#${step.id} Run read access required`, exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(`a[href="${stepPath}"]`)).toHaveCount(0);
+  await status(`instances/${step.id}`, c.workflowKey, 403);
+  await page.goto(stepPath);
+  await expect(page).toHaveURL(stepPath);
   await expect(page.getByRole('alert')).toContainText('Permission required');
-  await page.getByRole('link', { name: 'Back to Workflow run', exact: true }).click();
+  await page.goBack();
   await expect(page.getByRole('heading', { name: `Workflow run #${run.id}` })).toBeVisible();
   await status('workflows', c.groupKey, 403);
   await status(`functions/${cases.grouped.id}`, c.groupKey, 200);
