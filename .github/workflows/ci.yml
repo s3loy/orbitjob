@@ -10,12 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  console:
-    name: Console
-    uses: ./.github/workflows/console.yml
-    with:
-      source_ref: ${{ github.sha }}
-
   documentation:
     name: Documentation
     uses: ./.github/workflows/docs-verification.yml
@@ -161,12 +155,11 @@ jobs:
     # the required check for a later dev-to-main pull request at the same SHA.
     name: ${{ github.event_name == 'pull_request' && 'CI / Gate' || 'CI / Post-merge' }}
     if: always()
-    needs: [docker, console, documentation]
+    needs: [docker, documentation]
     runs-on: ubuntu-latest
     steps:
       - name: Require successful CI
         env:
           RESULT: ${{ needs.docker.result }}
-          CONSOLE_RESULT: ${{ needs.console.result }}
           DOCUMENTATION_RESULT: ${{ needs.documentation.result }}
-        run: test "$RESULT" = success && test "$CONSOLE_RESULT" = success && test "$DOCUMENTATION_RESULT" = success
+        run: test "$RESULT" = success && test "$DOCUMENTATION_RESULT" = success

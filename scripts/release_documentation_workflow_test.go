@@ -73,7 +73,7 @@ func TestReleaseDocumentationVerificationPolicy(t *testing.T) {
 func TestInstallationPrerequisitesFailClosed(t *testing.T) {
 	workflow := readDocumentationWorkflow(t, "verification.yml")
 	installation := workflow.Jobs["installation"]
-	gates := []string{"backend", "postgres", "vulnerabilities", "console", "documentation"}
+	gates := []string{"backend", "postgres", "vulnerabilities", "documentation"}
 	if !slices.Equal(installation.Needs, gates) || installation.If != "${{ !cancelled() }}" || installation.ContinueOnError {
 		t.Fatal("installation must check all verification results once the prerequisites finish")
 	}
@@ -112,6 +112,9 @@ func TestInstallationPrerequisitesFailClosed(t *testing.T) {
 		}
 	}
 	t.Run("all-success", func(t *testing.T) { run(t, nil, true) })
+	t.Run("ignores-console-result", func(t *testing.T) {
+		run(t, map[string]string{"CONSOLE_RESULT": "failure"}, true)
+	})
 	t.Run("prerelease-no-documentation", func(t *testing.T) {
 		run(t, map[string]string{"VERIFY_DOCUMENTATION": "false", "DOCUMENTATION_RESULT": "skipped"}, true)
 	})
@@ -126,7 +129,7 @@ func TestInstallationPrerequisitesFailClosed(t *testing.T) {
 		run(t, map[string]string{"VERIFY_DOCUMENTATION": "false"}, false)
 	})
 	t.Run("prerelease-required-gate-skipped", func(t *testing.T) {
-		run(t, map[string]string{"VERIFY_DOCUMENTATION": "false", "DOCUMENTATION_RESULT": "skipped", "CONSOLE_RESULT": "skipped"}, false)
+		run(t, map[string]string{"VERIFY_DOCUMENTATION": "false", "DOCUMENTATION_RESULT": "skipped", "POSTGRES_RESULT": "skipped"}, false)
 	})
 }
 

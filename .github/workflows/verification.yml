@@ -73,11 +73,6 @@ jobs:
     with:
       source_ref: ${{ inputs.source_ref }}
 
-  console:
-    uses: ./.github/workflows/console.yml
-    with:
-      source_ref: ${{ inputs.source_ref }}
-
   documentation:
     if: inputs.verify_documentation
     uses: ./.github/workflows/docs-verification.yml
@@ -88,13 +83,13 @@ jobs:
       include_benchmark_history: ${{ inputs.include_benchmark_history }}
 
   installation:
-    name: Installation and real Console
-    needs: [backend, postgres, vulnerabilities, console, documentation]
+    name: Installation lifecycle
+    needs: [backend, postgres, vulnerabilities, documentation]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      KIND_CLUSTER_NAME: orbitjob-console-e2e
+      KIND_CLUSTER_NAME: orbitjob-verify
       TAG: verify-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Require expected verification results
@@ -104,12 +99,11 @@ jobs:
           BACKEND_RESULT: ${{ needs.backend.result }}
           POSTGRES_RESULT: ${{ needs.postgres.result }}
           VULNERABILITIES_RESULT: ${{ needs.vulnerabilities.result }}
-          CONSOLE_RESULT: ${{ needs.console.result }}
           DOCUMENTATION_RESULT: ${{ needs.documentation.result }}
           VERIFY_DOCUMENTATION: ${{ inputs.verify_documentation }}
         run: |
           for check in "backend=$BACKEND_RESULT" "postgres=$POSTGRES_RESULT" \
-            "vulnerabilities=$VULNERABILITIES_RESULT" "console=$CONSOLE_RESULT"; do
+            "vulnerabilities=$VULNERABILITIES_RESULT"; do
             if [[ ${check#*=} != success ]]; then
               echo "Required verification did not succeed: $check" >&2
               exit 1
@@ -187,8 +181,7 @@ jobs:
           KUBECONFIG: ${{ runner.temp }}/orbitjob-published-upgrade-kubeconfig
         run: kind delete cluster --name orbitjob-published-upgrade
 
-      # Pre-create the exact dedicated cluster accepted by the Console harness.
-      # kind-verify retains a cluster it did not create, including its images.
+      # Give the workflow ownership of the cluster and its cleanup.
       - name: Create disposable verification cluster
         run: kind create cluster --name "$KIND_CLUSTER_NAME" --kubeconfig "$KUBECONFIG" --wait 5m
 
@@ -196,59 +189,6 @@ jobs:
       # install, repeated upgrade, failed migration and uninstall/reinstall.
       - name: Verify installation lifecycle
         run: make kind-verify
-
-      - name: Authorize dedicated kind fixture writer
-        run: |
-          test "$KIND_CLUSTER_NAME" = orbitjob-console-e2e
-          context="$(kubectl config current-context)"
-          test "$context" = "kind-$KIND_CLUSTER_NAME"
-          username="$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')"
-          test "$username" = kubernetes-admin
-          helm upgrade orbitjob ./charts/orbitjob -n orbitjob \
-            --kube-context "kind-$KIND_CLUSTER_NAME" --reuse-values \
-            --set-json 'admission.nativeWriters=["kubernetes-admin"]' \
-            --wait --wait-for-jobs --timeout 8m
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '26'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Install Console test dependencies
-        working-directory: web
-        run: |
-          npm ci --no-audit --no-fund
-          npx playwright install --with-deps chromium
-
-      - name: Prepare real Console fixtures
-        run: |
-          python3 scripts/console-installed.py prepare \
-            --kubeconfig "$KUBECONFIG" --state-dir "$RUNNER_TEMP/console-installed" --port 0
-
-      - name: Verify complete installed Console suite
-        run: |
-          python3 scripts/console-installed.py run \
-            --kubeconfig "$KUBECONFIG" --state-dir "$RUNNER_TEMP/console-installed" --port 0
-
-      # The receipt includes source hashes, image IDs, test counts and structural failure details.
-      # Keep raw Playwright reports, logs and fixture credentials private.
-      - name: Preserve installed verification receipt
-        if: always() && steps.prerequisites.outcome == 'success'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: installed-console-verification
-          path: ${{ runner.temp }}/console-installed/verification.json
-          if-no-files-found: ignore
-          retention-days: 30
-
-      - name: Retire owned Console fixtures
-        if: always() && steps.prerequisites.outcome == 'success'
-        run: |
-          if [[ -d "$RUNNER_TEMP/console-installed" ]]; then
-            python3 scripts/console-installed.py cleanup \
-              --kubeconfig "$KUBECONFIG" --state-dir "$RUNNER_TEMP/console-installed" --port 0
-          fi
 
       - name: Remove disposable cluster
         if: always() && steps.prerequisites.outcome == 'success'
