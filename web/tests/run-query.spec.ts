@@ -62,6 +62,8 @@ test('a Function ledger Run opens only the invocation with the same occurrence o
     run_id: '019a0371-d232-7000-8000-000000000099',
     occurrence_key: 'unrelated-occurrence',
   };
+  const detailPath = `/console/functions/27/runs/${matching.run_id}`;
+  const detailAPIPath = `/api/v1/functions/27/runs/${matching.run_id}`;
   const details: string[] = [];
   const history: URLSearchParams[] = [];
   await page.route('**/openapi.json', (route) =>
@@ -88,26 +90,27 @@ test('a Function ledger Run opens only the invocation with the same occurrence o
       history.push(url.searchParams);
       return route.fulfill({ json: { items: [unrelated, matching] } });
     }
-    if (url.pathname === `/api/v1/functions/27/runs/${matching.run_id}`) {
-      details.push(matching.run_id);
-      return route.fulfill({ json: matching });
+    if (/^\/api\/v1\/functions\/27\/runs\/[^/]+$/.test(url.pathname)) {
+      details.push(url.pathname);
+      if (url.pathname === detailAPIPath) return route.fulfill({ json: matching });
     }
     return route.fulfill({ json: { items: [] } });
   });
   await page.goto('/console/runs/1042?attempt=1');
   await signIn(page);
   await page.getByRole('link', { name: 'Find this invocation', exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === detailPath);
+  await expect(page.getByRole('heading', { name: 'Execution outcome', exact: true })).toBeVisible();
   const returnLink = page.getByRole('link', { name: 'Back to Run', exact: true });
   await expect(returnLink).toHaveAttribute('href', '/console/runs/1042?attempt=1');
-  expect(new URL(page.url()).pathname).toBe(`/console/functions/27/runs/${matching.run_id}`);
   expect(history).toHaveLength(1);
   expect(history[0].get('occurrence_key')).toBeNull();
-  expect(details).toEqual([matching.run_id]);
+  expect(details).toEqual([detailAPIPath]);
   await page.goto('/console/functions/27?occurrence_key=absent-occurrence');
   await expect(
     page.getByRole('heading', { name: 'No matching invocation', exact: true }),
   ).toBeVisible();
-  expect(details).toEqual([matching.run_id]);
+  expect(details).toEqual([detailAPIPath]);
 });
 
 test('direct Runs entry keeps the phase and time filters aligned', async ({ page }) => {
