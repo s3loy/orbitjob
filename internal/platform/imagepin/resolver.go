@@ -23,59 +23,38 @@ var repositoryPattern = regexp.MustCompile(`^[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:/[a
 var tagPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 
 type Resolver struct {
-	AllowedRegistries map[string]bool
-	PrivateRegistries map[string]bool
-	Client            *http.Client
+	registries map[string]registryDestination
+	client     *http.Client
 }
 
 // New permits public registries by default. Private registry network access is
 // an installation decision, never a field accepted from an API caller.
 func New(approved, private []string) *Resolver {
-	r := &Resolver{AllowedRegistries: map[string]bool{"registry-1.docker.io": true, "ghcr.io": true}, PrivateRegistries: make(map[string]bool)}
-	for _, host := range approved {
-		if host = strings.TrimSpace(strings.ToLower(host)); host != "" {
-			r.AllowedRegistries[host] = true
+	registries := map[string]registryDestination{
+		dockerRegistry: {origin: url.URL{Scheme: "https", Host: dockerRegistry}},
+		"ghcr.io":      {origin: url.URL{Scheme: "https", Host: "ghcr.io"}},
+	}
+	privateRegistries := make(map[string]bool)
+	for _, authority := range private {
+		if registry, ok := configuredRegistry(authority); ok {
+			registries[registry.origin.Host] = registry
+			privateRegistries[registry.origin.Host] = true
 		}
 	}
-	for _, host := range private {
-		if host = strings.TrimSpace(strings.ToLower(host)); host != "" {
-			r.PrivateRegistries[host] = true
-			r.AllowedRegistries[host] = true
+	for _, authority := range approved {
+		if registry, ok := configuredRegistry(authority); ok {
+			registries[registry.origin.Host] = registry
 		}
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		var last error
-		for _, address := range addresses {
-			ip := address.IP
-			if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || (!r.PrivateRegistries[net.JoinHostPort(host, port)] && !r.PrivateRegistries[host] && ip.IsPrivate()) {
-				last = fmt.Errorf("registry address is outside the approved network")
-				continue
-			}
-			var d net.Dialer
-			d.Timeout = 3 * time.Second
-			conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if err == nil {
-				return conn, nil
-			}
-			last = err
-		}
-		if last == nil {
-			last = fmt.Errorf("registry has no approved address")
-		}
-		return nil, last
+	destinations := make(map[string]bool)
+	for _, registry := range registries {
+		address := registry.dialAddress()
+		destinations[address] = privateRegistries[address] || privateRegistries[registry.origin.Hostname()]
 	}
-	r.Client = &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return r
+	authAddress := dockerAuth.dialAddress()
+	destinations[authAddress] = privateRegistries[authAddress] || privateRegistries[dockerAuth.origin.Host]
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	return &Resolver{registries: registries, client: newRegistryClient(destinations, net.DefaultResolver.LookupIPAddr, dialer.DialContext)}
 }
 
 func splitReference(image string) (host, repository, reference string, pinned bool, err error) {
@@ -105,13 +84,13 @@ func splitReference(image string) (host, repository, reference string, pinned bo
 		host = strings.ToLower(first)
 		repository = rest
 	} else {
-		host = "registry-1.docker.io"
+		host = dockerRegistry
 		repository = name
 	}
 	if host == "docker.io" || host == "index.docker.io" {
-		host = "registry-1.docker.io"
+		host = dockerRegistry
 	}
-	if host == "registry-1.docker.io" && !strings.Contains(repository, "/") {
+	if host == dockerRegistry && !strings.Contains(repository, "/") {
 		repository = "library/" + repository
 	}
 	if !repositoryPattern.MatchString(repository) || strings.ContainsAny(host, "@/#?\\ ") {
@@ -134,29 +113,30 @@ func (r *Resolver) Pin(ctx context.Context, image string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	outputHost := host
-	if host == "registry-1.docker.io" {
-		outputHost = "docker.io"
-	}
-	if !r.AllowedRegistries[host] {
+	registry, ok := r.registries[host]
+	if !ok {
 		return "", fmt.Errorf("this registry is not approved for bounded execution; ask the installation administrator")
+	}
+	outputHost := registry.origin.Host
+	if outputHost == dockerRegistry {
+		outputHost = "docker.io"
 	}
 	if pinned {
 		return outputHost + "/" + repository + "@" + ref, nil
 	}
-	endpoint := "https://" + host + "/v2/" + repository + "/manifests/" + url.PathEscape(ref)
-	response, err := r.manifest(ctx, endpoint, "")
+	manifestPath := "/v2/" + repository + "/manifests/" + ref
+	response, err := r.manifest(ctx, registry, manifestPath, "")
 	if err != nil {
 		return "", err
 	}
 	if response.StatusCode == http.StatusUnauthorized {
 		challenge := response.Header.Get("WWW-Authenticate")
 		_ = response.Body.Close()
-		token, err := r.token(ctx, host, repository, challenge)
+		token, err := r.token(ctx, registry, repository, challenge)
 		if err != nil {
 			return "", err
 		}
-		response, err = r.manifest(ctx, endpoint, token)
+		response, err = r.manifest(ctx, registry, manifestPath, token)
 		if err != nil {
 			return "", err
 		}
@@ -187,8 +167,8 @@ func (r *Resolver) Pin(ctx context.Context, image string) (string, error) {
 	return outputHost + "/" + repository + "@" + digest, nil
 }
 
-func (r *Resolver) manifest(ctx context.Context, endpoint, token string) (*http.Response, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+func (r *Resolver) manifest(ctx context.Context, registry registryDestination, path, token string) (*http.Response, error) {
+	request, err := registry.request(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +176,7 @@ func (r *Resolver) manifest(ctx context.Context, endpoint, token string) (*http.
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	return r.Client.Do(request)
+	return r.client.Do(request)
 }
 
 func bearerParameters(header string) (map[string]string, error) {
@@ -249,13 +229,19 @@ func bearerParameters(header string) (map[string]string, error) {
 	return result, nil
 }
 
-func (r *Resolver) token(ctx context.Context, registry, repository, challenge string) (string, error) {
+func (r *Resolver) token(ctx context.Context, registry registryDestination, repository, challenge string) (string, error) {
 	parameters, err := bearerParameters(challenge)
 	if err != nil {
 		return "", err
 	}
 	realm, err := url.Parse(parameters["realm"])
-	if err != nil || realm.Scheme != "https" || realm.User != nil || realm.Fragment != "" || (realm.Host != registry && (registry != "registry-1.docker.io" || realm.Host != "auth.docker.io")) {
+	if err != nil || realm.Scheme != "https" || realm.User != nil || realm.Fragment != "" {
+		return "", fmt.Errorf("registry authentication endpoint is not approved")
+	}
+	destination := registry
+	if registry.origin.Host == dockerRegistry && realm.Host == dockerAuth.origin.Host {
+		destination = dockerAuth
+	} else if realm.Host != registry.origin.Host {
 		return "", fmt.Errorf("registry authentication endpoint is not approved")
 	}
 	query := realm.Query()
@@ -263,12 +249,13 @@ func (r *Resolver) token(ctx context.Context, registry, repository, challenge st
 	if parameters["service"] != "" {
 		query.Set("service", parameters["service"])
 	}
-	realm.RawQuery = query.Encode()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil)
+	request, err := destination.request(ctx, realm.Path)
 	if err != nil {
 		return "", err
 	}
-	response, err := r.Client.Do(request)
+	request.URL.RawPath = realm.RawPath
+	request.URL.RawQuery = query.Encode()
+	response, err := r.client.Do(request)
 	if err != nil {
 		return "", err
 	}

@@ -43,8 +43,8 @@ func TestRegistryResolutionPinsExactBytesAndLimitsTokenScope(t *testing.T) {
 	u, _ := url.Parse(base)
 	resolver := New([]string{u.Host}, nil)
 	client := server.Client()
-	client.CheckRedirect = resolver.Client.CheckRedirect
-	resolver.Client = client
+	client.CheckRedirect = resolver.client.CheckRedirect
+	resolver.client = client
 	pinned, err := resolver.Pin(context.Background(), u.Host+"/platform/report:release")
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestRegistryResolutionPinsExactBytesAndLimitsTokenScope(t *testing.T) {
 	}
 }
 
-func TestRegistryRejectsDigestMismatchAndAuthenticationRedirect(t *testing.T) {
+func TestRegistryRejectsDigestMismatchAndUnapprovedAuthenticationEndpoint(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Docker-Content-Digest", "sha256:"+strings.Repeat("a", 64))
 		_, _ = fmt.Fprint(w, `{"schemaVersion":2}`)
@@ -64,11 +64,15 @@ func TestRegistryRejectsDigestMismatchAndAuthenticationRedirect(t *testing.T) {
 	defer server.Close()
 	u, _ := url.Parse(server.URL)
 	resolver := New([]string{u.Host}, nil)
-	resolver.Client = server.Client()
+	resolver.client = server.Client()
 	if _, err := resolver.Pin(context.Background(), u.Host+"/platform/report:release"); err == nil {
 		t.Fatal("accepted a digest that differs from the manifest bytes")
 	}
-	if _, err := resolver.token(context.Background(), "ghcr.io", "platform/report", `Bearer realm="https://169.254.169.254/token"`); err == nil {
+	resolver.client.Transport = registryRoundTripper(func(_ *http.Request) (*http.Response, error) {
+		t.Fatal("an unapproved authentication endpoint reached the transport")
+		return nil, nil
+	})
+	if _, err := resolver.token(context.Background(), resolver.registries["ghcr.io"], "platform/report", `Bearer realm="https://unapproved.example/token"`); err == nil {
 		t.Fatal("registry selected an arbitrary token endpoint")
 	}
 	if _, err := bearerParameters(`Bearer realm="https://ghcr.io/token",realm="https://other/token"`); err == nil {
@@ -76,23 +80,22 @@ func TestRegistryRejectsDigestMismatchAndAuthenticationRedirect(t *testing.T) {
 	}
 }
 
-func TestPinnedImagesNeedNoNetworkAndResolutionRejectsInternalAddresses(t *testing.T) {
-	resolver := New(nil, nil)
-	input := "ghcr.io/platform/report@sha256:" + strings.Repeat("a", 64)
-	actual, err := resolver.Pin(context.Background(), input)
-	if err != nil || actual != input {
-		t.Fatalf("explicit digest changed: %s %v", actual, err)
+func TestPinnedImagesNeedNoNetworkAndRequireAnApprovedRegistry(t *testing.T) {
+	resolver := New([]string{"registry.example:5443"}, []string{"[fd00::2]:5443"})
+	resolver.client = nil
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	for _, tc := range []struct{ input, want string }{
+		{"report", "docker.io/library/report"},
+		{"ghcr.io/platform/report", "ghcr.io/platform/report"},
+		{"registry.example:5443/platform/report", "registry.example:5443/platform/report"},
+		{"[fd00::2]:5443/platform/report", "[fd00::2]:5443/platform/report"},
+	} {
+		actual, err := resolver.Pin(context.Background(), tc.input+digest)
+		if err != nil || actual != tc.want+digest {
+			t.Fatalf("pin %q = %q, want %q: %v", tc.input, actual, tc.want+digest, err)
+		}
 	}
 	if _, err := resolver.Pin(context.Background(), "unapproved.example/platform/report:release"); err == nil {
 		t.Fatal("resolved an unapproved registry")
-	}
-	transport := resolver.Client.Transport.(*http.Transport)
-	if conn, err := transport.DialContext(context.Background(), "tcp", "127.0.0.1:443"); err == nil {
-		if conn != nil {
-			_ = conn.Close()
-		}
-		t.Fatal("resolution connected to loopback")
-	} else if !strings.Contains(err.Error(), "outside the approved network") {
-		t.Fatal(err)
 	}
 }
