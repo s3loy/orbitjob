@@ -4,6 +4,10 @@
 
 ## 当前实现缺口
 
+### Chart 未提供 Admin 镜像仓库策略配置项
+
+Admin 进程接受 `IMAGE_APPROVED_REGISTRIES` 和 `IMAGE_PRIVATE_REGISTRIES`，但当前 Chart 既没有对应配置项，也没有通用环境变量覆盖项。仅通过 Helm `--set` 无法配置这些进程选项。工作负载仓库需要扩展策略时，应维护经过审查的 Deployment 定制，并单独验证 Admin 的仓库访问与节点镜像拉取。节点级镜像站不会配置 Admin 解析器。参阅[镜像站配置](operations/registry-mirrors.md)。
+
 ### Check 结果可能缺少响应观测数据
 
 保存的配置及最终 Run 阶段可能比探测输出保留得更久。如果对应 Run 仍被保留且可访问，请使用 Check 结果上的执行链接。探测错误输出可帮助识别传输故障。空结果负载或缺失日志不能证明端点实际返回的 HTTP 状态。参阅[创建并观察 Check](tasks/checks-and-slos.md#create-and-observe-a-check)。

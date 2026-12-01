@@ -1,7 +1,7 @@
 # Access policy reference
 
 OrbitJob evaluates a policy against an action and a target resource. For
-example, a credential may list a job yet lack permission to trigger it or
+example, a credential may list jobs yet lack permission to trigger a job or
 read its logs. To assign policies to workspace members or API keys, follow
 [Manage access](../tasks/manage-access.md). Kubernetes namespace access and
 database credentials are provisioned separately.

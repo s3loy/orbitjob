@@ -27,11 +27,11 @@ on manual dispatch. It installs locked dependencies, checks generated contracts
 and types, runs lint, unit and format checks, builds the frontend and runs
 Chromium tests with HTTP fixtures.
 
-The `main` branch rules require `CI / Gate`, `postgres-integration`,
-`golangci-lint`, `govulncheck` and `dependency-review`. Only jobs in
-`ci.yml` contribute to its Gate; the other workflows are independent checks.
-Benchmark comparison remains review evidence rather than a required merge
-check. The path rules in [the label configuration](../.github/labeler.yml)
+The PR check names are `CI / Gate`, `postgres-integration`, `golangci-lint`,
+`govulncheck` and `dependency-review`. Check the repository's current branch
+rules to see which are required. Only jobs in `ci.yml` contribute to its Gate;
+the other workflows report independent results. Benchmark comparisons provide
+evidence for review. The path rules in [the label configuration](../.github/labeler.yml)
 assign only objective `area/*` labels. Maintainers classify priority, security
 impact, release-note eligibility and breaking changes.
 
@@ -104,8 +104,8 @@ are 90 and 350 minutes respectively. The eight-hour `long` profile requires a
 separate host.
 
 Read the job summary and `result.json` for the same run. The verifier can finish
-successfully and record `FAIL` or `INCONCLUSIVE`; the workflow status only tells
-you whether the harness completed. The settle step samples in-flight rows and
+successfully and record `FAIL` or `INCONCLUSIVE`; the workflow status indicates
+only whether the harness completed. The settle step samples in-flight rows and
 continues to verification when its wait expires. The verifier then matches
 accepted manual requests to ledger rows and checks workload and recovery evidence.
 See [load testing](loadtest-guide.md#6-read-and-retain-the-result) for how to

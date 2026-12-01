@@ -2,17 +2,18 @@
 
 如果已有账户，请打开安装环境运维人员提供的 Console 地址，并[登录并选择工作区](#sign-in-and-choose-a-workspace)。安装实例管理员可以为您[创建账户](#create-an-account)，随后工作区管理员可以[为该账户授予访问权限](#invite-and-manage-members)。OrbitJob 使用个人用户名和密码。脚本通过 `Authorization: Bearer <key>` 中带名称的 API 密钥独立进行认证。每个个人账户都有独立、稳定的用户 ID。
 
-使用尚未认领的数据库安装时，Helm 会[初始化 `admin` 账户](#create-the-first-administrator)。升级后，已有账户继续有效。丢失密码后如需重新获得管理员访问权限，参阅[管理员恢复](#recover-installation-administration)。账户功能需要匹配的 Admin 镜像及迁移 `0027_personal_accounts.up.sql`。直接创建账户及分配成员资格需要迁移 `0030_direct_account_access.up.sql` 及匹配的 Admin 镜像。[成员访问历史](tasks/manage-access.md#review-a-members-access-history)需要迁移 `0031_workspace_member_access_history.up.sql` 及匹配的 Admin 镜像。包括引导密钥在内的 API 密钥均不能用于登录 Console。目前不提供 OIDC、通行密钥、电子邮件投递及多因素认证。
+包括引导密钥在内的 API 密钥均不能用于登录 Console。目前不提供 OIDC、通行密钥、电子邮件投递及多因素认证。
 
 ## 登录并选择工作区
 
-打开安装环境受信任的 `/console/` 地址。输入用户名和密码，选择 **Sign in**。如果已有账户但没有活动工作区，请将用户名提供给所需工作区的管理员。
+1. 打开安装环境可信的 `/console/` 地址，输入用户名和密码，选择 **Sign in**。
+2. 在 **Account** 中选择活动工作区，再选择 **Open workspace**。选择器显示各工作区的显示名称及 slug；如果两个工作区同名，通过 slug 区分。如果已有账户但没有活动工作区，将用户名提供给所需工作区的管理员。
 
 默认情况下，登录会创建浏览器会话 Cookie，其服务器端绝对有效期为八小时。选择 **Stay signed in on this device** 可使用持久 Cookie，其服务器端绝对有效期为七天。请求及轮询不会延长这两种有效期。到期后需重新登录。浏览器会话恢复功能可能保留会话 Cookie；在共享设备上请明确执行退出登录。
 
-在 **Account** 中选择活动工作区，再选择 **Open workspace**。选择器显示各工作区的显示名称及 slug；如果两个工作区同名，请通过 slug 区分。如果从工作负载或监控页面打开 **Account**，选择 **Return to previous page** 可在同一工作区及会话中继续原操作。每次工作负载请求均需要当前有效的成员资格及生效的策略授权。安装实例管理员身份允许管理全局账户及工作区元数据，但不会自动授予工作负载访问权限。创建工作区时，创建者取得明确的所有者成员资格，但执行仍需要安装环境中的命名空间映射及 Kubernetes RBAC。执行工作负载前应由安装环境运维人员完成这些配置。
+如果从工作负载或监控页面打开 **Account**，选择 **Return to previous page** 可在同一工作区及会话中继续原操作。每次工作负载请求均需要当前有效的成员资格及生效的策略授权。安装实例管理员身份允许管理全局账户及工作区元数据，但不会自动授予工作负载访问权限。创建工作区时，创建者取得明确的所有者成员资格，但执行仍需要安装环境中的命名空间映射及 Kubernetes RBAC。执行工作负载前应由安装环境运维人员完成这些配置。
 
-浏览器在 `sessionStorage` 中保存非秘密的已选工作区 ID 及尚未确认的源控制操作意图。保留的源控制意图按已认证主体、工作区及来源限定，使同一账户重新连接后仍可审核。退出登录、收到 401 或身份及工作区变更时，内存中受保护的查询和操作状态会清除。403 表示操作被拒绝，并不能据此确定会话到期。工作负载请求被拒绝后，Console 会重新检查工作区成员资格。如果已选工作区的访问权限被撤销，Console 会清除旧工作区绑定并返回 **Account**。用户仍处于登录状态，应先选择可用工作区再打开其记录。重新加载账户页面可检查访问权限是否恢复。
+浏览器在 `sessionStorage` 中保存非秘密的已选工作区 ID 及尚未确认的 **Execution controls** 变更。保留的变更按已认证主体、工作区及来源限定，使同一账户重新连接后仍可审核。退出登录、收到 401、身份变更或工作区变更时，内存中受保护的查询和操作状态会清除。403 表示操作被拒绝，并不能据此确定会话到期。工作负载请求被拒绝后，Console 会重新检查工作区成员资格。如果已选工作区的访问权限被撤销，Console 会清除旧工作区绑定并返回 **Account**。用户仍处于登录状态，应先选择可用工作区再打开其记录。重新加载账户页面可检查访问权限是否恢复。
 
 Job、Workflow 及 Function 的编写草稿保留在当前浏览器标签页中，并限定于已登录会话及工作区，包括从 Workflow 任务起草的 Job。重新加载标签页或返回同一工作区即可继续编辑。退出登录或丢失会话会清除草稿。如果在结束会话后仍需使用未完成内容，请先导出。已接受的定义保存及 Function 创建会保留操作主体和请求身份，以便后续核对。
 
@@ -39,6 +40,8 @@ Job、Workflow 及 Function 的编写草稿保留在当前浏览器标签页中�
 打开当前工作区的 **Administration → Accounts**。如需管理其他工作区，打开 **Administration → Workspaces** 并在其对应行选择 **Manage
 members**。此操作打开该工作区的成员列表，不会切换当前工作区域。刷新成员页面会保留标题所显示的工作区。这两种操作均需要在目标工作区中具有管理员成员资格。
 
+读取工作区成员列表或安装账户列表，以及变更访问权限，均要求在此前 15 分钟内完成密码认证。在 **Confirm your password** 中输入密码并选择 **Confirm password**。若取消操作，可在 Accounts 面板选择 **Confirm password** 重新打开对话框。要求密码确认的已打开列表会自动重新加载。如果正在编辑成员访问权限，请检查保留的选择，再次选择 **Save access** 以应用。其他写入操作同样需要明确重试。通过浏览器会话写入 API 密钥、策略及资源组时也需要密码确认。每次请求都会重新检查当前账户、成员资格和策略状态，因此撤销访问权限及角色变更会影响后续请求。
+
 添加成员时，在 **What will they do?** 中选择访问范围，输入已有账户的用户名并选择 **Add member**。账户持有者无需重新登录即可使用该工作区。如果账户已属于此工作区，请使用其所在行的 **Change access** 或 **Enable member**。
 
 使用工作区成员表上方的 **Find member**，按登录用户名或显示名称筛选成员。两名成员同名时，请在打开成员访问权限前比较显示名称下方的登录用户名。选择 **Clear search** 可再次显示该工作区的完整成员列表。
@@ -61,8 +64,6 @@ members**。此操作打开该工作区的成员列表，不会切换当前工�
 展开 **Installation accounts** 管理账户状态及安装实例管理员权限。停用账户时，找到对应用户名，选择 **Disable account**，检查其在整个安装环境内的影响范围，再选择 **Disable account and revoke sessions**。验证账户行显示 **Disabled**。确认操作会撤销现有会话并禁止在所有工作区中进行新的登录，但会保留成员资格。禁用安装账户可能导致工作区中唯一能够登录的管理员无法访问。**Enable account** 允许账户持有者再次登录，其成员资格中记录的访问权限保持不变。如果 Console 无法确认结果，请在重试前选择 **Close
 and check status**。最后一位活动的安装实例管理员不能被禁用或降级。
 
-读取工作区成员列表或安装账户列表，以及变更访问权限，均要求在此前 15 分钟内完成密码认证。在 **Confirm your password** 中输入密码并选择 **Confirm password**。若取消操作，可在 Accounts 面板选择 **Confirm password** 重新打开对话框。要求密码确认的已打开列表会自动重新加载。如果正在编辑成员访问权限，请检查保留的选择，再次选择 **Save access** 以应用。其他写入操作同样需要明确重试。通过浏览器会话写入 API 密钥、策略及资源组时也需要密码确认。每次请求都会重新检查当前账户、成员资格和策略状态，因此撤销访问权限及角色变更会影响后续请求。
-
 ### 替换权限边界
 
 使用已登录的工作区管理员会话，并按[授予 Job 编写权限](#grant-job-authoring-access)说明确认密码。使用 `GET /api/v1/auth/members?tenant_id=WORKSPACE_ID` 查找成员，并检查当前策略及边界。使用 `PATCH /api/v1/auth/members/USER_ID`，将 `tenant_id` 和 `boundary_policy_id` 分别设置为工作区 ID 和替代策略 ID。服务端会检查您的权限是否允许变更后的授权。省略 `role` 和 `policy_ids` 时，将保留已有角色和策略分配。
@@ -74,7 +75,7 @@ workloads → Save access**。该操作会替换成员当前角色及策略。
 
 如果需要仅为一个 Job 添加编写权限并保留其他授权，请遵循下方限定范围的流程。使用具有有效管理员成员资格且可以委派变更后权限的账户。
 
-1. 在 **Administration → Policies** 中选择目标工作区。有适用策略时直接使用；
+1. 在 **Administration → Policies** 中选择目标工作区，没有适用策略时创建一个。
    创建策略需要 `policy:Create`。选择 **Advanced JSON**，填写以下文档，
    授予编写指定作业定义所需的权限。将 `EXECUTION_NAMESPACE` 替换为已映射的
    执行命名空间，将 `JOB_NAME` 替换为约定的作业名称。
@@ -122,7 +123,11 @@ workloads → Save access**。该操作会替换成员当前角色及策略。
 
 ## 创建账户
 
-打开 **Administration → Accounts**，选择 **Create account**。此操作要求安装实例管理员账户及此前 15 分钟内的密码确认。输入用户名及可选的显示名称。将用户名和密码设置链接私下发送给账户持有者。链接仅能使用一次，并在一小时后到期。账户持有者打开链接、设置密码并在相同 Console 地址登录。
+使用安装实例管理员账户，并在此前 15 分钟内完成密码确认。
+
+1. 打开 **Administration → Accounts**，选择 **Create account**。输入用户名及可选的显示名称，再选择 **Create account**。
+2. 将用户名和密码设置链接私下发送给账户持有者。链接仅能使用一次，并在一小时后到期。
+3. 请持有者打开链接、设置密码并在相同 Console 地址登录。在账户列表中确认 **Password set**。访问工作负载前，还需单独分配工作区成员资格。
 
 如果持有者设置密码前链接已丢失，打开 **Installation
 accounts**，找到标记为 **Password setup pending** 的账户行。选择 **Create
@@ -144,6 +149,8 @@ link**。设置新密码并重新登录。
 安装实例管理员确认自己的密码后，可从 **Administration → Accounts → Installation accounts** 中对应账户的行选择 **Reset password**。替换尚未使用的设置链接时，遵循[创建账户](#create-an-account)。链接出现时复制并私下交付账户持有者。每条链接仅能使用一次，并在一小时后到期。签发另一条链接会使该账户先前的未使用链接失效。持有者重置密码时，OrbitJob 撤销其全部会话。
 
 ## 创建首个管理员
+
+使用尚未认领的数据库安装时，Helm 会[初始化 `admin` 账户](#fresh-helm-installation)。升级后，已有账户继续有效。丢失密码后如需重新获得管理员访问权限，参阅[管理员恢复](#recover-installation-administration)。账户功能需要匹配的 Admin 镜像及迁移 `0027_personal_accounts.up.sql`。直接创建账户及分配成员资格需要迁移 `0030_direct_account_access.up.sql` 及匹配的 Admin 镜像。[成员访问历史](tasks/manage-access.md#review-a-members-access-history)需要迁移 `0031_workspace_member_access_history.up.sql` 及匹配的 Admin 镜像。
 
 ### 全新 Helm 安装
 

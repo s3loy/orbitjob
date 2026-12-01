@@ -2,6 +2,12 @@
 
 向工作区添加账户，或为脚本签发具名 API key。首先确定调用方在目标工作区所需的操作。例如，可以触发 Job 的人员还需要独立授权，才能追踪 Run 或读取其输出。
 
+## 开始前
+
+- 使用自己的账户登录可信 Console 地址。管理成员和 API key 时，选择目标工作区。更改成员需要该工作区的活动管理员成员身份。创建工作区或账户需要安装实例管理员权限。
+- 确认自己的有效策略允许授予目标权限。委派同时检查 Allow、Deny 语句及权限边界。
+- 读取成员列表和通过浏览器更改访问权限时，准备确认密码。密码确认有效期为 15 分钟。创建一次性自动化密钥前，准备私密交付渠道及密钥存储。
+
 ## 选择所需能力
 
 | 任务 | 所需操作 |
@@ -22,15 +28,14 @@
 
 Check、SLI、SLO、预算和告警的集合读取与详情读取具有独立操作。父定义授权不隐含所有派生读取。即使另一个策略允许某项操作，显式 Deny 和权限边界仍然生效。
 
-Job、Workflow 和实例接口无法执行分组范围控制时，要求凭据不受资源组限制。 Check、Function 和监控接口解析其已持久化的父分组。请求引用或猜测的资源 ID 不授予任何权限。
+Job、Workflow 和实例接口无法执行资源组范围控制时，要求凭据不受资源组限制。Check、Function 和监控接口根据已保存的父资源确定所属资源组。请求引用或猜测的资源 ID 不授予任何权限。
 
 ## 为团队设置工作区
 
-安装实例管理员打开 **Administration → Workspaces**，选择 **New workspace**，输入显示名称及唯一 slug，然后选择 **Create workspace**。按 slug 查找新行，使用该行中的 **Manage members** 为团队账户授予所需访问权限。
-
-向团队提供可信 Console 地址、工作区名称和 slug。请接收方使用自己的账户登录，并在 **Account → Open workspace** 中确认工作区。如果未显示工作区，请在该工作区的 **Manage members** 视图中核查成员身份。
-
-在告知团队可以运行工作负载前，打开新工作区所在行的 **Execution setup**。尚未分配命名空间时，通过 **Copy workspace ID** 向安装运维人员提供 ID，并遵循[命名空间分配流程](../setup/installation.md#add-an-execution-namespace-for-another-workspace)。配置变更后选择 **Recheck execution setup**，确认显示预期命名空间。
+1. 以安装实例管理员身份打开 **Administration → Workspaces**，选择 **New workspace**，输入显示名称及唯一 slug，再选择 **Create workspace**。按 slug 查找新行。
+2. 使用该行中的 **Manage members**，为团队账户授予所需访问权限。
+3. 向团队提供可信 Console 地址、工作区名称和 slug。请接收方使用自己的账户登录，在 **Account → Open workspace** 中确认工作区。如果未显示工作区，在该工作区的 **Manage members** 视图中核查成员身份。
+4. 告知团队可以运行工作负载前，打开新工作区所在行的 **Execution setup**。尚未分配命名空间时，通过 **Copy workspace ID** 向安装运维人员提供 ID，按[命名空间分配流程](../setup/installation.md#add-an-execution-namespace-for-another-workspace)完成配置，再选择 **Recheck execution setup**，确认显示预期命名空间。
 
 ## 添加 Console 成员
 
@@ -38,7 +43,7 @@ Job、Workflow 和实例接口无法执行分组范围控制时，要求凭据�
 
 输入现有账户的用户名并选择 **Add member**。对于新账户，先完成[账户创建](../accounts.md#create-an-account)。安装实例管理员可在 **Installation accounts** 中核查 **Password setup pending**，账户持有人丢失设置链接时可以替换该链接。更新现有成员时，选择 **Change access**，核对新角色及策略选择，再选择 **Save access**。委派受限于您的有效授权和策略边界。较窄的编写授权参阅[授予 Job 编写权限](../accounts.md#grant-job-authoring-access)。
 
-接管临时授权前，读取成员所在行的 **Assigned policies** 以及任何策略边界。选择该行中的具名策略，核对其已保存的操作和资源范围。关闭策略文档可返回同一成员。该文档仅展示单个策略。如果决策取决于成员的有效访问权限，请要求该成员[检查确切操作和资源](../accounts.md#check-a-specific-permission)。工作区策略目录无法返回匹配策略时，策略名称可能不可用。
+管理临时授权前，读取成员所在行的 **Assigned policies** 以及任何策略边界。选择该行中的具名策略，核对其已保存的操作和资源范围。关闭策略文档可返回同一成员。该文档仅展示单个策略。如果决策取决于成员的有效访问权限，请要求该成员[检查确切操作和资源](../accounts.md#check-a-specific-permission)。工作区策略目录无法返回匹配策略时，策略名称可能不可用。
 
 临时工作结束后，在目标成员所在行选择 **Disable member** 并确认其 **Disabled** 状态。
 
@@ -60,7 +65,7 @@ Job、Workflow 和实例接口无法执行分组范围控制时，要求凭据�
 
 在 **Administration → Accounts** 中选择 **Custom policies**；适用策略不存在时选择 **Create policy**。新建引导策略不包含任何操作。设置资源范围并选择交接所需操作。仅当任务模板列出的操作与所需授权一致时使用该模板。对于包含不同资源范围的多条语句，使用 **Advanced JSON**。
 
-对于现有 Job，如果同事需要检查其配置并启动手动 Run，请使用活动修订版本 ID 及 `job:Get` 和 `job:Trigger`。对于现有 Run，如果同事需要检查其记录并请求取消，请使用执行账本 ID 及 `instance:Get` 和 `instance:Cancel`。同事还需读取日志时，在同一 Run 范围加入 `instance:ReadLogs`。Job 与 Run 的资源 ID 不同时，应使用独立语句。
+对于现有 Job，如果同事需要检查其配置并启动手动 Run，请使用活动修订版本 ID 及 `job:Get` 和 `job:Trigger`。对于现有 Run，如果同事需要检查其记录并请求取消，请使用执行台账 ID 及 `instance:Get` 和 `instance:Cancel`。同事还需读取日志时，在同一 Run 范围加入 `instance:ReadLogs`。Job 与 Run 的资源 ID 不同时，应使用独立语句。
 
 将策略分配给现有账户，并共享工作区名称及 Job 和 Run 详情链接。同事可打开工作区，并在详情页面核验已授予的操作。仅具有确切资源策略时，工作区范围的列表请求可能返回 HTTP 403。Job 详情链接使用活动修订版本 ID，生成新投影后该 ID 可能变化。参阅 [Job 详情链接](../known-issues.md#job-detail-links-can-expire-after-an-update)。
 
@@ -90,7 +95,14 @@ Job、Workflow 和实例接口无法执行分组范围控制时，要求凭据�
 
 ## 签发自动化密钥
 
-在所属工作区打开 **Administration → API keys**。在 **API connection details** 中为调用方复制 API 源地址及工作区 ID。选择 **New API key**，按调用方命名并选择最小所需策略。核对完整 **Selected** 列表，其中包含当前搜索结果之外的策略。核对 **Advanced access restrictions** 下的任何权限边界和资源组。浏览器访问权限写入要求在前 15 分钟内确认密码。完成 **Create API key** 后，将一次性密钥复制至预定密钥存储，再选择 **Discard key** 关闭显示。每次成功创建都会清空用于下一调用方的表单，包括策略、权限边界及资源组。没有授权的 API key 可以通过认证，但受保护操作仍需要适用授权。
+需要对目标工作区具有 `apikey:Create` 权限，并有权委派全部所选授权。列出现有密钥需要 `apikey:List`。创建前须在此前 15 分钟内确认密码。
+
+1. 在所属工作区打开 **Administration → API keys**。在 **API connection details** 中为调用方复制 API 源地址及工作区 ID。
+2. 选择 **New API key**，按调用方命名并选择最小所需策略。核对完整 **Selected** 列表，其中包含当前搜索结果之外的策略。
+3. 核对 **Advanced access restrictions** 下的权限边界和资源组，再选择 **Create API key**。
+4. 将一次性密钥复制至预定密钥存储，再选择 **Discard key** 关闭显示。
+
+每次成功创建都会清空用于下一调用方的表单，包括策略、权限边界及资源组。没有授权的 API key 可以通过认证，但受保护操作仍需要适用授权。
 
 每个调用方使用独立 key，以便其标识和撤销相互独立。计划替换时，保持当前 key 活动并创建具有所需范围的新 key。配置调用方使用新 key，并验证来自该调用方的获准请求。然后在 **API keys** 中定位旧 key，选择 **Revoke** 并确认。验证旧 key 被拒绝，且调用方使用替换 key 继续正常工作。对于已确认泄露的 key，应尽快撤销。不要将安装引导 key 用于普通工作负载。
 
@@ -112,7 +124,7 @@ Console 要求每次请求均执行显式创建操作。一次性密钥仅在内
 
 ## 排查访问失败
 
-安装实例管理员访问工作区负载也需要明确授权。先确定缺少哪项授权，再决定是否调整策略。
+遇到 401 时，重新登录或检查 API 凭据。遇到 403 时，检查活动工作区、成员状态、确切操作、资源范围、显式 Deny 和权限边界。安装实例管理员访问工作区负载也需要明确授权。先确定缺少哪项预期授权，再决定是否调整密钥范围。
 
 与 HTTP 授权同时适用的数据库、Kubernetes、会话和日志边界，请参阅[安全模型](../../SECURITY.md)。
 

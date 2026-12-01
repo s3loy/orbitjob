@@ -9,6 +9,17 @@ Record the original error, request or run identity, timestamps and relevant
 Kubernetes events while they are still available. Keep credentials and raw
 execution output in private storage.
 
+## Before you begin
+
+- For installation diagnostics, obtain the Kubernetes context, release namespace
+  and Helm release name from the installation record. Use Bash, Helm 4,
+  kubectl and Python 3 on the management workstation. The examples state any
+  additional object or proxy permissions they require.
+- For workload diagnostics, keep the accepted receipt, workspace and original
+  request or Run identity. Start with the matching symptom below. Console-only
+  users can inspect authorized Run evidence and ask the installation maintainer
+  to perform Kubernetes checks.
+
 ## Collect an installation snapshot
 
 Enter the actual context, namespace and release name in an interactive

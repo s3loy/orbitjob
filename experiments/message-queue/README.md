@@ -9,7 +9,7 @@ function call and a direct HTTP request to a containerized worker.
 
 ## Build and start a broker
 
-Requirements: Go 1.27.3 as declared in [go.mod](go.mod), Docker with Compose v2 and
+Requirements: Go 1.27.3 or later as declared in [go.mod](go.mod), Docker with Compose v2 and
 support for `up --wait` and health-check `start_interval`, and Python 3 for
 the automated runner.
 
@@ -30,9 +30,9 @@ Select one broker at a time. These commands operate on the
 | NATS JetStream | `docker compose --profile nats up -d --wait nats` | `docker compose --profile nats stop nats` |
 | Kafka | `docker compose --profile kafka up -d --wait kafka` | `docker compose --profile kafka stop kafka` |
 
-Every broker has a 2 CPU and 1536 MiB container limit. The Go clients run on
-the host. Kafka also runs a short initialization container to set ownership
-of its data volume. The Compose services bind their published ports to
+Each broker container is limited to 2 CPUs and 1536 MiB of memory. The Go
+clients run on the host. Kafka also runs a short initialization container to
+set ownership of its data volume. The Compose services bind their published ports to
 `127.0.0.1`.
 
 ## Send and consume tasks
@@ -74,7 +74,7 @@ consumer flag to replace previously published task durations.
 
 ### Observe acknowledgment failure and recovery
 
-The automated teaching command publishes with consumers offline, receives one
+The demonstration command publishes with consumers offline, receives one
 message without acknowledging it, closes that consumer session, and starts
 two replacement consumers. Use a fresh name:
 

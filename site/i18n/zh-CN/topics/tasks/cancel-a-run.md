@@ -1,6 +1,6 @@
 # 取消运行
 
-Operator 收到停止请求时，容器可能仍在运行。提交请求后，继续查看同一次执行的结果。
+请求停止 Job 或 Workflow 运行，然后继续跟踪同一次执行，直到结果明确。取消请求成功表示请求已被接受；之后出现的 `Canceled` 阶段才确认取消完成。Operator 核查终止状态期间，容器可能继续运行。
 
 ## 开始前
 
@@ -13,7 +13,9 @@ Operator 收到停止请求时，容器可能仍在运行。提交请求后，�
 
 ### 作业运行
 
-在 Console 中打开作业运行，选择 **Request cancel**，核对对话框中的运行 ID，然后选择 **Confirm cancel request**。
+1. 在目标工作区打开 Job 运行，核对其 Attempt。
+2. 选择 **Request cancel**，核对对话框中的运行 ID，然后选择 **Confirm cancel request**。
+3. 返回同一 Run 并刷新阶段。按[解读结果](#interpret-the-result)区分已记录的请求、已确认的停止和已完成的执行。
 
 使用 CLI 时，先[配置并导出 API 地址和租户 API 密钥](../cli.md#configuration)。
 将触发回执与实例列表核对后，输入精确的台账实例 ID。确认前，核对返回的工作区、

@@ -17,7 +17,7 @@ export async function generateConfiguration({ repo, output, base, locale = '', s
         if (line.startsWith('```')) { fence = !fence; return line; }
         if (fence) return line;
         return line
-          .replace('| Value | Distributed default |', '| 配置项 | 分发默认值 |')
+          .replace('| Value | Chart default |', '| 配置项 | Chart 默认值 |')
           .replace('## Complete values', '## 完整配置值')
           .replace(' · namespace-scoped ', ' · 命名空间级资源 ')
           .replace('Required means required within the containing object. Admission and reconciliation enforce additional semantic and permission checks. Read the [workload resource reference]', '必填表示该字段在所属对象中必填。准入与协调过程还会执行语义和权限检查。编写定义前，请阅读[工作负载资源参考]')
@@ -32,7 +32,10 @@ export async function generateConfiguration({ repo, output, base, locale = '', s
     }
     const file = path.join(output,`${id}.md`);
     await mkdir(path.dirname(file),{recursive:true});
-    await writeFile(file,`---\ntitle: ${JSON.stringify(title)}\nslug: ${zh ? 'zh-cn/' : ''}docs/${id}\n---\n\n${body}\n`);
+    const banner = zh
+      ? '当前开发版本文档。安装时，请使用与所选源码版本对应的 Chart 和组件镜像。'
+      : 'Development documentation. Match the chart and component images to the source revision you install.';
+    await writeFile(file,`---\ntitle: ${JSON.stringify(title)}\nslug: ${zh ? 'zh-cn/' : ''}docs/${id}\nbanner: ${JSON.stringify({ content: banner })}\n---\n\n${body}\n`);
     pages.push({route:`${base}/docs/${id}/`,title});
   }
   const chart = parse(await readFile(path.join(repo,'charts/orbitjob/values.yaml'),'utf8'));
@@ -50,7 +53,7 @@ export async function generateConfiguration({ repo, output, base, locale = '', s
   const helmIntro = zh
     ? `下表列出当前 Chart 版本的默认值。按实际环境填写镜像地址、Secret 等设置，安装时检查数据库连通性、存储和网络访问。操作步骤见[配置参考](${configuration})和[安装指南](${installation})。`
     : `These are the defaults for this chart version. Supply installation-specific settings such as image references and Secrets, then check database connectivity, storage and network access during installation. See [configuration](${configuration}) and [installation](${installation}).`;
-  await write('reference/helm-values','Helm values', helmIntro+'\n\n| Value | Distributed default |\n| --- | --- |\n'+rows+'\n## Complete values\n\n```yaml\n'+stringify(chart)+'```');
+  await write('reference/helm-values','Helm values', helmIntro+'\n\n| Value | Chart default |\n| --- | --- |\n'+rows+'\n## Complete values\n\n```yaml\n'+stringify(chart)+'```');
   function fieldType(field) {
     if (field.type === 'array') return `${zh ? '数组，元素类型为 ' : 'array of '}${fieldType(field.items || {})}`;
     return [field.type, field.format].filter(Boolean).join(' / ');

@@ -6,7 +6,7 @@
 
 ## 选择安装制品
 
-Chart、自定义资源定义（CRD）、数据库迁移文件和组件镜像须来自同一修订版本。当前源码声明的 Chart 和应用版本均为 0.3.0。选择从 v0.3.0 开始的已发布版本时，请在[仓库标签列表](https://github.com/s3loy/orbitjob/tags)选择标签，并核对成功的 [Release 工作流运行](../ci.md#installation-and-image-publication)所用的标签和提交。安装更早的版本时，按对应标签中的 README 操作。
+Chart、自定义资源定义（CRD）、数据库迁移文件和组件镜像须来自同一修订版本。当前源码声明的 Chart 和应用版本均为 0.3.0；正式发布前，这仍是源码候选版本。选择从 v0.3.0 开始的已发布版本时，请在[仓库标签列表](https://github.com/s3loy/orbitjob/tags)选择标签，并核对成功的 [Release 工作流运行](../ci.md#installation-and-image-publication)所用的标签和提交。安装更早的版本时，按对应标签中的 README 操作。
 
 - 使用已发布镜像时，请从对应的运行记录下载安装产物。其包含 Chart、Linux 和 macOS 数据库配置二进制文件，以及固定七个组件镜像摘要的配置值。Actions 保留产物 90 天。请在安装记录中保留已验证的归档及 SHA-256 文件。参阅[安装包部署流程](installation.md#use-a-packaged-release)。
 - 从源码构建时，选定经审查的提交，使用该提交中的 Chart，并以唯一标签发布全部七个组件镜像。当前源码构建的 Admin API 镜像包含 Console 和管理工具 `orbitjob-identity`。参见[构建并发布源码镜像](installation.md#build-and-publish-the-images)。
@@ -84,5 +84,7 @@ Chart 会另外创建内部准入和执行日志 TLS Secret。它们不保护公
 ## 容量与可用性
 
 本地组合配置至少需要 4 vCPU、8 GiB 内存，以及初始 40 GiB 可用底层存储。Docker Desktop 虚拟机内的文件系统和存放其虚拟磁盘的主机文件系统都必须满足可用空间检查。这些是本地前提条件，不是生产容量规划或吞吐量保证。负载测试另有 CPU 要求，参见[负载测试指南](../loadtest-guide.md)。
+
+开始安装前，应已选定安装制品或源码提交，取得集群访问权限，准备可连接的数据库和归档存储，并确定 Console 访问方式。将命名空间、存储和网络选择写入安装记录。
 
 默认安装中，Admin API、Scheduler、Operator 和归档服务各运行一个副本，准入服务运行两个副本。设定可用性目标前，请在实际数据库、存储和网络环境中验证 Scheduler 选主与故障切换，并查阅默认配置的[已知限制](../known-issues.md)。

@@ -15,62 +15,31 @@ to read output. A group-scoped credential creates Functions in its own group.
 Access to an existing Function and its runs follows the stored Function's group.
 An explicit Deny still applies.
 
-For a review handoff, open the Function's **Configuration** tab and share
-that page with a colleague who can read the definition in the workspace.
-When the Console confirms that the colleague lacks update access, the page
-omits **Edit function**. An editor link opened directly shows **Function
-update access required** and offers **View saved configuration**.
+### Create and invoke in the Console
 
-Select **Copy configuration JSON** to share the saved Function's editable
-fields. The JSON matches the definition payload used by the Function API.
-When creating a separate Function in the same workspace, choose a new name
-and use an account or key with `function:Create`.
+1. Open **Functions → Create a function**. Enter a name and review the
+   container image, argv, resources, timeout, retry settings and active/paused
+   status. Use **Active** under **Invocation state** if you intend to invoke it.
+2. Select **Review function**, review the proposed configuration and choose
+   **Confirm save**.
+3. Wait for **Saved version is ready**. The active execution revision must
+   match the saved definition version before you invoke it. If the Function
+   is saved as paused, review its state before expecting a new invocation.
+4. Select **Invoke**, check the definition version and choose **Confirm invoke**.
+   The invocation uses the command and arguments saved for that version.
+   **Wait for an outcome (seconds)** controls how long the request waits for
+   an execution outcome.
+5. Keep the JobRun receipt and use its **Occurrence key** to find the same
+   execution under the following instructions. Confirm the recorded terminal
+   phase and read **Execution logs** when you have log access.
 
-Open **Functions → Create a function**. Review the container image, argv,
-resources, timeout, retry settings and active/paused status before saving.
-The creation API requires `X-OrbitJob-Idempotency-Key`. The same normalized
-payload under the same retained actor/request identity returns the original
-creation snapshot, even if the Function was later edited. Changed input under
-the same identity conflicts.
-
-The current signed-in tab retains the draft and unconfirmed save state for
-the selected workspace. Reloading the tab can restore the original creation
-request. Select **Retry the same creation request** after a lost response
-to send its original input and key. For an unconfirmed update, use
-**Check stored definition** to compare the stored version and configuration.
-The check does not submit another update.
-
-Updates replace the complete mutable definition and require `expected_version`.
-When editing an existing Function, select **Review function** to compare the
-changed inputs with the saved version on which the draft is based. The full
-proposed configuration is also available in the review. **Keep editing**
-preserves the local draft. If the comparison version is unavailable, use
-**Discard edits and reload current version** when ready to start from the
-current saved definition. Increasing **Retries after the first attempt** can allow additional
-attempts after an eligible failure. Opening the review changes no saved
-definition and does not invoke the Function.
-
-Read and review a concurrent version before another update; omitted optional
-settings resolve to creation defaults. A saved definition and an executable
-active revision have separate readiness. Wait until the active revision matches
-the intended definition version before invoking it.
-
-Select **Invoke**, check the definition version and choose **Confirm invoke**.
-The invocation uses the command and arguments saved for that version.
-**Wait for an outcome (seconds)** controls how long the request waits for an
-execution outcome. If the Function changed while the
+If the Function changed while the
 confirmation was open, select **Read current definition** in the rejected
 confirmation. Compare the version, active execution version, image, command
 and arguments. When the newly read version is ready, confirm that version
 to start a separate invocation. The read itself never starts an invocation.
 
-For an API request, use
-`POST /api/v1/functions/{id}/invoke` with an empty body. Supply a stable
-`X-OrbitJob-Idempotency-Key` to make the same invocation retryable, and set
-the `expected_version` query parameter to require a particular definition
-version. The default `wait_seconds` value of 0 returns immediately. A value
-from 1 to 60 waits up to that many seconds and returns the phase observed so
-far. Execution can continue after the wait expires.
+### Find the invocation
 
 Keep the JobRun receipt. Invocation history contains only terminal executions
 and can appear after the Operator records the terminal outcome. A missing entry
@@ -94,6 +63,16 @@ alone does not establish that the invocation failed. To find the invocation:
    Read retained output in **Execution logs** or through
    `GET /api/v1/functions/{id}/runs/{run_id}/logs/archive`. Neither the
    history row's numeric ID nor a numeric instance ID can replace the UUID.
+
+If the retained ledger entry is missing or the association is ambiguous, the
+history returns `occurrence_key: null` and the detail response has
+`attempts: null`. The exact lookup returns no match in this case. An empty
+response also occurs while the terminal invocation is being recorded.
+Keep the receipt if the lookup remains empty after the observation period.
+The installation operator can inspect the original JobRun by its namespace
+and name.
+
+### Inspect and share the recorded outcome
 
 When a handoff starts in **Runs**, open the completed Function execution and
 select **Find this invocation**. The Console looks for the same Function and
@@ -137,13 +116,31 @@ confirm the named workspace before opening the record. The recipient needs
 access to that workspace and permission to read the invocation. Open the link
 in a separate tab to keep the original workspace and its current view open.
 
-If the retained ledger entry is missing or the association is ambiguous, the
-history returns `occurrence_key: null` and the detail response has
-`attempts: null`. The exact lookup returns no match in this case. An empty
-response also occurs while the terminal invocation is being recorded.
-Keep the receipt if the lookup remains empty after the observation period.
-The installation operator can inspect the original JobRun by its namespace
-and name.
+### Edit or pause a Function
+
+For a review handoff, open the Function's **Configuration** tab and share
+that page with a colleague who can read the definition in the workspace.
+When the Console confirms that the colleague lacks update access, the page
+omits **Edit function**. An editor link opened directly shows **Function
+update access required** and offers **View saved configuration**.
+
+Select **Copy configuration JSON** to share the saved Function's editable
+fields. The JSON matches the definition payload used by the Function API.
+When creating a separate Function in the same workspace, choose a new name
+and use an account or key with `function:Create`.
+
+Updates replace the complete mutable definition and require `expected_version`.
+When editing an existing Function, select **Review function** to compare the
+changed inputs with the saved version on which the draft is based. The full
+proposed configuration is also available in the review. **Keep editing**
+preserves the local draft. If the comparison version is unavailable, use
+**Discard edits and reload current version** when ready to start from the
+current saved definition. Increasing **Retries after the first attempt** can allow additional
+attempts after an eligible failure. Opening the review changes no saved
+definition and does not invoke the Function.
+
+Read and review a concurrent version before another update; omitted optional
+settings resolve to creation defaults.
 
 Pausing a Function prevents new invocations. Continue to observe already
 accepted invocations from their receipts or **Invocations**. If a confirmation
@@ -152,15 +149,102 @@ Select **Read current definition** in the same dialog. Verify the invocation
 state and version. A paused definition keeps confirmation unavailable.
 The management API provides no Function delete operation.
 
+### Use the Function API
+
+Connect a local client to the installation using the
+[API connection instructions](call-api.md#before-you-begin). Use a key with
+Function grants for the target workspace and resource group.
+
+The creation API requires `X-OrbitJob-Idempotency-Key`. The same normalized
+payload under the same retained actor/request identity returns the original
+creation snapshot, even if the Function was later edited. Changed input under
+the same identity conflicts.
+
+For an API request, use
+`POST /api/v1/functions/{id}/invoke` with an empty body. Supply a stable
+`X-OrbitJob-Idempotency-Key` to make the same invocation retryable, and set
+the `expected_version` query parameter to require a particular definition
+version. The default `wait_seconds` value of 0 returns immediately. A value
+from 1 to 60 waits up to that many seconds and returns the phase observed so
+far. Execution can continue after the wait expires.
+
+### Recover a Function save
+
+The current signed-in tab retains the draft and unconfirmed save state for
+the selected workspace. Reloading the tab can restore the original creation
+request. Select **Retry the same creation request** after a lost response
+to send its original input and key. For an unconfirmed update, use
+**Check stored definition** to compare the stored version and configuration.
+The check does not submit another update.
+
 ## Create and run a Workflow
 
 Workflow reads require `workflow:Get` and `workflow:List`. Authoring additionally
 requires `workflow:Apply`, an authorized namespace and credentials without a
 resource-group restriction. Triggering and cancellation use `workflow:Trigger`.
 
-Open **Workflows → Create a workflow**, choose the execution namespace, and
-open **Tasks**. Give each task a unique name and connect the nodes in dependency
-order. A cycle or an unknown task name in `dependsOn` prevents projection.
+Choose a namespace mapped to the workspace. For a new version 1 Workflow,
+each referenced Job needs a ready active revision with version 1 execution
+settings and an immutable image digest. Prepare those Jobs with
+[the Job authoring flow](manage-jobs.md), or create them in the task panel
+in step 2 below.
+
+1. Open **Workflows → Create a workflow**. Enter a name, choose the execution
+   namespace and open **Tasks**. Give each task a unique name and connect the nodes in dependency
+   order. A cycle or an unknown task name in `dependsOn` prevents projection.
+
+2. For each task, use **Choose an existing job** to select a ScheduledJob in
+   the same namespace, or select **Create job** to configure a reusable Job
+   in the task panel. Creating it requires `job:Apply`. Reading its projected
+   revision requires `job:List`. Review, check and confirm the Job save. After
+   the checked revision is ready, select **Use job in task**. The Job appears
+   under **Jobs**, independently of the workflow draft. The workflow itself
+   is saved in a separate step.
+
+3. Choose Allow or Forbid concurrency. An optional schedule uses five-field cron
+   and an IANA time zone, defaulting to UTC. **Preview schedule times** uses the
+   scheduler's parser to show future calendar matches for the current configuration,
+   including while automatic starts are paused. Actual automatic runs follow the
+   saved definition and execution controls. Missed automatic starts are skipped.
+   Daylight-saving gaps are skipped and repeated local times represent separate
+   instants. Manual requests remain available while automatic starts are paused.
+   Use the separate execution-pause control to pause new admission.
+
+4. Select **Review and save**, then **Check against cluster**. Review the
+   checked configuration, select **Save definition** and choose **Confirm save**.
+   Wait for **Saved version is ready**.
+5. Select **Run once** from the save result or **Trigger** from the Workflow
+   page, review the target and confirm. Keep the receipt. Open the matching
+   execution to inspect the parent and individual step outcomes.
+
+In the configuration review, **Jobs referenced by multiple tasks** lists each
+shared Job and the tasks that select it. The Workflow evaluates each task's
+dependencies and conditions separately. When several tasks run the same Job,
+each has its own Run and Attempt history. Review each task's rules and the
+applicable run controls before starting the Workflow.
+
+A nonempty `jobRef` can name an unavailable ScheduledJob and still project;
+an active Workflow revision does not establish that its referenced jobs are ready
+for execution. Task conditions can read declared upstream terminal phases,
+Attempt counts or terminal-attempt
+duration. A condition that does not pass skips the task without a child Run.
+
+Execution policy version 1 pins all task revisions at parent-run admission.
+Every referenced ScheduledJob must have an active revision with resolved
+version 1 execution settings and an immutable image digest. Legacy version 0
+resolves jobs and selects revisions as tasks start. A missing job can skip a
+legacy task with `missing_job_reference`. Each task uses its
+referenced job's own resources, timeout and retry budget. The Workflow
+wall-clock timeout is Operator-enforced, so an Operator outage can delay that
+enforcement. It does not replace each Attempt's Kubernetes deadline.
+
+Under FailFast,
+a terminal step failure stops new work while already running steps remain
+observable. Continue allows dependency and condition rules to decide eligible
+work. A step with unknown execution evidence blocks new Workflow work; it cannot
+be assumed failed, canceled or safe to replace.
+
+### Edit tasks and resume a draft
 
 To rename an existing task, select it, enter a unique name of 1 to 128
 characters and press Enter or leave the field. The Console updates dependencies
@@ -177,38 +261,11 @@ names and pending YAML edits. To recover an unfinished Job in the task editor,
 select **Resume job draft**. The browser retains the draft under the current
 account and workspace.
 
-For each task, use **Choose an existing job** to select a ScheduledJob in
-the same namespace, or select **Create job** to configure a reusable Job
-in the task panel. Creating it requires `job:Apply`. Reading its projected
-revision requires `job:List`. Review, check and confirm the Job save. After
-the checked revision is ready, select **Use job in task**. The Job appears
-under **Jobs**, independently of the workflow draft. The workflow itself
-is saved in a separate step.
-
 If a Job save response is lost, select **Resume job draft** and check the
 original save outcome. A pending save also appears in **Activity**, where
 **Return to workflow task** opens the originating editor.
 
-A nonempty `jobRef` can name an unavailable ScheduledJob and still project;
-an active Workflow revision does not establish that its referenced jobs are ready
-for execution. Task conditions can read declared upstream terminal phases,
-Attempt counts or terminal-attempt
-duration. A condition that does not pass skips the task without a child Run.
-
-In the configuration review, **Jobs referenced by multiple tasks** lists each
-shared Job and the tasks that select it. The Workflow evaluates each task's
-dependencies and conditions separately. When several tasks run the same Job,
-each has its own Run and Attempt history. Review each task's rules and the
-applicable run controls before starting the Workflow.
-
-Choose Allow or Forbid concurrency. An optional schedule uses five-field cron
-and an IANA time zone, defaulting to UTC. **Preview schedule times** uses the
-scheduler's parser to show future calendar matches for the current configuration,
-including while automatic starts are paused. Actual automatic runs follow the
-saved definition and execution controls. Missed automatic starts are skipped.
-Daylight-saving gaps are skipped and repeated local times represent separate
-instants. Manual requests remain available while automatic starts are paused.
-Use the separate execution-pause control to freeze new admission.
+### Inspect the Workflow and its recorded tasks
 
 To hand off a saved task for review, wait for **Saved version is ready** and
 select **Open workflow**. On the **Definition** tab, select the task and copy
@@ -223,24 +280,6 @@ Job definition**. The lookup requires `job:Get` for the live definition and
 available, select **Open current Job definition**. **Back to Workflow** returns
 to the same task. In a historical Workflow Run, use **Pinned Job revision** to
 review the version selected for that execution.
-
-Execution policy version 1 pins all task revisions at parent-run admission.
-Every referenced ScheduledJob must have an active revision with resolved
-version 1 execution settings and an immutable image digest. Legacy version 0
-resolves jobs and selects revisions as tasks start. A missing job can skip a
-legacy task with `missing_job_reference`. Each task uses its
-referenced job's own resources, timeout and retry budget. The Workflow
-wall-clock timeout is Operator-enforced, so an Operator outage can delay that
-enforcement. It does not replace each Attempt's Kubernetes deadline.
-
-Review, check against the cluster and save the typed definition. When the
-saved revision is ready, select **Run once** from the save result or
-**Trigger** from the workflow page. Open the execution from its receipt and
-inspect the parent and individual step outcomes. Under FailFast,
-a terminal step failure stops new work while already running steps remain
-observable. Continue allows dependency and condition rules to decide eligible
-work. A step with unknown execution evidence blocks new Workflow work; it cannot
-be assumed failed, canceled or safe to replace.
 
 In the recorded task graph, open a step's logs and attempts to investigate its
 outcome. Use **Open current workflow** to return to an available current
@@ -303,7 +342,7 @@ its dependency and condition rules for its own tasks. Before confirming,
 verify that the current Job has the required inputs and that repeating its
 effects is acceptable for this delivery.
 
-Cancellation records stop intent and fans it out to nonterminal steps. The
+Cancellation records stop intent and forwards it to nonterminal steps. The
 parent waits for sufficient child termination evidence. See
 [cancel a run](cancel-a-run.md#workflow-run) and [execution model](../concepts/execution-model.md).
 

@@ -13,6 +13,8 @@ test('Chinese entry, installation, benchmarks and language switching retain thei
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
   await expect(page.getByRole('heading', { level: 1, name: 'OrbitJob 文档', exact: true })).toBeVisible();
   await expect(page.locator('a[href*="/demo/"]')).toHaveCount(0);
+  await expect(page.locator('.start-paths article').first().getByRole('link')).toHaveText('安装 OrbitJob');
+  await expect(page.getByRole('link', { name: '运行第一个作业', exact: true })).toHaveAttribute('href', path('docs/tutorials/first-job/'));
   await page.screenshot({ path: testInfo.outputPath('documentation-zh-desktop.png') });
   await page.getByRole('link', { name: '获取对应的 Chart 和镜像', exact: true }).click();
   await expect(page).toHaveURL(path('docs/contribute/ci/#installation-and-image-publication'));
@@ -23,8 +25,14 @@ test('Chinese entry, installation, benchmarks and language switching retain thei
   await expect(page.locator('main #create-and-run-a-workflow')).toBeInViewport();
   await page.goBack();
   await page.getByRole('link', { name: '安装 OrbitJob', exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`${base}/zh-cn/docs/setup/prerequisites/`));
+  await expect(page).toHaveURL(path('docs/getting-started/'));
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/\p{Script=Han}/u);
+  const setup = page.locator('main .sl-markdown-content');
+  await expect(setup).toContainText('bash scripts/quickstart.sh');
+  await expect(setup).toContainText('kind-orbitjob-dev');
+  await expect(setup).toContainText('http://localhost:18080/console/');
+  await expect(setup).toContainText('hello from OrbitJob');
+  await page.screenshot({ path: testInfo.outputPath('getting-started-zh-desktop.png') });
   const sidebar = page.locator('#starlight__sidebar');
   await sidebar.locator('summary').filter({ hasText: /^参与贡献$/ }).click();
   await sidebar.getByRole('link', { name: '基准测试', exact: true }).click();
@@ -239,7 +247,7 @@ test('Chinese account request templates preserve origin, session and CSRF withou
   await expect(command).toContainText('--cookie cookies.txt');
   await expect(command).toContainText('X-CSRF-Token: $ORBITJOB_CSRF_TOKEN');
   await expect(command).not.toContainText('Authorization: Bearer');
-  await expect(page.locator('.sl-markdown-content')).toContainText('个人会话');
+  await expect(page.locator('.sl-markdown-content')).toContainText('GET /api/v1/auth/session');
 });
 
 test('Chinese reference and raw download remain available without JavaScript', async ({ browser }) => {

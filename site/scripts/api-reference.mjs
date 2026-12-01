@@ -48,7 +48,10 @@ export async function generateAPI({ spec, operations, output, base, locale = '',
       const english = await readFile(path.join(englishOutput, `${id}.md`), 'utf8');
       body = alignHeadingIDs(english.replace(/^---\n[\s\S]*?\n---\n/, '').trim(), body);
     }
-    await writeFile(file, `---\ntitle: ${JSON.stringify(title)}\nslug: ${locale ? `${locale}/` : ''}docs/${id.replace(/\/index$/, '')}\neditUrl: https://github.com/s3loy/orbitjob/blob/dev/api/openapi.yaml\n---\n\n${body.trim()}\n`);
+    const banner = zh
+      ? '当前开发版本的 API 参考。实际安装开放的接口以该环境的 /openapi.json 为准。'
+      : 'Development API reference. Read /openapi.json from your installation for its enabled routes.';
+    await writeFile(file, `---\ntitle: ${JSON.stringify(title)}\nslug: ${locale ? `${locale}/` : ''}docs/${id.replace(/\/index$/, '')}\nbanner: ${JSON.stringify({ content: banner })}\neditUrl: https://github.com/s3loy/orbitjob/blob/dev/api/openapi.yaml\n---\n\n${body.trim()}\n`);
     pages.push({ route: `${base}/docs/${id.replace(/\/index$/, '')}/`, title });
   }
   function refs(value) {
@@ -149,17 +152,18 @@ export async function generateAPI({ spec, operations, output, base, locale = '',
     else if (query.length) body += ' Use curl 7.87.0 or later for `--url-query`.';
     if (startsExecution) body += ' In Bash or Zsh, set `REQUEST_KEY` once per intended execution and keep it for retries.';
     body += '\n\n';
-    if (accountEndpoint) body += 'Account endpoints use human sessions, not API keys. Set `ORBITJOB_ORIGIN` to the exact configured Console origin. Obtain a private cookie jar through login and read the CSRF token from the same-origin session endpoint before authenticated writes. Setup, invitation and reset capabilities have separate prerequisites; see the [account guide](' + base + '/docs/operations/accounts/). Never paste a capability into this documentation site.\n\n';
-    else if (runSequence) {
+    if (accountEndpoint) body += 'Account endpoints use account sessions or the setup, invitation and reset tokens described by each operation. Set `ORBITJOB_ORIGIN` to the exact configured Console origin. For an operation that requires a session, sign in and save its cookies to a private `cookies.txt` file. Before authenticated writes, read the CSRF token from `GET /api/v1/auth/session` using that cookie file and set `ORBITJOB_CSRF_TOKEN`. See the [account guide](' + base + '/docs/operations/accounts/) for token delivery and account setup.\n\n';
+    else if (entry.authenticated) body += 'Obtain a dedicated API key with the grants listed above from an administrator authorized to issue it. Set `ORBITJOB_API_KEY` to that key in your private terminal. Open **Administration → API keys → API connection details** for the API origin and selected workspace ID.\n\n';
+    if (!accountEndpoint && runSequence) {
       body += 'Use `ORBITJOB_TENANT_ID` for your tenant key\'s tenant or the authorized target of a platform key.';
       if (correlatedList) body += ' Set `SOURCE_UID` from the selected job and `OCCURRENCE_KEY` from its trigger receipt.';
       body += ' Follow [Call the Admin API](' + base + '/docs/tasks/call-api/) for the complete trigger and observation sequence.\n\n';
-    } else if (entry.authenticated && parameters.some((p) => p.in === 'query' && p.name === 'tenant_id')) {
+    } else if (!accountEndpoint && entry.authenticated && parameters.some((p) => p.in === 'query' && p.name === 'tenant_id')) {
       body += 'For a platform key on a tenant-scoped operation, pass the authorized target as `tenant_id`.\n\n';
     }
     body += `\`\`\`bash\n${lines.join(' \\\n')}\n\`\`\`\n`;
     if (entry.id === 'acceptConsoleInvitation') {
-      body += '\n### Accept as an existing account\n\nThe preceding template is the anonymous new-account flow. To join an existing account, first sign in and keep its private cookie jar. Read its current CSRF token, then submit `request.json` containing the invitation `token`; an optional `username` must match the signed-in account. Do not submit another account\'s password to claim its membership.\n\n```bash\ncurl --request POST \\\n  --url "$ORBITJOB_API_URL/api/v1/auth/invitations/accept" \\\n  --header "Origin: $ORBITJOB_ORIGIN" \\\n  --header "X-CSRF-Token: $ORBITJOB_CSRF_TOKEN" \\\n  --header \'Content-Type: application/json\' \\\n  --cookie cookies.txt \\\n  --cookie-jar cookies.txt \\\n  --data-binary @request.json\n```\n';
+      body += '\n### Accept as an existing account\n\nThe preceding template is the anonymous new-account flow. To accept with an existing account, first sign in and keep its private cookie jar. Read its current CSRF token, then submit `request.json` containing the invitation `token`; an optional `username` must match the signed-in account. Do not submit another account\'s password to claim its membership.\n\n```bash\ncurl --request POST \\\n  --url "$ORBITJOB_API_URL/api/v1/auth/invitations/accept" \\\n  --header "Origin: $ORBITJOB_ORIGIN" \\\n  --header "X-CSRF-Token: $ORBITJOB_CSRF_TOKEN" \\\n  --header \'Content-Type: application/json\' \\\n  --cookie cookies.txt \\\n  --cookie-jar cookies.txt \\\n  --data-binary @request.json\n```\n';
     }
     body += '\n## Responses\n';
     const responses = Object.entries(op.responses || {});
@@ -180,13 +184,13 @@ export async function generateAPI({ spec, operations, output, base, locale = '',
     }
     const contractBase = zh ? base.replace(/\/zh-cn$/, '') : base;
     const tagSlug = entry.tag.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    body += `\n[Open this operation in the rich API reference](${base}/api/#tag/${tagSlug}/${entry.id}) · [Download OpenAPI](${contractBase}/openapi.json)\n`;
+    body += `\n[Open this operation in the API explorer](${base}/api/#tag/${tagSlug}/${entry.id}) · [Download OpenAPI](${contractBase}/openapi.json)\n`;
     await write(`reference/http/operations/${apiSlug(entry.id)}`, op.summary || entry.id, body);
   }
   for (const [name, schema] of Object.entries(spec.components?.schemas || {})) {
-    let body = `${schema.description || 'Schema generated from the service contract.'}\n`;
+    let body = `${schema.description || 'This schema describes request or response data.'}\n`;
     if (schema.properties) {
-      body += '\n## Fields\n\n| Field | Required | Type | Description |\n| --- | --- | --- | --- |\n';
+      body += '\n## Fields\n\nRequired fields must be present in the containing object. An optional object can contain required fields that apply only when that object is supplied.\n\n| Field | Required | Type | Description |\n| --- | --- | --- | --- |\n';
       for (const [key, property] of Object.entries(schema.properties)) body += `| ${code(key)} | ${schema.required?.includes(key) ? 'Yes' : 'No'} | ${type(property)} | ${cell(fieldDescription(property))} |\n`;
     }
     body += '\n## Complete schema\n' + details(schema);
@@ -195,7 +199,7 @@ export async function generateAPI({ spec, operations, output, base, locale = '',
     await write(`reference/http/schemas/${apiSlug(name)}`, name, body);
   }
   const contractBase = locale === 'zh-cn' ? base.replace(/\/zh-cn$/, '') : base;
-  let index = `[Calling the API](${base}/docs/tasks/call-api/) · [Rich API reference](${base}/api/) · [Download OpenAPI](${contractBase}/openapi.json)\n`;
+  let index = `[Calling the API](${base}/docs/tasks/call-api/) · [API explorer](${base}/api/) · [Download OpenAPI](${contractBase}/openapi.json)\n`;
   index += zh
     ? '\n打开下方任一接口，查看所需权限、参数、请求体和响应。要确认实际安装开放了哪些接口，从该环境的 Admin API 读取 `/openapi.json`。\n'
     : '\nChoose an operation below for its permissions, parameters, request body and responses. For the routes enabled on a particular installation, fetch `/openapi.json` from its Admin API.\n';

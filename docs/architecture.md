@@ -1,10 +1,10 @@
 # Architecture
 
-A manual job trigger passes through three components. The Admin API authorizes
-the request and publishes a JobRun. The Operator admits the Run, records its
-execution in PostgreSQL and creates a Kubernetes Job. Kubernetes starts the
-workload Pods. The scheduler handles a separate task: it evaluates SLOs from
-recorded observations.
+OrbitJob runs workloads as Kubernetes Jobs and keeps definitions and execution
+history in PostgreSQL. When you trigger a job, the Admin API authorizes the
+request and publishes a JobRun. The Operator admits the Run, records its
+execution and creates a Kubernetes Job. Kubernetes starts the workload Pods.
+The Scheduler evaluates SLOs from recorded observations.
 
 ## Components
 
@@ -12,7 +12,7 @@ recorded observations.
 |---|---|
 | Admin API | Authenticates callers, enforces policies, writes management state and its transactional audit, publishes/cancels run resources, and reads execution history. It cannot write the execution ledger. |
 | Operator | Projects immutable revisions, admits runs, creates and observes Kubernetes Jobs, schedules jobs and Checks, synchronizes Functions, advances Workflows, recovers derived outcomes and prunes eligible history. |
-| Scheduler | Evaluates SLI snapshots into SLO budgets and burn alerts. It does not create workload Jobs. |
+| Scheduler | Uses SLI snapshots to evaluate SLO budgets and burn alerts. It does not create workload Jobs. |
 | Definition admission | Validates final Job/Workflow definitions against checked-save identity before Kubernetes persistence, with explicit trusted native-writer exceptions. |
 | Log archive | Stores bounded execution evidence on a dedicated PVC and maintains a tenant-scoped PostgreSQL identity directory. It admits collector output and serves internal readers over mTLS. |
 | Fluent Bit collector | Reads mapped workload namespaces' node CRI output and forwards verified-source records to the archive. |
@@ -86,8 +86,8 @@ projection acknowledgements, audit events and the log identity directory.
 Application roles do not own tenant tables. Repositories set transaction-local
 `app.tenant_id` before scoped queries, and RLS applies to those roles. The table
 owner is NOLOGIN; the migration identity can assume it. Admin has management
-writes and read-only execution history. Operator, scheduler, admission and archive use the Runtime
-login with their required runtime grants. Narrow SECURITY DEFINER operations
+writes and read-only execution history. Operator, scheduler, admission and
+archive use the Runtime login with their required runtime grants. Narrow SECURITY DEFINER operations
 cover identity resolution that must occur before a normal tenant transaction.
 
 The log archive uses the trusted Runtime DB identity. Admin reads its directory
@@ -98,11 +98,12 @@ retention and coordinated backup.
 
 ## Creation and immutable identity
 
-Before an external Job creation request, the Operator commits an empty-UID
-`CreatingAttempt` intent. A subsequent transaction locks the Run/Attempt, checks
-current state and performs bounded Job Ensure. An uncertain Kubernetes response
-cannot prove that no Job was created. Recovery resolves the original address,
-verifies complete identity and binds the confirmed UID.
+Before requesting Job creation in Kubernetes, the Operator commits a
+`CreatingAttempt` intent with an empty UID. A subsequent transaction locks the
+Run and Attempt, checks current state and performs a bounded Job Ensure
+operation. An uncertain Kubernetes response cannot prove that no Job was
+created. Recovery resolves the original address, verifies complete identity
+and binds the confirmed UID.
 
 Later observations must match that immutable identity and preserve monotonic
 resourceVersion/phase processing. Names alone are insufficient. Current names
@@ -134,9 +135,9 @@ controller cleanup.
 The Operator commits complete owned-container evidence before releasing its
 finalizer with Pod UID/resourceVersion preconditions. Success, failure, retry
 and deadline handling preserve this persistence/release ordering before ledger
-progression. Cancellation deletes the original Job only after proof persistence
-and release, then checks proof transactionally before recording `Canceled`.
-A stopped or terminal Workflow parent blocks new child reservation/creation.
+progression. Cancellation deletes the original Job only after persisting stop
+proof and releasing the evidence finalizer, then checks that proof in a
+transaction before recording `Canceled`. A stopped or terminal Workflow parent blocks new child reservation/creation.
 
 The cancellation confirmation window uses the persisted request timestamp; a
 restart does not extend it. A timeout preserves uncertainty and can recover from
@@ -182,10 +183,10 @@ with independent Apply permission, dry-run admission and UID/resourceVersion
 comparison. The default chart enables a fail-closed validating webhook that
 checks the final admitted spec against the reviewed digest and live operation.
 Explicit native writers still need a supported typed spec and bypass the
-checked-save receipt requirement. They do not expose arbitrary Kubernetes writes. Log reads resolve
-immutable ownership through retained history and require separate ReadLogs
-permission. The Admin API exposes no generic Kubernetes proxy, Secret, exec or
-attach interface.
+checked-save receipt requirement. These routes do not expose arbitrary
+Kubernetes writes. Log reads resolve immutable ownership through retained history
+and require separate ReadLogs permission. The Admin API exposes no generic
+Kubernetes proxy, Secret, exec or attach interface.
 
 The HTTP contract is [OpenAPI](../api/openapi.yaml), served at `/openapi.json`.
 Structured logs, Prometheus metrics and `X-Trace-ID` support observation and

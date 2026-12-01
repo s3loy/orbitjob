@@ -17,7 +17,7 @@
 
 [Console verification 工作流](../.github/workflows/console.yml)仅在手动触发时运行。它安装锁定的依赖，检查生成的契约和类型，执行 lint、单元测试和格式检查，构建前端，并使用 HTTP 夹具运行 Chromium 测试。
 
-`main` 分支规则要求 `CI / Gate`、`postgres-integration`、`golangci-lint`、`govulncheck` 和 `dependency-review`。只有 `ci.yml` 中的 Job 计入其 Gate，其他工作流为独立检查。基准比较仍作为审查证据，不属于必需的合并检查。[标签配置](../.github/labeler.yml)中的路径规则仅分配客观的 `area/*` 标签。优先级、安全影响、发行说明收录条件及破坏性变更由维护人员分类。
+PR 的检查名称为 `CI / Gate`、`postgres-integration`、`golangci-lint`、`govulncheck` 和 `dependency-review`。查看仓库当前的分支规则，确认哪些是合并要求。只有 `ci.yml` 中的 Job 计入其 Gate，其他工作流独立报告结果。基准比较提供审查证据。[标签配置](../.github/labeler.yml)中的路径规则仅分配客观的 `area/*` 标签。优先级、安全影响、是否需要发布说明及破坏性变更由维护者确定。
 
 Go 工作流从 [go.mod](../go.mod) 读取工具链版本。Govulncheck 如果报的是标准库漏洞，先核对扫描输出和实际使用的 Go 版本。修复标准库漏洞需要更新工具链。
 
@@ -50,7 +50,7 @@ PR 镜像构建和 `make docker-build` 由 Makefile 的 `DOCKER_COMPONENTS` 控�
 
 手动运行 [Load Test](../.github/workflows/loadtest.yml) 时，选 `smoke` 做短时检查，选 `standard` 尝试达到验收条件。两种 GitHub 作业的时限分别为 90 分钟和 350 分钟。8 小时的 `long` 需要另备主机。
 
-查看同一次运行的作业摘要和 `result.json`。验证程序正常退出时，仍可能给出 `FAIL` 或 `INCONCLUSIVE`。等待阶段抽查仍在执行的 Run，等待超时后继续验证。验证程序会将已接受的手动请求与执行台账记录对应起来，并检查工作负载结果和故障恢复记录。[负载测试指南](loadtest-guide.md#6-read-and-retain-the-result)说明了各项结论的含义。
+查看同一次运行的作业摘要和 `result.json`。验证程序正常退出时，仍可能给出 `FAIL` 或 `INCONCLUSIVE`；工作流状态只表明测试工具是否完成运行。等待阶段抽查仍在执行的 Run，等待超时后继续验证。验证程序会将已接受的手动请求与执行台账记录对应起来，并检查工作负载结果和故障恢复记录。[负载测试指南](loadtest-guide.md#6-read-and-retain-the-result)说明了各项结论的含义。
 
 ## 在本地运行检查
 

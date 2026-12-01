@@ -24,11 +24,11 @@
 
 ## 开始前
 
-按[本地开发](local-deployment.md)的步骤在专用集群中安装当前源码。负载工具要求使用仓库本地部署的 PostgreSQL：Deployment 名为 `orbitjob-postgres`，数据库为 `orbitjob`，用户为 `postgres`，且 Pod 内可以运行 `psql`。准备环境、重置数据和注入故障都依赖此部署方式。
+按[本地开发](local-deployment.md)的步骤安装当前源码，复用 `orbitjob-dev` kind 集群。在整个运行期间专门使用这套安装：独立的工作负载命名空间不能阻止 Operator 重启或数据库故障影响同一安装的其他使用者。负载工具要求使用仓库本地部署的 PostgreSQL：Deployment 名为 `orbitjob-postgres`，数据库为 `orbitjob`，用户为 `postgres`，且 Pod 内可以运行 `psql`。准备环境、重置数据和注入故障都依赖此部署方式。
 
 准备好集群管理员权限和安装时生成的初始化 API 密钥。准备程序会扩展 Operator 的命名空间映射，并直接在集群中部署测试资源。请按下文授权 Admin API 在测试命名空间中创建运行请求。常规租户应按[工作区管理](accounts.md)和 Chart 的命名空间映射配置。
 
-安装 Docker、kind、kubectl、Helm、Go、curl、Git、OpenSSL 和 Bash。测试期间主机须保持唤醒。在 macOS 上，测试引擎通过 `caffeinate -i -s` 在进程运行期间阻止休眠，标准配置的预检还要求接入交流电源。其他平台请自行配置防止休眠。休眠会推迟调度，使延迟测量失效。动态调速和故障恢复也可能让实际运行时间超过虚拟调度时长。
+安装 Docker、kind、kubectl、Helm 4、Go 1.27.4 或更高版本、curl、Git、OpenSSL 和 Bash。测试期间主机须保持唤醒。在 macOS 上，测试引擎通过 `caffeinate -i -s` 在进程运行期间阻止休眠，标准配置的预检还要求接入交流电源。其他平台请自行配置防止休眠。休眠会推迟调度，使延迟测量失效。动态调速和故障恢复也可能让实际运行时间超过虚拟调度时长。
 
 以下命令均在所选源码仓库的根目录执行。整个过程使用同一套配置和运行标识：
 
@@ -226,4 +226,4 @@ go run ./scripts/loadtest reset --confirm
 go run ./scripts/loadtest clean --run-id "$RUN_ID" --confirm
 ```
 
-`clean` 只删除指定运行的目录。请只停止为本次运行启动的端口转发。若还要移除共享测试资源或整个专用集群，请先核对归属并保存所需的执行证据，再单独清理。
+`clean` 只删除指定运行的目录。请只停止为本次运行启动的端口转发。核对归属并保存所需的执行证据后，单独清理共享测试资源。保留共享的 `orbitjob-dev` 集群，供后续本地任务使用。

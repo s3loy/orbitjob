@@ -12,11 +12,11 @@ OrbitJob 的 Kubernetes 资源使用 `workloads.orbitjob.io/v1alpha1`。通过 C
 | --- | --- |
 | `schedule` | 为空或省略表示仅手动。配置的调度使用受支持的五字段 cron 语法。 |
 | `executionPolicyVersion` | `1` 接受显式重试和资源策略；省略或为 `0` 时保留旧策略。 |
-| `retrySafe` | 版本 1 中，`jobTemplate.backoffLimit > 0` 或 `retryPolicy.maxAttempts > 1` 时必填。声明它不会使外部效果具有幂等性。 |
+| `retrySafe` | 版本 1 中，`jobTemplate.backoffLimit > 0` 或 `retryPolicy.maxAttempts > 1` 时必填。声明它不会使对外部系统的操作具有幂等性。 |
 | `suspend` | 停止自动调度并拒绝手动触发；不取消已经运行的执行。 |
 | `concurrencyPolicy` | `Allow`、`Forbid` 或 `Replace`。结果未知的执行可能继续占用 Forbid 名额。 |
 | `misfirePolicy` | `Skip`、`FireOnce`（默认）或 `CatchUpBounded`。当前分钟没有匹配的启动时间时，选择是否补跑错过的自动调度。 |
-| `timeoutSeconds` | 复制到运行，并作为 `activeDeadlineSeconds` 应用于每个 Attempt 的 Kubernetes Job。它不是多 Attempt Run 的总预算。 |
+| `timeoutSeconds` | 复制到运行，并作为 `activeDeadlineSeconds` 应用于每个 Attempt 的 Kubernetes Job。它不限制多个 Attempt 合计的 Run 总耗时。 |
 | `jobTemplate.image` | 必填容器镜像；镜像仓库访问是安装前提。 |
 | `jobTemplate.command`、`jobTemplate.args` | 字面参数数组。只有显式选择 shell 作为命令时才使用 shell。 |
 | `jobTemplate.backoffLimit` | 一个平台 Attempt 内的 Kubernetes Job 重试预算。 |
@@ -32,9 +32,9 @@ Operator 默认回查一小时内匹配 ScheduledJob cron 表达式的时间。�
 候选时间必须在活动修订版本的有效期内，且仍须通过并发及其他准入检查。
 示例见[生成调度](../tasks/manage-jobs.md#generate-a-schedule)。
 
-版本 1 规范化全部三个资源维度。当前标准配置使用以下值：
+版本 1 按下表补齐省略的请求和限制，再校验 CPU、内存和临时存储的最终值是否超过接受上限。
 
-| 资源 | 请求 | 限制 | 接受上限 |
+| 资源 | 默认请求 | 默认限制 | 接受上限 |
 | --- | --- | --- | --- |
 | CPU | `100m` | `1` | `16` |
 | 内存 | `128Mi` | `256Mi` | `64Gi` |
@@ -46,7 +46,7 @@ Operator 默认回查一小时内匹配 ScheduledJob cron 表达式的时间。�
 和[随包分发的 CRD](../../charts/orbitjob/crds/workloads.orbitjob.io_scheduledjobs.yaml)。
 
 类型化模板不接受任意 Kubernetes Pod spec。仅配置受支持字段；任意环境变量、
-卷挂载和 Pod 安全设置不是此 API 的导入字段。完整编写流程请参阅
+卷挂载和 Pod 安全设置不属于此 API 接受的字段。完整编写流程请参阅
 [管理作业](../tasks/manage-jobs.md)。
 
 ## WorkflowJob
@@ -57,9 +57,9 @@ Operator 默认回查一小时内匹配 ScheduledJob cron 表达式的时间。�
 | `schedule`、`timeZone` | 可选 cron 调度和 IANA 时区。空调度表示仅手动；提供的时区仍必须有效。 |
 | `suspend` | 停止自动调度，同时保留手动启动。 |
 | `concurrencyPolicy` | `Allow` 或 `Forbid`；WorkflowJob 不支持 `Replace`。 |
-| `timeoutSeconds` | 由 Operator 遍历器执行的 Workflow 实际耗时截止时间。Operator 故障会延迟超时处理。 |
+| `timeoutSeconds` | Workflow 按实际经过时间计算的截止时间，由 Operator 遍历器执行。Operator 故障会延迟超时处理。 |
 | `failPolicy` | `FailFast`（默认值）在步骤进入失败终态后停止创建新步骤；`Continue` 继续按依赖和条件评估其余任务。具体行为见下文。 |
-| `tasks` | 非空命名任务列表，引用同命名空间 ScheduledJob。依赖必须能够无环解析。 |
+| `tasks` | 非空命名任务列表，引用同命名空间 ScheduledJob。任务引用的依赖必须存在，且依赖关系不能形成循环。 |
 | `history` | 按结果设置的终态工作流历史限制。零值选择默认值。 |
 
 `FailFast` 允许已创建的步骤继续运行。尚无步骤的任务在依赖已确定结果后，以 `fail_fast` 原因标记为跳过；仍等待运行中依赖的任务暂不作判定。任务已可启动但其引用的 ScheduledJob 不可用时，该任务被跳过，`FailFast` 停止创建新步骤。`Continue` 允许任务在依赖结束后运行，包括依赖失败的情况，但必须满足已声明的条件。某个依赖任务被跳过时，依赖它的任务也会被跳过；未声明条件时，依赖失败本身不会使下一任务跳过。
@@ -85,6 +85,5 @@ Operator 默认回查一小时内匹配 ScheduledJob cron 表达式的时间。�
 ## 定义接受与就绪
 
 类型化 API 写入使用预演摘要、稳定请求 UUID，以及预期不可变 Kubernetes 身份
-和资源版本。准入响应成功表示定义已被接受。触发请求版本前，检查已观察
-generation、活动修订版本和就绪状态。无法确定写入是否成功时，使用相同请求身份和当前
+和资源版本。准入响应成功表示定义已被接受。触发请求版本前，检查已观测的 generation、活动修订版本和就绪状态。无法确定写入是否成功时，使用相同请求身份和当前
 状态核对，避免提交不同写入。请参阅[管理作业](../tasks/manage-jobs.md)。

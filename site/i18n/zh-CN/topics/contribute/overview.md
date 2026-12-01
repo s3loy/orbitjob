@@ -4,10 +4,12 @@
 
 ## 开发环境
 
-- Go 使用 [`go.mod`](go.mod) 指定的版本。镜像构建阶段见 [`Dockerfile`](Dockerfile)。
-- 集成测试使用 [Integration 工作流](.github/workflows/integration.yml) 中的 PostgreSQL 服务镜像，运行在可丢弃的实例上。
-- 安装 [Lint 工作流](.github/workflows/lint.yml) 固定的 golangci-lint 版本，以便与 CI 一致。
-- 修改 Chart 或 Kubernetes 部署时准备 Helm、kind 和 kubectl。Helm 和 kind 的版本见 [Load Test 工作流](.github/workflows/loadtest.yml)。[本地开发指南](docs/local-deployment.md)列出了前置条件和命令会修改的资源。
+- 后端开发需要 Git、GNU make 和 Go 1.27.4 或更高版本。最低 Go 版本在 [go.mod](go.mod) 中声明；镜像构建阶段见 [Dockerfile](Dockerfile)。
+- 集成测试需要可丢弃的 PostgreSQL 17 实例。使用 [Integration 工作流](.github/workflows/integration.yml) 中按摘要固定的服务镜像。
+- golangci-lint v2.15.0，版本固定在 [Lint 工作流](.github/workflows/lint.yml) 中。
+- 修改 Chart 或 Kubernetes 部署时，需要支持 BuildKit 的 Docker、Helm 4、kind 和 kubectl。CI 使用 Helm v4.2.4 和 kind v0.32.0，版本固定在 [Load Test 工作流](.github/workflows/loadtest.yml) 中。kubectl 的主、次版本与集群保持一致。[本地开发指南](docs/local-deployment.md)说明容量和环境配置。
+
+克隆仓库并下载 Go 依赖。外部贡献者应先在 GitHub 上 fork 仓库，再将下述克隆地址替换为自己的 fork 地址。
 
 ```bash
 git clone --branch dev https://github.com/s3loy/orbitjob.git
@@ -36,7 +38,7 @@ go list -f '{{.ImportPath}} -> {{join .Imports " "}}' ./internal/core/... \
 
 HTTP 请求和响应类型放在适配层。使用上下文的函数以 `context.Context` 为第一个参数。引入依赖前，先查看标准库和仓库中的现有实现。
 
-新增 Admin 操作时，在同一次变更中校验输入并落实认证和授权。API 错误使用 `{error:{code,message,field}}`。相关写入由一个事务保护。并发更新时核对资源的 `version`；多个处理方竞争领取一批记录时使用 `FOR UPDATE SKIP LOCKED`。为运维人员需要定位的操作提供诊断信息，让他们能确认操作是否执行、为什么失败。
+新增 Admin 操作时，在同一次变更中校验输入并落实认证和授权。API 错误使用 `{error:{code,message,field}}`。相关写入由一个事务保护。并发更新时核对资源的 `version`；多个处理方竞争领取一批记录时使用 `FOR UPDATE SKIP LOCKED`。为运维人员需要定位的操作提供诊断信息，以便确认操作是否执行及其失败原因。
 
 ## 数据库迁移
 
@@ -46,9 +48,9 @@ HTTP 请求和响应类型放在适配层。使用上下文的函数以 `context
 NNNN_description.up.sql
 ```
 
-版本从 `0001` 开始连续递增。迁移工具只执行前向迁移，忽略 `.down.sql` 文件。已经发布或已记入 `schema_migrations` 的文件必须保持原样，迁移工具会比对 SHA-256 校验和。需要变更时新增一份前向迁移，并说明备份、恢复或兼容性条件。
+版本从 `0001` 开始连续递增。迁移工具只执行前向迁移，忽略 `.down.sql` 文件；down 文件不是回滚机制。已经发布或已记入 `schema_migrations` 的文件必须保持原样，迁移工具会比对 SHA-256 校验和。需要变更时新增一份前向迁移，并说明备份、恢复或兼容性条件。
 
-新增 `db/migrations/*.up.sql` 后，同步到 Helm Chart：
+修改 `db/migrations/*.up.sql` 后，同步到 Helm Chart：
 
 ```bash
 make helm-migrations-sync
@@ -77,9 +79,9 @@ make test-cover-check
 
 改动数据库、仓库层、迁移、初始化或 RLS 时，把 `TEST_DATABASE_DSN` 指向[可丢弃的 PostgreSQL 实例](docs/local-deployment.md#isolated-postgresql-checks)，再运行 `make integration`。该命令要求提供 DSN，串行执行测试并禁用结果缓存。
 
-对于 Helm 或 Kubernetes 变更，运行 `make kind-verify`。该目标包含用于渲染和校验 Chart 的 `make helm-check`。生命周期检查会变更所选 kind 集群中的数据库和 Helm 发行实例。请使用[一次性集群及 kubeconfig](docs/local-deployment.md#isolated-installation-and-console-checks)，并报告所使用的源码检出目录及实际执行的安装或升级操作。
+对于 Helm 或 Kubernetes 变更，运行 `make kind-verify`。该目标包含用于渲染和校验 Chart 的 `make helm-check`。按[隔离安装与 Console 流程](docs/local-deployment.md#isolated-installation-and-console-checks)使用固定的 `orbitjob-console-e2e` 验收环境和私有 kubeconfig。生命周期验证会改写数据库和 Helm 发行实例，不能指向需要保留数据的安装。报告所使用的源码检出目录及实际执行的安装或升级操作。
 
-本地 Kubernetes 检查复用长期保留的 `orbitjob-dev` 集群。不得为每个任务或 worktree 创建独立 kind 集群。需要隔离安装时，使用固定名称的验证集群并在结束后删除；`make kind-clean-stale` 列出过期的 `orbitjob-*` 集群，不会执行删除。
+日常 Kubernetes 开发复用长期保留的 `orbitjob-dev` 集群，不同本地任务使用独立的命名空间和租户。固定验收环境用于破坏性生命周期检查及安装版 Console 测试，不是为每个任务或 worktree 各建一个集群。`make kind-clean-stale` 列出过期的 `orbitjob-*` 集群，不会执行删除。
 
 ### 前端检查
 
@@ -93,7 +95,7 @@ npm --prefix web exec -- playwright install chromium
 npm --prefix web run test:browser
 ```
 
-Node.js 版本必须符合 [web/package.json](web/package.json)。常规浏览器测试使用夹具和模拟 HTTP。变更涉及实际 API 或 Kubernetes 执行时，运行[真实安装的 Console 测试](docs/local-deployment.md#isolated-installation-and-console-checks)。跨越 HTTP 接口的变更还要运行 Go 检查。修改接口契约后，用 `npm --prefix web run generate` 重新生成前端类型。
+使用 [web/package.json](web/package.json) 声明的 Node.js 版本：22.x 中的 22.13.0 或更高版本、24.x，或 26 及更高版本。常规浏览器测试使用夹具和模拟 HTTP。变更涉及实际 API 或 Kubernetes 执行时，运行[真实安装的 Console 测试](docs/local-deployment.md#isolated-installation-and-console-checks)。跨越 HTTP 接口的变更还要运行 Go 检查。修改接口契约后，用 `npm --prefix web run generate` 重新生成前端类型。
 
 ### 基准测试
 
@@ -126,7 +128,7 @@ make hooks
 
 在其他系统中，通过系统软件包管理器、`pipx` 或 Python 虚拟环境安装 `pre-commit`。
 如果 Python 由外部工具管理，使用上述方式以保留系统 Python 包。按 GitGuardian 文档安装
-`ggshield`，并确认两个命令均在 `PATH` 中，然后完成认证和钩子安装。`ggshield auth login` 将个人访问令牌保存在本机 GitGuardian 配置中，避免将令牌写入仓库或受版本控制的环境文件。
+`ggshield`，并确认两个命令均在 `PATH` 中，然后完成认证和钩子安装。`ggshield auth login` 将个人访问令牌保存在本机 GitGuardian 配置中。不得将令牌写入仓库或受版本控制的环境文件。
 
 `make hooks` 调用 `pre-commit install`，安装 pre-commit 和 commit-msg 钩子。钩子按暂存路径筛选，但 vet、OpenAPI 和 Chart 检查可能读取检出目录中的其他依赖文件。trailing-whitespace、end-of-file-fixer、mixed-line-ending 与 go-fmt 改写文件后以非零状态退出。审查修改，用 `git add` 重新暂存，再提交。
 
@@ -166,7 +168,7 @@ make openapi-check
 
 ## 文档
 
-更新使用变更后行为所需的指南。根据实现核对命令、权限、前置条件和预期结果。README 用于介绍项目，[USAGE](USAGE.md) 用于查找任务。[文档维护指南](docs/project-site.md)说明如何登记主题、更新生成的参考页、检查链接和测试站点。
+更新使用变更后行为所需的指南。根据实现核对命令、权限、前置条件和预期结果。README 用于介绍项目，[USAGE](USAGE.md) 用于查找任务。[文档维护指南](docs/project-site.md)说明如何组织主题、更新生成的参考页、检查链接和测试站点。按顺序完整阅读修改后的页面，包括未改动的上下文，再在渲染后的站点中打开其入口链接和下一步链接。
 
 发布前逐项复核中文主题及 API 译文，再记录审查哈希。运行文档检查，并在对应环境执行改动过的操作示例。工作负载指南下载包的输入变更后，重新生成下载包。
 

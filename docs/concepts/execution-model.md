@@ -63,7 +63,7 @@ remain final when delayed observations arrive.
 An omitted or zero value resolves to one Attempt; negative values are invalid.
 `jobTemplate.backoffLimit` sets Kubernetes Job backoff within each Attempt.
 Pods use `restartPolicy: Never`,
-so a failing container is not silently restarted in the same Pod. More Pods or
+so Kubernetes does not restart a failed container in the same Pod. More Pods or
 another Attempt can still repeat the workload's external effects. Make repeated
 effects safe before enabling either retry mechanism.
 
@@ -115,7 +115,7 @@ preserves uncertainty and can later recover when sufficient evidence returns.
 
 The run ledger records identities, attempts and outcomes. The execution archive
 stores bounded lifecycle events and container stdout/stderr independently of
-Pod retention. Its gaps and collection state qualify what output is available;
+Pod retention. Collection gaps and state indicate the limits of available output;
 log loss does not change a workload's business outcome.
 
 Terminal execution facts precede derived Check, Function and SLI records.

@@ -4,21 +4,21 @@
 
 ## 开始前
 
-使用处于活动状态的工作区成员身份。列出 Job 需要 `job:List`；读取已保存的 Job 定义需要 `job:Get`。检查和保存定义需要针对目标位置的 `job:Apply`。工作区管理员可以[授予 Job 编写权限](../accounts.md#grant-job-authoring-access)。在线编写使用不受资源组限制的凭据，并要求执行命名空间已映射至工作区。安装实例管理员负责配置该映射和 Kubernetes RBAC。
-
-如果 **Jobs** 显示 **No execution namespace connected**，打开 **View workspace connection** 确认当前所选工作区。安装实例管理员可以使用 **Review workspace setup** 检查其映射。安装实例为工作区分配命名空间后重新连接。
-
-选择获准使用的运行时预设或自定义镜像。核对运行命令、参数、资源需求、网络访问目标，以及重复执行可能造成的影响。需要镜像仓库凭据或 Kubernetes Secret 时，请与安装实例管理员确认。
+- 使用活动的工作区，以及映射到该工作区的执行命名空间。安装实例管理员负责配置映射和 Kubernetes RBAC。
+- 使用不受资源组限制的凭据。请工作区管理员[授予 Job 编写权限](../accounts.md#grant-job-authoring-access)。列出 Job 需要 `job:List`，读取已保存的定义需要 `job:Get`，检查和保存定义需要针对目标位置的 `job:Apply`。
+- 选择获准使用的运行时预设或自定义镜像。确认所需的命令、参数、资源和网络访问，以及重复执行会产生什么影响。需要镜像仓库凭据或 Kubernetes Secret 时，与安装实例管理员确认。
 
 ## 创建定义
 
-1. 打开 **Jobs → Create a job**。使用默认 Shell 运行时、选择其他运行时、选择任务模板或复用 Job。设置唯一名称和已授权命名空间。
-2. 选择 **Manual only** 或 **Scheduled and manual**。作业 cron 调度使用五个字段和 UTC。调度为空时不会自动触发作业。
+1. 打开 **Jobs → Create a job**。给 Job 输入唯一的名称，选择已授权的命名空间。在 Shell 表单中输入代码，或选用其他运行时、任务模板或已保存的 Job 作为起点。
+2. 选择 **Manual only** 或 **Scheduled and manual**。Job 的 cron 调度使用五个字段，默认时区为 UTC。使用具名时区时，检查生成的表达式。调度为空时只会按请求运行。
 3. 检查超时和运行策略默认值。任务需要覆盖时，打开资源和重试设置。保存前阅读执行预览。
 4. 选择 **Review and save**，再选择 **Check against cluster**。检查准确的准入后配置，包括 Kubernetes 准入所做的更改。
-5. 选择 **Save definition** 并确认。保留回执，等待 **Saved version is ready** 后再请求运行。
+5. 选择 **Save definition**，再选择 **Confirm save**。保留回执，等待 **Saved version is ready** 后再请求运行。
 
-集群检查使用预演请求。保存时，Console 提交已检查配置的摘要和对应请求 ID。看到 **Saved version is ready** 时，Operator 已发布该修订版本。手动作业还需要单独触发。完整步骤见[首个作业教程](../tutorials/first-job.md#create-a-job-as-an-author)。
+集群检查使用预演请求。保存时，Console 提交已检查配置的摘要和对应请求 ID。看到 **Saved version is ready** 时，Operator 已发布该修订版本。手动作业还需要单独触发。[首个作业教程](../tutorials/first-job.md#create-a-job-as-an-author)用一个简单的 Shell 作业演示这套流程。
+
+如果 **Jobs** 显示 **No execution namespace connected**，打开 **View workspace connection** 确认当前工作区。安装实例管理员可以使用 **Review workspace setup** 检查映射。工作区分配到命名空间后再重新连接。
 
 重新加载同一已登录的浏览器标签页，可恢复该工作区中未完成的 Job 草稿。Console 保留表单修改及尚未导入的 YAML。退出登录会清除草稿。使用 **Discard draft** 可在保持登录的情况下清除草稿。
 
@@ -30,7 +30,7 @@
 
 **Use this template** 准备普通 Job 草稿，不会连接 HTTP 目标、执行代码、保存定义或启动运行。替换已有草稿需要确认，并保留其目标命名空间。模板从手动模式开始，采用一个 Attempt 且不进行 Pod 重试。保存前检查生成的名称、执行内容和策略；生成的代码仍可编辑。
 
-消息模板将文本输出到日志。HTTP 模板发出一次 GET 请求，不跟随重定向，将响应状态与预期状态比较，并在不匹配或网络错误时失败。它要求执行容器能够访问目标。 JSON 模板格式化内联 JSON，或选择一个顶层字段，将其 JSON 表示输出到日志。这些模板不创建持久化文件。输入值成为 Job 定义的一部分，因此不要在其中输入凭据或机密数据。
+消息模板将文本输出到日志。HTTP 模板发出一次 GET 请求，不跟随重定向，将响应状态与预期状态比较，并在不匹配或网络错误时失败。它要求执行容器能够访问目标。JSON 模板格式化内联 JSON，或选择一个顶层字段，将其 JSON 表示输出到日志。这些模板不创建持久化文件。输入值成为 Job 定义的一部分，因此不要在其中输入凭据或机密数据。
 
 ## 复用已保存的 Job 执行手动工作
 
@@ -64,19 +64,19 @@ ScheduledJob 错过自动启动时间时，Operator 在后续检查中依据 `mi
 
 打开可能影响维护窗口的各 Job 的 **Definition**。**Upcoming calendar times** 根据已保存的 cron 表达式显示后续日期，注明 scheduler 时区及 UTC 参考时间。选择 **Refresh schedule times** 以当前服务器时间重新计算。具有 Job 读取权限的工作区成员可以通过已保存的定义核查这些时间。
 
-将日历时间与计划维护时间对照，并在 **Execution controls** 中核对源是否暂停计划或任务。日历日期用于计划安排；准入和执行控制决定工作是否启动。使用 **Runs** 核对执行账本对历史发生项的记录。Workflow 和 Check 的计划应在各自列表中核对。
+将日历时间与计划维护时间对照，并在 **Execution controls** 中核对源是否暂停计划或任务。日历日期用于计划安排；准入和执行控制决定工作是否启动。使用 **Runs** 核对执行台账对历史发生项的记录。Workflow 和 Check 的计划应在各自列表中核对。
 
 ## 排查缺失的计划执行
 
 打开 **Jobs**，选择 Job，并在 **Definition** 中核查当前计划及错过启动时的处理策略。将预期发生时间与 cron 时区对照。Console 生成的 Job 计划默认使用 UTC。核对执行控制是否处于暂停状态。这些设置描述当前定义和控制状态，与历史发生项如何处理无关。
 
-打开该 Job 的 **Runs** 并选择 **Refresh runs**。历史表以 UTC 显示 **Created**。如果执行账本记录了计划发生时间，其行及 Run 详情将在创建时间旁显示 **Scheduled for**，两者均使用 UTC。根据 Run 阶段和执行证据核查可明确识别的发生项。较早的记录和手动启动可能没有计划时间。
+打开该 Job 的 **Runs** 并选择 **Refresh runs**。历史表以 UTC 显示 **Created**。如果执行台账记录了计划发生时间，其行及 Run 详情将在创建时间旁显示 **Scheduled for**，两者均使用 UTC。根据 Run 阶段和执行证据核查可明确识别的发生项。较早的记录和手动启动可能没有计划时间。
 
 对于找不到匹配 Run 的历史发生项，保留 Job 名称、命名空间及预期 UTC 时间。检查 [Operator 领导者状态和执行健康情况](../operations/monitoring.md#hand-off-an-installation-before-a-batch)。空历史无法提供单次调度决策的结果。手动启动前，检查是否已有被接受的工作，并确认重复执行交付任务是安全的。
 
 ## 按 Job 和时间范围查找 Run
 
-交接时如需查找较早的执行，请打开正确的工作区，按名称搜索 **Jobs**。确认 Job 的命名空间，打开该 Job 的 **Runs** 并展开 **Created time range**。输入含时区的 RFC3339 起始时间（含）和结束时间（不含），然后选择 **Apply range**。结果包含该 Job 跨修订版本的 Run，并从第一个匹配页开始。使用 **Created** 时间与筛选条件对照。如果执行账本记录了计划发生时间，该行还显示 **Scheduled for**。
+交接时如需查找较早的执行，请打开正确的工作区，按名称搜索 **Jobs**。确认 Job 的命名空间，打开该 Job 的 **Runs** 并展开 **Created time range**。输入含时区的 RFC3339 起始时间（含）和结束时间（不含），然后选择 **Apply range**。结果包含该 Job 跨修订版本的 Run，并从第一个匹配页开始。使用 **Created** 时间与筛选条件对照。如果执行台账记录了计划发生时间，该行还显示 **Scheduled for**。
 
 使用 **Copy Job link** 向有访问权限的同事共享筛选后的历史及其工作区。检查 Run 后，选择 **Back to Job** 恢复已保存的时间范围和页码。
 
@@ -109,7 +109,7 @@ ScheduledJob 错过自动启动时间时，Operator 在后续检查中依据 `mi
 `maxAttempts` 包括首次平台 Attempt。ScheduledJob YAML 应填写正值，省略时使用一次
 Attempt。CRD 会拒绝显式填写的零值。执行策略为版本 1 时，类型化定义 API 会在检查或保存定义前将零转换为一。Kubernetes `backoffLimit` 控制每个 Attempt 内的 Pod 替换。任一设置启用重复执行时，版本 1 都要求 `retrySafe`。 `timeoutSeconds` 适用于每个 Attempt，因此不是跨重试的总实际耗时预算。确认容器支持非 root 策略。请参阅[执行模型](../concepts/execution-model.md#retries-and-deadlines)。
 
-挂起会阻止计划和手动启动。独立的源执行控制要求 `job:ManageExecution`：调度暂停阻止新的自动触发；执行暂停还会冻结新运行和尚未开始的派发。可能已启动的执行继续保留观察和取消能力。暂停来源不会停止这些执行。身份删除是独立且不可逆的控制，仅在停用该来源身份时使用。
+挂起会阻止计划和手动启动。独立的源执行控制要求 `job:ManageExecution`：调度暂停阻止新的自动触发；执行暂停还会阻止新运行和尚未开始的派发。对于可能已启动的执行，仍可继续观察或请求取消。暂停来源不会停止这些执行。身份删除是独立且不可逆的控制，仅在停用该来源身份时使用。
 
 ## 暂停单个 Job 的计划以进行维护
 
@@ -129,6 +129,8 @@ Attempt。CRD 会拒绝显式填写的零值。执行策略为版本 1 时，类
 
 后来出现相同的定义，也可能是另一项操作保存的。应根据原请求的记录判断保存结果。再次写入前必须调查未知结果。持久化操作历史按操作者和目标限定范围；请求引用不授予访问权限。
 
-来源控制写入使用比较并设置版本。控制写入响应丢失后，先读取当前控制，再决定是否再次写入。当前状态相同并不是独立的历史操作回执。
+写入 **Execution controls** 时会核对版本。控制写入响应丢失后，先读取当前控制，再决定是否再次写入。当前状态相同并不是独立的历史操作回执。
+
+遇到 403 时，请工作区管理员检查目标的编写授权。遇到 409 时，重新加载定义并与草稿对照。即使 Console 仍可访问，Kubernetes API 不可用也会阻止检查、保存或就绪确认。
 
 从旧 schema 升级的安装实例，必须先应用迁移 0028，才能检查 `namespace/name` 长度超过 64 个字符的定义。当前 schema 保留完整标识符。请参阅[数据库迁移流程](../database-setup.md#migration-execution-and-compatibility)。

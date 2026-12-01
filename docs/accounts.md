@@ -7,24 +7,17 @@ you. A workspace administrator can then [grant that account access](#invite-and-
 OrbitJob uses personal usernames and passwords. Scripts authenticate separately with named API keys in
 `Authorization: Bearer <key>`. Each personal account has its own stable user ID.
 
-Helm [initializes the `admin` account](#create-the-first-administrator) when
-installing against an unclaimed database. Existing accounts continue to work
-after an upgrade. To regain administrator access after losing a password, see
-[administrator recovery](#recover-installation-administration). Account support
-requires the matching Admin image and migration `0027_personal_accounts.up.sql`.
-Direct account provisioning and member assignment require migration
-`0030_direct_account_access.up.sql` and the matching Admin image.
-[Member access history](tasks/manage-access.md#review-a-members-access-history)
-requires migration `0031_workspace_member_access_history.up.sql` and the
-matching Admin image.
 API keys, including the bootstrap key, cannot sign in to the Console.
 OIDC, passkeys, email delivery and multifactor authentication are unavailable.
 
 ## Sign in and choose a workspace
 
-Open the installation's trusted `/console/` address. Enter your username and
-password and select **Sign in**. If you have an account but no active workspace,
-give your username to the administrator of the workspace you need to use.
+1. Open the installation's trusted `/console/` address. Enter your username
+   and password and select **Sign in**.
+2. Under **Account**, select an active workspace and choose **Open workspace**.
+   The selector shows each workspace's display name and slug. Use the slug
+   when two workspaces have the same display name. If you have an account but
+   no active workspace, give your username to that workspace's administrator.
 
 By default, sign-in creates a browser-session cookie with an eight-hour absolute
 server lifetime. Select **Stay signed in on this device** to use a persistent
@@ -33,9 +26,6 @@ and polling do not extend either lifetime. At expiry, sign in again. Browser
 session restoration can retain session cookies; sign out explicitly on shared
 devices.
 
-Under **Account**, select an active workspace and choose **Open workspace**.
-The selector shows each workspace's display name and slug. Use the slug when
-two workspaces have the same display name.
 If you opened **Account** from a workload or monitoring page, select
 **Return to previous page** to continue there in the same workspace and session.
 Each workload request requires current active membership and effective policy
@@ -46,9 +36,9 @@ an installation namespace mapping and Kubernetes RBAC. Ask the installation
 operator to configure them before running work.
 
 The browser stores the non-secret selected workspace ID and unconfirmed
-source-control intent in `sessionStorage`. Retained source-control intent is
+changes to **Execution controls** in `sessionStorage`. Retained changes are
 scoped to the authenticated subject, workspace and source so the same account
-can review it after reconnecting. Protected in-memory query and operation state
+can review them after reconnecting. Protected in-memory query and operation state
 clears on sign-out, a 401, or an identity/workspace change. A 403 denies the
 operation without establishing session expiry. The Console rechecks workspace
 membership after a denied workload request. If access to the selected workspace
@@ -126,6 +116,18 @@ the work area. Refreshing the member page retains the workspace shown in its
 heading. Both paths require an administrator membership in the selected
 workspace.
 
+Reading the workspace member list or installation account list, and changing
+access, require password authentication within the preceding 15 minutes. In
+**Confirm your password**, enter your password and select **Confirm password**.
+If you cancel, select **Confirm password** in the Accounts panel to reopen
+the dialog. An open list that prompted for confirmation reloads automatically.
+If you were editing a member's access, review the retained selection and select
+**Save access** again to apply it. Other writes likewise require an explicit retry.
+The confirmation requirement also protects API-key, policy and resource-group
+writes made through a browser session. Each request rechecks current account,
+membership and policy state, so revocation and role changes affect subsequent
+requests.
+
 To add a member, choose the access in **What will they do?**, enter the existing
 account's username and select **Add member**. The workspace becomes available
 to the account holder without another sign-in. If the account already belongs
@@ -186,18 +188,6 @@ disablement can suspend the only administrator able to sign in to a workspace.
 on their memberships. If the Console cannot confirm the result, select **Close
 and check status** before attempting the operation again. The final active
 installation administrator cannot be disabled or demoted.
-
-Reading the workspace member list or installation account list, and changing
-access, require password authentication within the preceding 15 minutes. In
-**Confirm your password**, enter your password and select **Confirm password**.
-If you cancel, select **Confirm password** in the Accounts panel to reopen
-the dialog. An open list that prompted for confirmation reloads automatically.
-If you were editing a member's access, review the retained selection and select
-**Save access** again to apply it. Other writes likewise require an explicit retry.
-The confirmation requirement also protects API-key, policy and resource-group
-writes made through a browser session. Each request rechecks current account,
-membership and policy state, so revocation and role changes affect subsequent
-requests.
 
 ### Replace a permission boundary
 
@@ -285,12 +275,16 @@ the resulting permissions.
 
 ## Create an account
 
-Open **Administration → Accounts** and select **Create account**. This requires
-an installation administrator account and password confirmation within the
-preceding 15 minutes. Enter the username and an optional display name. Send the
-username and its password setup link privately to the account holder. The link
-works once and expires after one hour. The account holder opens it, sets a
-password and signs in at the same Console address.
+Use an installation administrator account with password confirmation within
+the preceding 15 minutes.
+
+1. Open **Administration → Accounts** and select **Create account**. Enter
+   the username and an optional display name, then select **Create account**.
+2. Send the username and password setup link privately to the account holder.
+   The link works once and expires after one hour.
+3. Have the holder open the link, set a password and sign in at the same Console
+   address. Verify **Password set** in the account list. Grant workspace
+   membership separately before expecting workload access.
 
 If the link is lost before the holder sets a password, open **Installation
 accounts** and find the row marked **Password setup pending**. Select **Create
@@ -332,6 +326,17 @@ another link invalidates the preceding unused link for that account. When the
 holder resets the password, OrbitJob revokes all their sessions.
 
 ## Create the first administrator
+
+Helm [initializes the `admin` account](#fresh-helm-installation) when
+installing against an unclaimed database. Existing accounts continue to work
+after an upgrade. To regain administrator access after losing a password, see
+[administrator recovery](#recover-installation-administration). Account support
+requires the matching Admin image and migration `0027_personal_accounts.up.sql`.
+Direct account provisioning and member assignment require migration
+`0030_direct_account_access.up.sql` and the matching Admin image.
+[Member access history](tasks/manage-access.md#review-a-members-access-history)
+requires migration `0031_workspace_member_access_history.up.sql` and the
+matching Admin image.
 
 ### Fresh Helm installation
 

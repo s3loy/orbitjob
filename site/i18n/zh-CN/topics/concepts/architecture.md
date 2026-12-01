@@ -1,6 +1,6 @@
 # 架构
 
-手动触发作业时，Admin API 先检查调用权限，再发布 JobRun。Operator 准入该 Run，将执行记录写入 PostgreSQL，并创建 Kubernetes Job。随后，Kubernetes 启动工作负载 Pod。Scheduler 单独负责根据已有观测数据评估 SLO。
+OrbitJob 通过 Kubernetes Job 执行工作负载，并将定义和执行历史保存在 PostgreSQL 中。触发作业时，Admin API 先检查调用权限，再发布 JobRun。Operator 准入该 Run，写入执行记录，并创建 Kubernetes Job。随后，Kubernetes 启动工作负载 Pod。Scheduler 根据已有观测数据评估 SLO。
 
 ## 组件
 
@@ -9,13 +9,13 @@
 | Admin API | 认证调用方、执行访问策略、写入管理状态及其事务审计、发布和取消运行资源，并读取执行历史。它不能写入执行台账。 |
 | Operator | 投影不可变修订版本、准入运行、创建和观察 Kubernetes Job、调度作业和 Check、同步 Function、推进 Workflow、恢复派生结果，并清理符合条件的历史记录。 |
 | Scheduler | 根据 SLI 快照计算 SLO 预算和消耗告警。它不创建工作负载 Job。 |
-| 定义准入 | 在 Kubernetes 持久化前，根据检查后保存身份校验最终 Job/Workflow 定义，并为受信任的原生写入方提供显式例外。 |
+| 定义准入 | 在 Kubernetes 持久化前，根据检查并保存流程中的身份信息校验最终 Job/Workflow 定义，并为受信任的原生写入方提供显式例外。 |
 | 日志归档 | 在专用 PVC 上存储有界执行证据，并维护按租户隔离的 PostgreSQL 身份目录。它接收采集器输出，并通过 mTLS 向内部读取方提供服务。 |
 | Fluent Bit 采集器 | 读取已映射工作负载命名空间的节点 CRI 输出，并将经过来源校验的记录转发到归档。 |
 | Console | 在 Admin API 的 `/console/` 同源地址下提供浏览器界面，用于编写定义、执行、监控和访问管理。 |
 | CLI | 调用 HTTP API，并使用 kubectl 进行安装诊断；它不访问数据库。 |
 
-安装命令依次负责生成数据库凭据（`configure`）、应用按顺序排列并校验校验和的迁移（`migrate`）、交付引导密钥并在全新 Helm 安装时初始化首个 Console 账户（`bootstrap`），以及签发手动设置和恢复所需的凭据（`orbitjob-identity`）。这些命令要求安装管理权限，独立于普通工作负载客户端。参阅[数据库设置](database-setup.md)、[账户](accounts.md)和[本地部署](local-deployment.md)。
+安装命令依次负责生成数据库凭据（`configure`）、按顺序应用迁移并验证校验和（`migrate`）、交付引导密钥并在全新 Helm 安装时初始化首个 Console 账户（`bootstrap`），以及签发手动设置和恢复所需的凭据（`orbitjob-identity`）。这些命令要求安装管理权限，独立于普通工作负载客户端。参阅[数据库设置](database-setup.md)、[账户](accounts.md)和[本地部署](local-deployment.md)。
 
 ## 定义与执行
 
@@ -26,7 +26,7 @@ JobRun 表示一次逻辑执行请求；WorkflowRun 协调其步骤 Run。每个
 
 手动作业触发和 Function 调用发布 JobRun 资源；Workflow 触发发布 WorkflowRun
 资源。响应包含资源引用和触发标识。Operator 稍后才创建台账记录，因此收到回执后立即查询历史，可能查不到这次运行。计划触发项和工作流步骤在发布前
-记录持久化身份。发生中断后，协调过程使用已存储的身份。
+持久化其身份。发生中断后，协调过程使用已存储的身份。
 
 平台只有 Kubernetes Job 这一种执行后端，不提供进程内 worker 回退。
 `timeoutSeconds` 转换为每个 Attempt 的 Kubernetes Job 截止时间，不限制所有
@@ -79,7 +79,7 @@ Admin 具有管理写入权限和只读执行历史权限。Operator、Scheduler
 身份，并绑定已确认的 UID。
 
 后续观测必须匹配该不可变身份，并维持 resourceVersion 和阶段处理的单调性。
-仅凭名称不足以确认身份。当前名称保留完整触发摘要；历史短名称只有在完整身份
+仅凭名称不足以确认身份。当前名称保留完整的触发摘要；历史短名称只有在完整身份
 检查通过后，才作为有界查找候选。修改和保留操作使用 UID 和 resourceVersion
 条件，防止影响替换后的资源。
 
@@ -106,12 +106,12 @@ Job，随后在事务中检查证明，再记录 `Canceled`。已停止或终态
 预留和创建。
 
 取消确认窗口使用已持久化的请求时间戳，重启不会延长该窗口。超时保留不确定状态，
-完整留存证据随后可以支持恢复。明确的证据缺口会撤销证明并隔离 Attempt；后续
-范围更窄的清单不能消除该缺口。未保留证据的旧工作负载继续采用保守恢复语义。
+之后获得完整的留存证据时仍可恢复。明确的证据缺口会撤销证明并隔离 Attempt；后续
+范围更窄的清单不能消除该缺口。未使用该证据保留机制的旧工作负载继续采用保守恢复语义。
 节点丢失或外部移除证据不能证明工作负载已经终止。
 
 Client-go Lease 领导者机制协调单实例的调度、Check、Function、Workflow 和保留
-循环。失去领导者资格后，当前任期的工作会被取消并排空，然后才重新竞选。
+循环。失去领导者资格后，系统会取消当前任期的工作并等待其结束，然后才重新竞选。
 Lease 会话不提供跨 PostgreSQL 和 Kubernetes 的通用隔离保证。事务准入另行
 提供源级并发边界。幂等终态投影重放不要求领导者资格。
 
@@ -119,7 +119,7 @@ Lease 会话不提供跨 PostgreSQL 和 Kubernetes 的通用隔离保证。事�
 
 终态执行事实先提交，随后写入派生的 Check、Function 和 SLI 记录。所有必需的
 幂等投影完成后才予以确认。失败投影保持待处理状态，并受到防清理保护。按租户
-进行的键集扫描允许后续正常行继续推进，不受先前失败行阻塞。
+进行的键集扫描允许后续正常行继续推进，不会被先前的失败行阻塞。
 
 迁移 0012 保留历史聚合，并确认切换前的终态行。它不会重建无法证明的历史计数。
 执行该迁移前必须停止旧 Operator；请参阅
@@ -139,7 +139,7 @@ Admin 镜像构建并提供静态 Console。浏览器请求使用同源 HttpOnly
 在线定义路由接受映射命名空间中的类型化 Job/Workflow spec，并独立要求 Apply
 权限、预演准入和 UID/resourceVersion 比较。默认 chart 启用验证 Webhook；调用失败时拒绝请求。
 该 Webhook 依据已审核摘要和当前操作检查最终准入 spec。显式原生写入方仍需提供
-受支持的类型化 spec，但免于检查后保存回执要求。这些接口不提供任意 Kubernetes
+受支持的类型化 spec，但无需提供检查并保存流程的回执。这些接口不提供任意 Kubernetes
 写入。日志读取通过保留的历史解析不可变归属，并要求独立的 ReadLogs 权限。
 Admin API 不提供通用 Kubernetes 代理、Secret、exec 或 attach 接口。
 

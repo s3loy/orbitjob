@@ -7,42 +7,42 @@ already started keep the revision they used.
 
 ## Before you begin
 
-Use an active workspace membership. Listing Jobs requires `job:List`, and
-reading a saved Job definition requires `job:Get`. Checking and saving a
-definition requires `job:Apply` for its destination. Workspace administrators
-can [grant Job authoring access](../accounts.md#grant-job-authoring-access).
-Online authoring uses credentials without a resource-group restriction and
-an execution namespace mapped to the workspace. Installation administrators
-configure that mapping and Kubernetes RBAC.
-
-If **Jobs** shows **No execution namespace connected**, open **View workspace
-connection** to confirm your selected workspace. Installation administrators
-can use **Review workspace setup** to inspect its mapping. Reconnect after
-the installation assigns a namespace to the workspace.
-
-Use an approved runtime preset or custom container image. Review its code,
-arguments, resource needs, allowed network destinations and repeat-execution
-behavior. Ask the installation administrator about any registry credentials or
-Kubernetes Secrets the workload needs.
+- Use an active workspace and an execution namespace mapped to that workspace.
+  Installation administrators configure the mapping and Kubernetes RBAC.
+- Use credentials without a resource-group restriction. Ask your workspace
+  administrator to [grant Job authoring access](../accounts.md#grant-job-authoring-access).
+  Listing Jobs requires `job:List`, reading a saved definition requires
+  `job:Get`, and checking and saving requires `job:Apply` for its destination.
+- Choose an approved runtime preset or custom image. Know which commands,
+  arguments, resources and network access it needs, and what happens if it
+  runs again. Ask the installation administrator about any registry credentials
+  or Kubernetes Secrets the workload needs.
 
 ## Create a definition
 
-1. Open **Jobs → Create a job**. Use the default Shell runtime, choose another
-   runtime, choose a task template or reuse a Job. Set a unique name and authorized namespace.
+1. Open **Jobs → Create a job**. Give your Job a unique name and choose an
+   authorized namespace. Enter your code in the Shell form, or choose a
+   different runtime, a task template or a saved Job as a starting point.
 2. Choose **Manual only** or **Scheduled and manual**. Job cron schedules use
-   five fields and UTC. An empty schedule creates no automatic occurrences.
+   five fields and default to UTC. When a schedule uses a named time zone,
+   review its generated expression. An empty schedule runs only on request.
 3. Review the timeout and run-policy defaults. Open resource and retry settings
    when the task needs overrides. Read the execution preview before saving.
 4. Select **Review and save**, then **Check against cluster**. Review the exact
    admitted configuration, including changes made by Kubernetes admission.
-5. Select **Save definition** and confirm. Retain the receipt and wait for
+5. Select **Save definition**, then **Confirm save**. Keep the receipt and wait for
    **Saved version is ready** before requesting a run.
 
 Cluster checking uses a dry-run request. When you save, the Console submits the digest of the checked configuration
 and its request ID. **Saved version is ready** means that the Operator has
 published the revision. Trigger it separately to start a manual run. Use
 [the first-job tutorial](../tutorials/first-job.md#create-a-job-as-an-author)
-for a complete example.
+to try the full flow with a small Shell job.
+
+If **Jobs** shows **No execution namespace connected**, open **View workspace
+connection** to confirm your workspace. Installation administrators can use
+**Review workspace setup** to inspect the mapping. Reconnect after a namespace
+has been assigned to the workspace.
 
 Reload the same signed-in tab to resume an unfinished Job draft in its
 workspace. The Console retains form changes and unimported YAML. Sign-out
@@ -180,7 +180,7 @@ and Check schedules in their own lists.
 
 Open **Jobs**, select the Job and check **Definition** for its current
 schedule and missed-start policy. Compare the expected occurrence with the
-cron time zone. Console-generated Job schedules use UTC. Check the execution
+cron time zone. Console-generated Job schedules default to UTC. Check the execution
 controls for a current pause. These settings describe the current definition
 and controls, regardless of how an earlier occurrence was handled.
 
@@ -286,8 +286,9 @@ that the container supports the non-root policy. See
 
 Suspension prevents scheduled and manual starts. Separate source execution
 controls require `job:ManageExecution`: schedule pause blocks new automatic
-occurrences, while execution pause also freezes new runs and not-yet-started
-dispatch. Already possibly started executions retain observation and cancellation.
+occurrences, while execution pause also blocks new runs and not-yet-started
+dispatch. Observation and cancellation remain available for executions that
+may already have started.
 Pausing a source does not stop those executions. Identity deletion is a separate,
 irreversible control; use it only when retiring that source identity.
 
@@ -327,7 +328,7 @@ Do not infer acceptance from an unrelated later definition that happens to match
 An unknown outcome requires investigation before another write. Durable operation
 history is scoped to its actor and target; a request reference grants no access.
 
-Source-control writes use a compare-and-set version. After a lost control-write
+Writes to **Execution controls** use a compare-and-set version. After a lost control-write
 response, read current controls before deciding on another write. Equal current
 state is not an independent historical operation receipt.
 

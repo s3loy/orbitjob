@@ -1,16 +1,20 @@
 # 监控 OrbitJob
 
-在本地 kind 环境中，可将随仓库提供的 Prometheus 和 Grafana 配置作为独立的 Helm 发行版安装，查看抓取目标、告警规则和 OrbitJob 运行台账仪表盘。在共享集群中，可将相应的抓取选择器和告警规则接入现有监控栈。
+在本地 kind 环境中，可将随仓库提供的 Prometheus 和 Grafana 配置作为独立的 Helm 发行版安装，查看抓取目标、告警规则和 OrbitJob 执行台账仪表盘。在共享集群中，可将相应的抓取选择器和告警规则接入现有监控栈。
 
 排查执行问题时，先用指标定位受影响的组件，再查看具体 Run 及其 Attempt，确认工作负载的执行结果。
 
 ## 开始前
+
+准备一个正在运行的 OrbitJob 安装环境，并检出所选版本的源码。在管理工作站安装 Bash、GNU make、Helm 4、kubectl、Python 3 和 curl。本地操作还需要空闲的回环端口 9090 和 3000，分别供 Prometheus 和 Grafana 使用。
 
 确认 kubectl 能访问目标集群，并取得安装监控 CRD 及集群级只读组件的权限。集群必须有足够的容量，并提供可用于持久存储的 StorageClass。辅助工具在 `monitoring` 中安装 `kube-prometheus-stack`，使用 10-GiB Prometheus PVC、36 小时保留期和 8-GiB 保留大小。Makefile 固定 Chart 版本为 91.4.1。
 
 提供的监控器面向控制平面命名空间 `orbitjob-system` 和 PostgreSQL 命名空间 `orbitjob`。应用前，应在持续维护的副本中调整其他命名空间、端口或工作负载标签。辅助工具 values 禁用 kind 中不可用的 controller-manager、scheduler、etcd 和 proxy 抓取端点，还配置 Grafana `admin` / `admin` 和匿名 Viewer 访问。此配置仅限受信任本地环境；暴露共享监控服务前应设置安装的正常访问策略。
 
 ## 安装本地监控栈
+
+先安装监控栈，按需添加本地数据库 exporter，再启动两个回环端口转发。确认这些服务可以响应后，再继续执行检查。
 
 在仓库根目录打开交互式 Bash 终端并粘贴完整命令。选择目标本地上下文，核对列出的
 节点后再确认。Make 目标使用只包含该上下文的私有 kubeconfig。操作结束后，Shell
@@ -49,7 +53,7 @@ else
 fi
 ```
 
-辅助工具安装 kube-prometheus-stack、OrbitJob 监控器、告警规则和运行台账仪表盘。它不会部署 PostgreSQL exporter。对于仓库本地 PostgreSQL 清单，应单独部署 exporter：
+辅助工具安装 kube-prometheus-stack、OrbitJob 监控器、告警规则和执行台账仪表盘。它不会部署 PostgreSQL exporter。对于仓库本地 PostgreSQL 清单，应单独部署 exporter：
 
 ```bash
 kubectl --context "${MONITORING_CONTEXT:?Select the monitoring context first}" \
@@ -73,7 +77,7 @@ kubectl --context "${MONITORING_CONTEXT:?Set the verified monitoring context}" \
   port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80
 ```
 
-在 `http://localhost:9090` 打开 Prometheus，在 `http://localhost:3000` 打开 Grafana。除非安装访问控制允许更大暴露范围，否则应保持绑定回环地址。
+在 `http://localhost:9090` 打开 Prometheus，在 `http://localhost:3000` 打开 Grafana。除非安装访问控制允许更大暴露范围，否则应保持绑定回环地址。检查监控栈时保持两个转发终端运行；完成后，在各终端按 Ctrl+C 停止转发。
 
 ## 检查目标、规则与仪表盘
 
@@ -119,11 +123,11 @@ kubectl --context "${MONITORING_CONTEXT:?Set the verified monitoring context}" \
 | 准入 | 8084，独立于 Webhook 端口 8443 | `/healthz`、`/readyz` 检查服务端证书和数据库 | `/metrics` |
 | Fluent Bit 采集器 | 2020 | 使用 `/api/v1/metrics` 进行就绪检查 | Fluent Bit HTTP 指标接口 |
 
-提供的 PodMonitor 覆盖 Admin API、Scheduler、Operator 和准入组件。依赖归档和采集器指标或告警前，应增加适合安装环境的监控器。`kubectl top` 还需要可用的 Kubernetes Metrics API；应用 Prometheus 抓取不提供该 API。
+提供的 PodMonitor 覆盖 Admin API、Scheduler、Operator 和准入组件，未配置归档和采集器的指标抓取。依赖归档和采集器指标或告警前，应增加适合安装环境的监控器。`kubectl top` 还需要可用的 Kubernetes Metrics API；应用 Prometheus 抓取不提供该 API。
 
 ## 读取执行与存储信号
 
-结合底层健康与执行事实判断：
+结合组件健康指标与执行事实判断：
 
 | 信号 | 含义与下一步检查 |
 |---|---|
@@ -162,7 +166,7 @@ get lease` 的 age 表示自对象创建以来的时间，请使用续约时间�
 
 请为后续运维人员记录三项结果：
 
-- **控制面。** 记录已确认的 Helm 修订版本，并注明哪些必需组件报告 Ready，哪些无法检查。
+- **控制平面。** 记录已确认的 Helm 修订版本，并注明哪些必需组件报告 Ready，哪些无法检查。
 - **Operator 领导权。** 记录 Lease 的读取时间、续约时间和有效时长，或无法通过读取确认有效性的确切原因。
 - **批量请求准入与执行。** 确认目标工作区及执行命名空间，检查配额和[Operator 的未解决执行证据观测](#verify-unresolved-execution-evidence-from-the-operator)，并核对该范围内代表性执行的近期证据。受控的验证执行需要工作负载授权；执行时遵循[触发并观察](../tasks/trigger-and-observe.md#follow-the-accepted-request)。在缺少必需的运维或工作负载证据期间，将批量执行就绪状态标记为未验证。
 

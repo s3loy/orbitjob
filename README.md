@@ -1,102 +1,141 @@
-# OrbitJob
+<p align="center">
+  <img src="site/public/favicon.svg" alt="OrbitJob logo" width="80" height="80">
+</p>
 
-[Simplified Chinese](README.zh.md) · [Development documentation preview](https://dev.orbitjob.pages.dev/) · [Releases](https://github.com/s3loy/orbitjob/releases)
+<h1 align="center" id="orbitjob">OrbitJob</h1>
 
-OrbitJob runs containers on Kubernetes, on demand or on a cron schedule. Use
-the Console to define a job, run it and inspect its history. Scripts can
-trigger jobs through the HTTP API or CLI. Workflows run dependent jobs in
-order, and Functions let callers invoke a versioned container definition.
+<p align="center">
+  <strong>Container jobs and workflows on Kubernetes</strong>
+</p>
 
-Each run records the definition revision it used. Open its history to see what
-triggered it, who requested it and how each Attempt ended. Each Attempt uses
-one Kubernetes Job, which may start replacement Pods. The log archive retains
-output after workload cleanup and identifies known gaps in collection.
+<p align="center">
+  <a href="https://github.com/s3loy/orbitjob/actions/workflows/ci.yml?query=branch%3Adev"><img src="https://github.com/s3loy/orbitjob/actions/workflows/ci.yml/badge.svg?branch=dev" alt="CI on dev"></a>
+  <a href="https://github.com/s3loy/orbitjob/releases"><img src="https://img.shields.io/github/v/release/s3loy/orbitjob?color=3977b8" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-3977b8" alt="BSD 3-Clause license"></a>
+</p>
 
-For HTTP monitoring, schedule a Check, define which results count toward your
-service-level indicator and set an objective to track its error budget.
+<p align="center">
+  <a href="#get-started">Get started</a> ·
+  <a href="https://dev.orbitjob.pages.dev/">Documentation (dev)</a> ·
+  <a href="#contributing">Contributing</a> ·
+  <a href="README.zh.md">Simplified Chinese</a>
+</p>
+
+OrbitJob runs scheduled and on-demand container workloads on Kubernetes.
+Define jobs in the Console, compose them into Workflows, or expose a versioned
+container definition as a Function. Use the HTTP API and CLI to integrate
+execution into your own tools.
+
+Each run records its definition revision, trigger identity and execution
+attempts. Retained logs remain available after workload cleanup and identify
+known collection gaps.
+
+## Features
+
+- **Jobs:** manual and cron triggers, time zones, concurrency policies, retries,
+  deadlines and cancellation.
+- **Workflows:** job dependencies, scheduled and manual starts, failure policies
+  and cancellation across workflow tasks.
+- **Functions:** versioned container definitions with invocation and execution
+  history.
+- **Execution history and logs:** recorded revisions, requesting identities,
+  Attempt results and archived output with collection-gap reporting.
+- **HTTP monitoring:** scheduled Checks, service-level indicators and objectives,
+  error budgets and burn alerts.
+- **Workspace access:** personal accounts, workspace memberships, scoped grants
+  and dedicated API keys for automation.
 
 ## Get started
 
+Build the current development source and run a Shell job on a local kind cluster.
+For a published release, use the documentation and artifacts from that release's
+Git tag.
+
 ### Requirements
 
-To use an existing installation, obtain its trusted Console address, a workspace
-invitation and permission to run the intended job and read its execution history.
-Reading output requires separate log access. Personal accounts sign people into
-the Console; API keys authenticate scripts and HTTP clients. See
-[account setup and access](docs/accounts.md) for invitations and administrator setup.
-
-To install OrbitJob, prepare Kubernetes, PostgreSQL, durable database and log
-storage, and the required component images. The
-[installation prerequisites](docs/setup/prerequisites.md) specify versions,
-capacity, namespace mapping and permissions. For a source development
-environment, use the [local development guide](docs/local-deployment.md).
+- Docker with BuildKit, at least 4 vCPUs and 8 GiB of memory, and at least
+  40 GiB free on its storage disk.
+- Git, Bash, Go 1.27.4 or later, GNU make, kind, Helm 4, kubectl, netcat,
+  OpenSSL and shasum. Match kubectl's major and minor versions to the kind
+  Kubernetes server. The build runs Node.js inside Docker.
+- Available local ports 15432 and 18080 for database setup and Console access.
 
 ### Run your first job
 
-On a configured installation with a job supplied by your administrator:
+```bash
+git clone --branch dev https://github.com/s3loy/orbitjob.git
+cd orbitjob
+bash scripts/quickstart.sh
+```
 
-1. Sign in to `/console/`. Under **Account**, select the workspace and choose
-   **Open workspace**.
-2. Open **Jobs**, select the job and review its namespace and execution settings.
-   Select **Trigger** and confirm the request.
-3. Keep the receipt and follow it to the recorded run. Inspect the final phase
-   and its Attempts; open **Execution logs** when authorized.
+The helper prepares the shared `orbitjob-dev` cluster, builds and loads the
+images, and installs OrbitJob. It selects `kind-orbitjob-dev` as the current
+Kubernetes context. Wait for `[quickstart] [OK] quickstart complete`, then
+continue with [Open the Console](docs/getting-started.md#open-the-console)
+to sign in, create a manual Shell job and read `hello from OrbitJob` in its log.
+Saving the definition and triggering the job are separate steps.
 
-Run history can take time to appear after you receive the receipt. Check the
-phase on the run itself. The
-[first-job tutorial](docs/tutorials/first-job.md) includes the permissions,
-observation steps and cleanup. It also walks authors through creating a small
-manual job that prints a message. Saving a manual definition does not run it.
+The helper stops when the cluster already contains an installation or database.
+Use the [upgrade procedure](docs/operations/upgrading.md) to retain its data.
+If your team provides an installation and an account, start with
+[Run your first job](docs/tutorials/first-job.md).
 
 ### Install or build from source
 
-Use the [installation guide](docs/setup/installation.md) for an existing cluster.
-It covers released artifacts beginning with v0.3.0 and source builds from a
-reviewed commit. Use the chart, migrations and images from the same revision.
-The guide covers credentials, storage, namespace mappings, access and
-installation checks.
+For an existing Kubernetes cluster, follow [Install OrbitJob](docs/setup/installation.md).
+Prepare PostgreSQL and durable database and log storage, and use the chart,
+migrations and images that match the selected version. The guide covers
+credentials, namespace mappings, networking and installation checks.
 
-For local source development, the [kind workflow](docs/local-deployment.md)
-builds and loads development images into an isolated cluster. Its prerequisites
-and lifecycle differ from upgrading an existing installation. See the
-[upgrade procedure](docs/operations/upgrading.md) before changing a working system.
-Use a [registry mirror profile](docs/operations/registry-mirrors.md) when your
-environment routes image pulls through an alternative registry.
+For source development, use [Local development](docs/local-deployment.md).
+Local tasks share `orbitjob-dev` and use separate namespaces and tenants.
+Use [registry mirrors](docs/operations/registry-mirrors.md) when your environment
+requires an alternative image-pull route.
 
-## Next steps
+## Documentation
 
-- Follow the [getting-started guide](docs/getting-started.md) for workspace access
-  and the request-to-result flow.
-- Browse [tutorials and tasks](USAGE.md) for workload authoring, execution,
-  cancellation, logs and access management.
-- Read the [execution model](docs/concepts/execution-model.md) and
-  [technical architecture](docs/architecture.md) for revisions, retries,
-  uncertainty and component responsibilities. External workload effects can
-  repeat; make them idempotent where repetition is unsafe.
-- [Call the API](docs/tasks/call-api.md) with a separately issued API key. The
-  installation exposes its contract at `/openapi.json`; use the contract that
-  matches the installation. The repository copy is [OpenAPI](api/openapi.yaml).
-- Look up [workload resources](docs/reference/workload-resources.md),
-  [configuration](docs/reference/configuration.md) and [CLI commands](docs/cli.md).
-- Review [database roles and migrations](docs/database-setup.md),
-  [execution-log retention](docs/execution-logs.md), [security](SECURITY.md) and
-  [known limitations](docs/known-issues.md) before operating an installation.
+The [documentation preview](https://dev.orbitjob.pages.dev/) tracks `dev`.
+Guides are available in English and [Simplified Chinese](https://dev.orbitjob.pages.dev/zh-cn/).
+
+<a id="next-steps"></a>
+
+| Start here | What you will find |
+| --- | --- |
+| [Tutorials and tasks](USAGE.md) | Author, trigger and cancel workloads, read logs, and manage access. |
+| [Concepts](https://dev.orbitjob.pages.dev/docs/concepts/) | Definition revisions, Run and Attempt states, retries and execution guarantees. |
+| [Reference](https://dev.orbitjob.pages.dev/docs/reference/) | Workload fields, configuration settings and CLI commands. |
+| [Operations](https://dev.orbitjob.pages.dev/docs/operations/) | Monitoring, backup, recovery and troubleshooting. |
+| [Architecture](docs/architecture.md) | Components, database ownership and Kubernetes execution. |
+| [Security](SECURITY.md) | Authentication, authorization and trust boundaries. |
+
+For API clients, start with [Call the Admin API](docs/tasks/call-api.md).
+Read `/openapi.json` from your installation for its enabled routes; the
+repository contract is [api/openapi.yaml](api/openapi.yaml).
 
 ## Contributing
 
-See [CONTRIBUTING](CONTRIBUTING.md) for development prerequisites, tests, branch
-conventions and migration rules. Documentation contributions follow the
-[documentation workflow](docs/project-site.md).
+Contributions to code, tests and documentation are welcome. Use
+[GitHub issues](https://github.com/s3loy/orbitjob/issues) for bug reports and
+feature proposals. Discuss changes to public interfaces, execution behavior or
+installation requirements with a maintainer before implementation.
+
+Read [CONTRIBUTING](CONTRIBUTING.md) for setup, branch conventions and required
+checks. Contributions target `dev`. Documentation changes follow the
+[documentation guide](docs/project-site.md).
 
 ## Project status
 
-See [GitHub Releases](https://github.com/s3loy/orbitjob/releases) and the
-[changelog](CHANGELOG.md) for version notes. The
-[Release workflow](docs/ci.md#installation-and-image-publication) uploads the
-chart to its Actions run and publishes the matching images to the registry.
-The [verification record](docs/verification.md) lists the environments and
-behaviors tested.
+This README describes the current development source. See
+[Releases](https://github.com/s3loy/orbitjob/releases) and the
+[Changelog](CHANGELOG.md) for published versions and release notes.
+The [Release workflow](docs/ci.md#installation-and-image-publication) publishes
+the matching chart package and component images.
+
+The [implementation status](docs/status.md), [known limitations](docs/known-issues.md)
+and [verification record](docs/verification.md) describe current behavior and
+the environments and scenarios tested. Workload retries can repeat external
+effects; make those effects idempotent where repetition is unsafe.
 
 ## License
 
-[BSD 3-Clause](LICENSE)
+OrbitJob is licensed under the [BSD 3-Clause License](LICENSE).

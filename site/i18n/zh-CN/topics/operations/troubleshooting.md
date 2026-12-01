@@ -4,9 +4,14 @@
 
 在事件仍可查询时，记录原始错误、请求或运行标识、时间戳以及相关 Kubernetes 事件。凭据和原始执行输出应存放在访问受限的位置。
 
+## 开始前
+
+- 排查安装环境时，从安装记录取得 Kubernetes 上下文、发行命名空间和 Helm 发行名称。在管理工作站使用 Bash、Helm 4、kubectl 和 Python 3。示例会单独说明额外需要的对象读取或代理权限。
+- 排查工作负载时，保留已接受的回执、工作区和原始请求或 Run 标识，再从下文选择对应症状。只有 Console 访问权限的用户可以检查授权范围内的 Run 证据，由安装维护人员执行 Kubernetes 检查。
+
 ## 采集安装快照
 
-在交互式 Bash 终端输入实际的上下文、命名空间及发行名称。快照首先检查准确的 Helm 发行，然后读取其修订历史及已确认命名空间中的资源。保留当前终端以执行后续读取。
+在交互式 Bash 终端输入实际的上下文、命名空间及发行名称。快照首先检查指定的 Helm 发行，然后读取其修订历史及已确认命名空间中的资源。保留当前终端以执行后续读取。
 
 ```bash
 unset KUBE_CONTEXT RELEASE_NAMESPACE RELEASE_NAME
@@ -32,11 +37,11 @@ fi
 ```
 
 如果发行查找报告 `not found`，将 `KUBE_CONTEXT` 设置为安装环境的上下文；如果具备跨命名空间列举发行的权限，使用 `helm list --kube-context "$KUBE_CONTEXT"
---all-namespaces --max 0`。重新运行快照前，确认 `NAME` 及 `NAMESPACE`。如果禁止列举，请从安装记录获取发行坐标。连接或权限错误表示发行状态未知。
+--all-namespaces --max 0`。重新运行快照前，确认 `NAME` 及 `NAMESPACE`。如果禁止列举，请从安装记录获取发行名称和命名空间。连接或权限错误表示发行状态未知。
 
 ### 使用受限支持权限收集证据
 
-如果支持凭据能够读取指定 Kubernetes 对象，但无法取得 Helm 快照，请使用此流程。从安装环境维护人员的交接中取得集群上下文、发行命名空间及名称，以及受影响对象的类型及名称。重新选择这些坐标后，运行下方独立诊断。Helm 查找被拒绝可能清除完整快照所使用的变量。
+如果支持凭据能够读取指定 Kubernetes 对象，但无法取得 Helm 快照，请使用此流程。从安装环境维护人员的交接中取得集群上下文、发行命名空间及名称，以及受影响对象的类型及名称。重新确认这些信息后，运行下方独立诊断。Helm 查找被拒绝可能清除完整快照所使用的变量。
 
 根据交接设置 `KUBE_CONTEXT`、`RELEASE_NAMESPACE` 和 `RELEASE_NAME`。将 `SUPPORT_OBJECT_KIND` 设置为 `pod`、`job` 或 `pvc`，并将 `SUPPORT_OBJECT_NAME` 设置为准确对象名称。命令对该对象发出 GET 请求。列举一种资源与查看指定对象在 Kubernetes 中是不同权限。
 
@@ -362,7 +367,7 @@ Admin Service 的 `/healthz` 不检查数据库。Scheduler 和 Operator 就绪�
 检查固定 Workflow 修订版本引用的 ScheduledJob。确认各引用作业均存在于
 同一命名空间，其活动修订版本包含已解析的版本 1 执行策略和不可变镜像摘要。
 升级后保留的版本 0 作业即使仍可单独运行，也可能无法通过此检查。Operator
-会在写入父运行台账或创建子 Run 之前报告该条件。
+会在写入父运行的执行台账记录或创建子 Run 之前报告该条件。
 
 与作业作者协调，检查并保存符合要求的引用作业定义，等待相应修订版本生效。
 Operator 重试准入期间，继续观察原 WorkflowRun。如果需要在写入台账前停止
@@ -385,7 +390,7 @@ Operator 重试准入期间，继续观察原 WorkflowRun。如果需要在写�
 
 ## 监控缺失或不完整
 
-遵循[监控检查](monitoring.md#check-targets-rules-and-dashboard)。检查监控器命名空间、标签和端口选择器，发现的 Prometheus 目标、规则健康，以及精确的运行台账仪表盘 UID。本地监控辅助工具不会部署 PostgreSQL exporter 或归档和采集器监控器。
+遵循[监控检查](monitoring.md#check-targets-rules-and-dashboard)。检查监控器命名空间、标签和端口选择器，发现的 Prometheus 目标、规则健康，以及准确的执行台账仪表盘 UID。本地监控辅助工具不会部署 PostgreSQL exporter 或归档和采集器监控器。
 
 解读执行隔离计数前，检查采集成功状态和时间戳。提供的 CR StateSet 不包含 `ExecutionUnknown`，不能证明不存在执行不确定性。`kubectl top` 需要独立 Metrics API。
 

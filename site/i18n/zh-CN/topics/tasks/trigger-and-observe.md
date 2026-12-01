@@ -10,33 +10,28 @@
 
 ## 使用 Console
 
-打开 **Jobs**，选择 Job 并选择 **Trigger**。核对目标后提交。Console 使用稳定的请求键关联操作，并在同一浏览器标签页、账户会话和工作区中跨导航及重新加载保留已接受的 Job 回执。打开 **Request details**，记录资源命名空间/名称、**Occurrence**（`occurrence_key`）和 **Intent**（请求键）。出现 **View run** 时选择该链接。如果从 Job 的 **Runs** 标签页打开记录，将 **Run identity & trigger** 下的 **Occurrence key** 与回执对照。
+1. 打开 **Jobs**，选择 Job 并选择 **Trigger**。核对目标后选择 **Confirm trigger**。
+2. 保留回执。打开 **Request details**，记录资源命名空间/名称、**Occurrence**（`occurrence_key`）和 **Intent**（请求键）。
+3. 出现 **View run** 时选择该链接。如果从 Job 的 **Runs** 标签页打开记录，将 **Run identity & trigger** 下的 **Occurrence key** 与回执对照。
+4. 查看匹配 Run 的阶段及 Attempt。`Succeeded`、`Failed` 和 `Canceled` 为终态结果。如果 Run 仍在等待或结果未知，[继续跟踪已接受的请求](#follow-the-accepted-request)。
+
+Console 使用稳定的请求键关联操作，并在同一浏览器标签页、账户会话和工作区中跨导航及重新加载保留已接受的 Job 回执。
 
 在 Run 中，**Run revision** 标识该次执行使用的定义。对于 Job Run，选择 **Recorded Job definition** 检查已保存的镜像、命令、参数、超时、计划，以及已保存的资源请求量和限制量。定义必须仍被保留，且需要对 Run 修订版本具有 `job:Get` 权限。具有访问权限时，**Open current job** 打开活动 Job 定义。使用其配置解释早期 Run 前，请对照修订版本号。
 
 交接指定执行时，将其 **Created** 时间与 Job 的 **Runs** 历史按 UTC 对照。如果证据涉及指定 Attempt，请在选择 **Copy Run link** 前先选中该 Attempt。链接保留工作区、Run ID 及所选 Attempt。当前位于其他工作区的接收方，应先确认对链接工作区执行 **Open**，Console 才会请求 Run。接收方需要该工作区的活动成员身份及读取该 Run 的权限。
 
-如果交接内容包含 Run 编号，选择指定工作区，然后打开 **Runs → Open by Run ID**。按交接记录输入编号，例如 `Run #21`。该操作使用针对指定 Run 的 `instance:Get` 权限，在当前列表阶段及时间筛选条件之外打开执行账本记录。将其修订版本、阶段和 Attempt 与交接内容对照。使用 **Back to Runs** 返回相同的历史筛选条件。
+如果交接内容包含 Run 编号，选择指定工作区，然后打开 **Runs → Open by Run ID**。按交接记录输入编号，例如 `Run #21`。该操作使用针对指定 Run 的 `instance:Get` 权限，在当前列表阶段及时间筛选条件之外打开执行台账记录。将其修订版本、阶段和 Attempt 与交接内容对照。使用 **Back to Runs** 返回相同的历史筛选条件。
 
-执行账本记录了计划时间时显示 **Scheduled for**。仅凭创建时间戳不能确定 scheduler 原计划何时派发工作。
+执行台账记录了计划时间时显示 **Scheduled for**。仅凭创建时间戳不能确定 scheduler 原计划何时派发工作。
 
 对于作为 Workflow 步骤启动的 Run，当 **Parent Workflow run** 链接可用时选择该链接，打开已记录的父级 Run 及其固定修订版本。报告批处理结果前，核对父级最终阶段及同级步骤。链接需要针对该修订版本独立的 `workflow:Get` 权限。交接时，向具有两项授权的读取者共享父级 Run 链接及指定子级 Run 链接。
-
-## 在 Overview 中核对班次
-
-在该班次对应的工作区打开 **Overview**。**Last 24 hours** 按每个 Run 的当前阶段统计显示时间区间内创建的 Run。出现 **Stop unconfirmed** 或 **Outcome unknown** 时选择对应状态。链接将通过相同的时间区间和所选阶段打开 **Runs**。打开具体 Run 核对其 Attempt 和可用证据。先前班次无法确认停止时，使用[取消结果指南](cancel-a-run.md#interpret-the-result)。
-
-核查更早的未解决工作时，打开 **View all runs**，在不设置创建时间范围的情况下选择阶段。已接受的请求可能仍在等待 Run 进入执行账本；使用其回执追踪该请求。
-
-在 **Runs** 中使用 **Started from** 将混合历史缩小到指定的已记录触发方式。选择 **Schedule** 查看计划 Job Run，选择 **Workflow** 查看 Workflow 步骤 Run。列表及对应计数使用相同的触发方式、阶段和创建时间范围。如果共享地址指定了触发方式，而当前连接的安装实例无法应用该条件，请选择 **Clear trigger filter** 浏览剩余筛选条件下的记录。
-
-按等待状态统计已记录的工作时，打开 **Runs** 并选择 **All phases**。**Waiting states in the Run ledger** 分别显示 **Pending**、**Preparing attempt** 和 **Retry waiting** 的数量，包括零值。选择计数，可使用相同的创建时间范围及执行筛选条件检查具体阶段。零表示所选范围中当前没有处于该阶段的 Run。对于已接受但仍在等待首条 Run 记录的请求，请通过原始请求回执追踪。
 
 ## 跟踪已接受的请求
 
 1. 找不到对应 Run 时，检查工作区、筛选条件和时间范围。历史列表和详情分别需要 `instance:List` 和 `instance:Get`。读取被拒绝时，请工作区管理员确认所需授权。此时，原请求仍然有效。
-2. 如果作业使用 Forbid，检查此前的 Run 是否仍在执行或结果仍不确定。已接受的 JobRun 可能仍在等待准入，尚未写入运行台账。保留原回执。自动观察暂停时，选择 **Refresh observation**。浏览器暂停检查期间，服务端仍可继续执行。
-3. 出现匹配的 Run 时，打开该记录并核对 Run 阶段及各 Attempt。每次 Attempt 通过一个 Kubernetes Job 派发，该 Job 可以创建多个 Pod。Attempt 时间包含派发及容器准备过程。执行账本中的 Running 阶段可能包含处于 Pending 状态的 Pod。先选择 **Check Pod scheduling**，再选择 **Read logs**，读取当前已核验 Pod 报告的调度条件。
+2. 如果作业使用 Forbid，检查此前的 Run 是否仍在执行或结果仍不确定。已接受的 JobRun 可能仍在等待准入，尚未写入执行台账。保留原回执。自动观察暂停时，选择 **Refresh observation**。浏览器暂停检查期间，服务端仍可继续执行。
+3. 出现匹配的 Run 时，打开该记录并核对 Run 阶段及各 Attempt。每次 Attempt 通过一个 Kubernetes Job 派发，该 Job 可以创建多个 Pod。Attempt 时间包含派发及容器准备过程。执行台账中的 Running 阶段可能包含处于 Pending 状态的 Pod。先选择 **Check Pod scheduling**，再选择 **Read logs**，读取当前已核验 Pod 报告的调度条件。
    如果 Run 没有产生命令输出，请在保留的 **Execution logs** 中使用 **Scheduling and preparation** 和 **Exit result** 核查启动或退出证据。对于失败 Run，**Container logs and Job evidence** 打开所选 Attempt 的日志面板。在保留已记录 Kubernetes Job 期间，选择 **Read logs** 核查失败原因；即使 Pod 已移除，该原因仍可能可用。需要时，请向安装实例管理员获取其他 Job 或 Pod 证据。根据终态 Run 阶段确认完成情况。
 4. 如果先前执行已结束但仍未出现匹配 Run、Attempt 无法启动或结果仍未知，请向安装实例管理员提供工作区、命名空间/名称、`occurrence_key`、请求时间，以及任何 Run/Attempt ID 或错误。使用[安装故障排查](../operations/troubleshooting.md#a-trigger-was-accepted-but-the-run-is-not-complete)检查同一请求。考虑替代执行前，继续观测该原始请求。返回原工作区可恢复回执观测。退出登录或会话到期会清除保留的回执。
 
@@ -44,7 +39,7 @@
 
 Run 显示 **Retry waiting** 时，已记录一次失败的 Attempt。OrbitJob 尚需确定启动下一次 Attempt，还是以 **Failed** 结束 Run。该阶段不包含重试启动时间。继续观测同一 Run；自动观测暂停时选择 **Refresh**。
 
-在提供 **View retained output** 时，使用其在刷新过程中保持选中失败 Attempt。记录多次 Attempt 后，**Inspect attempt** 可选择原始 Attempt。需要停止时，在 Run 中使用 **Request cancel**。请求回执确认请求已被接受；之后出现的 **Canceled** 阶段确认取消。
+如果 **View retained output** 可用，选择该项可在刷新后继续查看同一失败 Attempt。记录多次 Attempt 后，**Inspect attempt** 可选择原始 Attempt。需要停止时，在 Run 中使用 **Request cancel**。请求回执确认请求已被接受；之后出现的 **Canceled** 阶段确认取消。
 
 如果包含先前失败 Attempt 的 Run 在随后记录的 Attempt 中成功，请使用 **Inspect successful Attempt** 核对其结束情况。向下一班次共享所选 Attempt 链接及成功 Attempt 的完成时间。重复工作前，确认成功 Attempt 的实际交付结果，并考虑先前失败 Attempt 可能产生的影响。
 
@@ -116,9 +111,19 @@ Operator 观察前，空阶段是有效状态。
 
 检查所有 Attempt 及 Run 阶段。**Worker nodes** 列出 Attempt 保留的 Pod 终止证据中观测到的不同 Kubernetes 节点。较早的 Attempt 或缺少此证据的 Attempt 可能没有已记录的调度位置。`ExecutionUnknown` 和 `CancelUnknown` 仍为非终态。日志或 Kubernetes 对象缺失不能证明成功、失败或取消。
 
+## 在 Overview 中核对班次
+
+在该班次对应的工作区打开 **Overview**。**Last 24 hours** 按每个 Run 的当前阶段统计显示时间区间内创建的 Run。出现 **Stop unconfirmed** 或 **Outcome unknown** 时选择对应状态。链接将通过相同的时间区间和所选阶段打开 **Runs**。打开具体 Run 核对其 Attempt 和可用证据。先前班次无法确认停止时，使用[取消结果指南](cancel-a-run.md#interpret-the-result)。
+
+核查更早的未解决工作时，打开 **View all runs**，在不设置创建时间范围的情况下选择阶段。已接受的请求可能仍在等待 Run 进入执行台账；使用其回执追踪该请求。
+
+在 **Runs** 中使用 **Started from** 将混合历史缩小到指定的已记录触发方式。选择 **Schedule** 查看计划 Job Run，选择 **Workflow** 查看 Workflow 步骤 Run。列表及对应计数使用相同的触发方式、阶段和创建时间范围。如果共享地址指定了触发方式，而当前连接的安装实例无法应用该条件，请选择 **Clear trigger filter** 浏览剩余筛选条件下的记录。
+
+按等待状态统计已记录的工作时，打开 **Runs** 并选择 **All phases**。**Waiting states in the Run ledger** 分别显示 **Pending**、**Preparing attempt** 和 **Retry waiting** 的数量，包括零值。选择计数，可使用相同的创建时间范围及执行筛选条件检查具体阶段。零表示所选范围中当前没有处于该阶段的 Run。对于已接受但仍在等待首条 Run 记录的请求，请通过原始请求回执追踪。
+
 ## 恢复不确定的触发
 
-如果响应丢失，保留原始 Job 修订版本 ID 和请求键，同时保留其 `source_uid`。使用[只读 API 恢复流程](call-api.md#recover-a-trigger-without-its-receipt)从执行账本查找原始发生项，包括 Job 活动修订版本改变后的情况。对于较早的安装版本，仅当原始修订版本仍处于活动状态并可核对保留请求时，才可使用原始键重新发出相同触发请求。新键或新修订版本可能启动独立的工作。仅对具有保留标识的请求配置自动重试。如果恢复结果仍未确认，请管理员先核对原始执行证据，再请求替代执行。
+如果响应丢失，保留原始 Job 修订版本 ID 和请求键，同时保留其 `source_uid`。使用[只读 API 恢复流程](call-api.md#recover-a-trigger-without-its-receipt)从执行台账查找原始触发标识，包括 Job 活动修订版本改变后的情况。对于较早的安装版本，仅当原始修订版本仍处于活动状态并可核对保留请求时，才可使用原始键重新发出相同触发请求。新键或新修订版本可能启动独立的工作。仅对具有保留标识的请求配置自动重试。如果恢复结果仍未确认，请管理员先核对原始执行证据，再请求替代执行。
 
 401 表示认证被拒绝；应重新登录或获取有效密钥。403 表示访问被拒绝，不能据此认定会话已过期。429 需要延迟且有界的重试，并复用原始请求身份。传输故障或 5xx 可能使操作结果不确定。发出新请求前，保留回执或请求身份，并观察或核对。
 

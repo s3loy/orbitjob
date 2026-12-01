@@ -189,7 +189,7 @@ describe('downloadable workload assistant', () => {
     expect(anchoredReferences).toBeGreaterThan(0);
     expect(codeBlocks).toBeGreaterThan(0);
     expect(readFileSync(new URL('references/usage.md', output)).toString()).toContain(
-      '[Call the HTTP API safely](docs/tasks/call-api.md)',
+      '[Call the HTTP API](docs/tasks/call-api.md)',
     );
     expect(readFileSync(new URL('references/docs/tasks/call-api.md', output)).toString()).toContain(
       '[OpenAPI](../../openapi.yaml)',

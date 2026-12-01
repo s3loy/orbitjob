@@ -5,6 +5,18 @@ identify the actions the caller needs in the target workspace. For example,
 someone who can trigger a job needs separate grants to follow the run or
 read its output.
 
+## Before you begin
+
+- Sign in to the trusted Console address with your own account. For member
+  and API-key tasks, select the target workspace. Membership changes require
+  an active administrator membership there. Creating a workspace or an
+  account requires an installation administrator.
+- Confirm that your effective policies allow the access you intend to grant.
+  Delegation checks Deny statements and permission boundaries as well as Allow.
+- Be ready to confirm your password for member-list reads and browser access
+  writes. Password confirmation lasts 15 minutes. Have a private delivery
+  channel and secret store ready before creating a one-time automation key.
+
 ## Select the required capabilities
 
 | Task | Required actions |
@@ -35,22 +47,21 @@ resource ID grants no permission.
 
 ## Set up a workspace for a team
 
-An installation administrator opens **Administration → Workspaces**, selects
-**New workspace**, enters a display name and a unique slug, and selects
-**Create workspace**. Find the new row by its slug. Use **Manage members** on
-that row to add the team's accounts with the access they need.
-
-Give the team the trusted Console address and the workspace name and slug.
-Have a recipient sign in with their own account and confirm the workspace in
-**Account → Open workspace**. If the workspace is absent, check the membership
-in its **Manage members** view.
-
-Before telling the team it can run workloads, open **Execution setup** in the
-new workspace's row. When the namespace is unassigned, give the installation
-operator the ID from **Copy workspace ID** and follow the
-[namespace assignment procedure](../setup/installation.md#add-an-execution-namespace-for-another-workspace).
-Select **Recheck execution setup** after the configuration changes and verify
-that the intended namespace appears.
+1. As an installation administrator, open **Administration → Workspaces**.
+   Select **New workspace**, enter a display name and a unique slug, then
+   select **Create workspace**. Find the new row by its slug.
+2. Use **Manage members** on that row to add the team's accounts with the
+   access they need.
+3. Give the team the trusted Console address and the workspace name and slug.
+   Have a recipient sign in with their own account and confirm the workspace
+   in **Account → Open workspace**. If the workspace is absent, check the
+   membership in its **Manage members** view.
+4. Before telling the team it can run workloads, open **Execution setup** in
+   the new workspace's row. When the namespace is unassigned, give the
+   installation operator the ID from **Copy workspace ID** and follow the
+   [namespace assignment procedure](../setup/installation.md#add-an-execution-namespace-for-another-workspace).
+   Select **Recheck execution setup** after the configuration changes and
+   verify that the intended namespace appears.
 
 ## Add a Console member
 
@@ -72,7 +83,7 @@ and policy selection and select **Save access**. Delegation is limited to your
 effective grants and policy boundary. For a narrower authoring grant, see
 [grant Job authoring access](../accounts.md#grant-job-authoring-access).
 
-Before taking over a temporary grant, read **Assigned policies** and any policy
+Before managing a temporary grant, read **Assigned policies** and any policy
 boundary on the member's row. Select a named policy on the row to review its
 saved actions and resource scopes. Close the document to return to the same
 member. The document shows one policy. Ask the member to
@@ -196,18 +207,23 @@ displayed range. To record an access edit, select **Save access** in
 
 ## Issue an automation key
 
-Open **Administration → API keys** in the owning workspace. In **API connection
-details**, copy the API origin and workspace ID for the caller.
-Select **New API key**, name it for its caller and select the minimum required policies. Review
-the complete **Selected** list, which includes policies outside the current
-search results. Review any permission boundary and resource group under
-**Advanced access restrictions**. Browser access writes require password
-confirmation within the preceding 15 minutes. After **Create API key**, copy
-the one-time secret to its intended secret store, then select **Discard key**
-to close the reveal. Each successful creation clears the form for the next
-caller, including its policies, permission boundary and resource group.
-An API key with no grants can authenticate. Protected operations still
-require an applicable grant.
+You need `apikey:Create` for the target workspace and permission to delegate
+all selected grants. Listing existing keys requires `apikey:List`. Confirm
+your password within the preceding 15 minutes before creating the key.
+
+1. Open **Administration → API keys** in the owning workspace. In
+   **API connection details**, copy the API origin and workspace ID for the caller.
+2. Select **New API key**, name it for its caller and select the minimum
+   required policies. Review the complete **Selected** list, which includes
+   policies outside the current search results.
+3. Review any permission boundary and resource group under
+   **Advanced access restrictions**, then select **Create API key**.
+4. Copy the one-time secret to its intended secret store, then select
+   **Discard key** to close the reveal.
+
+Each successful creation clears the form for the next caller, including its
+policies, permission boundary and resource group. An API key with no grants
+can authenticate. Protected operations still require an applicable grant.
 
 Use a separate key for each caller so its identity and revocation are
 independent. For a planned replacement, create the new key with the required

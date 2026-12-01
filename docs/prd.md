@@ -43,11 +43,15 @@ Definition acceptance and asynchronous operator projection are separate states.
 
 ## Onboarding
 
-The [first-use guide](getting-started.md) guides a user through joining an existing installation and running an authorized job; authoring
-requires separate definition permissions. The [development guide](local-deployment.md)
-provisions a separate kind cluster, prepares PostgreSQL and credentials, builds
-the images and installs the chart. Existing clusters use Helm with an explicitly
-configured database and tenant namespace mapping.
+The [getting-started guide](getting-started.md) covers installing OrbitJob locally
+and running a container job. Users with workspace access can follow
+the [first-job tutorial](tutorials/first-job.md); authoring requires separate
+definition permissions. The [development guide](local-deployment.md)
+reuses the `orbitjob-dev` kind cluster for local development, prepares
+PostgreSQL and credentials, builds the images and installs the chart. Local
+tasks use separate namespaces and tenants within that cluster. Existing
+clusters use Helm with an explicitly configured database and tenant namespace
+mapping.
 Installation duration depends on the environment and image-build cache.
 
 ## Execution and ownership requirements
@@ -95,3 +99,15 @@ output to downstream tasks. Function invocation accepts no arbitrary payload.
 constraints, including installed fault qualification, schedule-adherence SLI derivation
 and retirement conditions for deduplication facts. Namespace provisioning
 remains an explicit installation operation.
+
+A planned onboarding improvement is to reduce the inputs needed to create a
+basic Shell job. A basic entry should accept the job's name and script, use a
+namespace already authorized for the workspace, and provide reusable presets
+for the runtime image, timeout, retry and resource settings within the existing
+execution policy. Advanced settings should remain available when an author
+needs to change those choices. The proposed flow must show the resolved
+settings before saving and retain the separate trigger step.
+
+The current implementation provides a per-field editor with runtime examples,
+task templates and saved Job reuse. The reduced-input flow is planned work,
+with no assigned release.

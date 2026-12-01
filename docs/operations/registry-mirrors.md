@@ -10,12 +10,25 @@ Use the [rendered image inventory](../setup/installation.md#verify-image-access)
 to select the upstream hosts that need routes on an installed cluster. The
 collector's upstream is independent of the OrbitJob component registry.
 
+## Before you begin
+
+- Use Bash and Python 3.10 or later from the selected source checkout. Profile
+  creation also needs write access to your configuration directory.
+- Obtain an HTTPS mirror that serves the required repository paths and digests.
+  Check its access policy and the node credentials before changing runtime routes.
+- For a development installation, prepare the local Docker, kind and Helm tools.
+  For self-managed nodes, obtain administration access to the active containerd
+  hosts directory. Coordinate changes with any tool that manages that directory.
+
 ## Create a profile
 
 From the source checkout, run this block in an interactive terminal. It asks for
 one upstream registry and its mirror. It saves the validated profile in the
 OrbitJob directory under the user's configuration directory and preserves an
 existing profile.
+
+After success, the terminal prints the saved profile path. Keep that file for
+the development or node procedure below.
 
 ```bash
 (
@@ -68,8 +81,7 @@ nodes.
 
 ## Start or verify a development installation
 
-Install Python 3.10 or later and satisfy the
-[local development prerequisites](../local-deployment.md#prerequisites).
+Check the [local development prerequisites](../local-deployment.md#prerequisites).
 Run the quickstart from the source checkout for a new disposable installation.
 For a retained installation, follow the [upgrade procedure](upgrading.md)
 before changing the chart or starting writers. To use a profile stored
@@ -94,6 +106,8 @@ After deleting the cluster, its corresponding mount directory can be removed.
 On a retained development cluster, its containerd must already read the
 supported registry configuration directory.
 
+### Remove development mirror routes
+
 Run this block to remove routes previously configured by OrbitJob from an
 existing development cluster.
 
@@ -107,7 +121,9 @@ existing development cluster.
 )
 ```
 
-For installed Console verification, create a dedicated cluster with a private
+### Verify an isolated installation
+
+For installed Console verification, use the fixed acceptance cluster with a private
 kubeconfig. The block stops if the kubeconfig already exists. Use the same
 terminal for the remaining verification steps.
 
@@ -163,7 +179,7 @@ by `ORBITJOB_REGISTRY_MIRRORS`.
 )
 ```
 
-### Check local images before an offline change
+## Check local images before an offline change
 
 Use this check when the change relies on images already in the nodes' local
 stores. Start with the reviewed candidate manifest and the intended cluster.
@@ -270,7 +286,7 @@ a pull after a cache miss, `Always` requires registry access, and `Never`
 requires a locally resolvable image. Review the rendered pull policy alongside
 each cache result.
 
-### Verify a pull from an eligible node
+## Verify a pull from an eligible node
 
 Use a canary node with the platform, runtime, registry routes and credentials
 that the installation will use. Enter the full approved repository reference
@@ -307,6 +323,8 @@ print("\n".join(matches))
 )
 ```
 
+## Roll out or restore node routes
+
 After validating the canary node, run the same apply command on the remaining
 selected nodes through the cluster's node management tooling. Use the same
 account for apply, status and rollback. If another tool owns the effective
@@ -328,7 +346,10 @@ command. The tool restores the saved file contents, owner, group and mode.
 )
 ```
 
-The Admin API resolves unpinned tags separately from node image pulls. If the
-upstream registry is unavailable to the Admin API, supply an approved
-digest-pinned image when saving a bounded workload. See
+The Admin API resolves image tags separately from node image pulls. A node
+mirror does not configure registry access for Admin. An approved digest-pinned
+image avoids tag resolution when saving a checked definition; the registry
+must still be approved. The current chart has no values for extending Admin's
+registry policy. Plan a maintained deployment customization if your registry
+requires one. See
 [workload resources](../reference/workload-resources.md) for the image contract.

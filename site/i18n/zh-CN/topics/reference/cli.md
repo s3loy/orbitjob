@@ -6,7 +6,7 @@
 
 对于安装包部署，请[从已验证的安装包中选择 CLI](setup/installation.md#use-the-packaged-cli)。`orbitjob version` 输出构建时记录的安装包版本、源码修订版本及源码状态。
 
-从源码构建时，请使用支持 Go 1.27.4 或更高版本的源码检出目录。以下命令将二进制文件安装到 Go 工作区的 `bin` 目录。
+从源码构建时，请安装 Go 1.27.4 或更高版本，并在仓库检出目录中运行命令。以下命令将二进制文件安装到 Go 工作区的 `bin` 目录。
 
 ```sh
 mkdir -p "$(go env GOPATH)/bin"
@@ -29,16 +29,16 @@ CLI 没有配置文件或全局标志前缀。
 |---|---|
 | API 基础 URL | 非空 `--api-url`，其次为去除首尾空白的 `ORBITJOB_API_URL`，再为去除首尾空白的 `ORBITJOB_API`，最后为 `http://localhost:8080` |
 | API key | 非空 `--api-key`，其次为 `ORBITJOB_API_KEY`；缺少凭据时 API 命令失败 |
-| doctor 密钥回退 | 查找标志和环境变量后，读取发布命名空间中的 `bootstrap-api-key` |
+| doctor 备用密钥 | 标志和环境变量均未提供密钥时，读取发行实例命名空间中的 `bootstrap-api-key` |
 
 URL 变量只包含基础 URL；`ORBITJOB_API_KEY` 包含密钥。使用环境变量或常规
-秘密管理机制，避免将密钥字面值写入共享 shell 历史。
+凭据管理机制，避免将密钥字面值写入共享 shell 历史。
 
 集群诊断默认使用当前 kubeconfig 上下文、命名空间 `orbitjob-system`、发行实例 `orbitjob` 和监控命名空间 `monitoring`。`status --context NAME` 为命令选择上下文并在整个检查过程中固定该上下文；省略该参数时，在启动时固定当前上下文。使用 `--namespace` 和 `--release` 选择发行实例，使用 `--monitoring-namespace` 选择监控安装实例。`status` 使用 kubeconfig 中的 Kubernetes 身份执行检查。`doctor` 使用当前上下文，并可读取安装引导凭据。仅在具有安装管理权限时运行该命令，或显式提供预定的专用密钥。
 
-`doctor` 的 Operator Lease 项以观测时钟核对已记录的续约时间和到期时间。交接班时，请使用[批处理交接检查](operations/monitoring.md#hand-off-an-installation-before-a-batch)分别记录集群证据和工作负载证据。
+`doctor` 的 Operator Lease 项根据观测时的时间核对已记录的续约时间和到期时间。交接班时，请使用[批处理交接检查](operations/monitoring.md#hand-off-an-installation-before-a-batch)分别记录集群证据和工作负载证据。
 
-对于源码开发使用的 kind 安装实例，打开交互式 Bash 终端并输入上下文和发行版命名空间。
+对于源码开发使用的 kind 安装实例，打开交互式 Bash 终端并输入上下文和发行实例命名空间。
 此命令仅在回环地址上转发 Admin Service。
 
 ```bash
@@ -55,9 +55,7 @@ URL 变量只包含基础 URL；`ORBITJOB_API_KEY` 包含密钥。使用环境�
 ) </dev/tty
 ```
 
-保持端口转发运行。在另一个终端中，按 [API 连接提示](tasks/call-api.md#before-you-begin)
-输入回环源地址 `http://localhost:18080`、实际租户 ID 和已签发的租户密钥。
-[本地部署](local-deployment.md)说明源码开发安装及其前提。
+保持端口转发运行。在另一个终端中，将 API 基础 URL 设为 `http://localhost:18080`，并通过 `ORBITJOB_API_KEY` 提供已签发的租户密钥。CLI 使用密钥绑定的租户，无需另外指定租户。[本地部署](local-deployment.md)说明源码开发安装及其前提。
 
 ## 命令
 
@@ -135,12 +133,12 @@ orbitjob jobs trigger -h
 - 报告凭据来源，不输出凭据。
 - 要求 `GET /api/v1/tenants` 返回 200。专用工作负载密钥缺少租户列表权限时，
   可能在其他任务正常的同时无法通过该检查。
-- 检查 `orbitjob-operator-singleton` 是否有持有者，不评估续约时间或执行进度。
+- 检查 `orbitjob-operator-singleton` 是否有持有者、续约时间戳和正数租期。信息缺失、租约过期或续约时间晚于观测时间都会使检查失败。有效的 Lease 不能证明执行有进展。
 - 以当前 kubeconfig 身份，对 JobRun 以及已安装时的 Workflow 资源执行
   `kubectl auth can-i`。`--namespaces` 选择工作负载命名空间；否则读取已部署
   Operator 的命名空间映射。该操作不测试工作负载 ServiceAccount 的权限。
 
-通过诊断仅描述可见配置和访问情况，不执行工作负载、不验证故障恢复，也不构成
+诊断通过仅说明可见配置和访问情况符合检查要求，不执行工作负载、不验证故障恢复，也不构成
 安装验收。
 
 ## 退出码与范围
@@ -156,7 +154,6 @@ API 错误保留服务端的错误代码和消息。客户端从错误输出中�
 请求头。连接被拒绝错误包含端口转发提示。仅有警告不会使 `status` 或 `doctor`
 失败。
 
-CLI 不提供持续观察、日志跟随、shell 补全、守护进程、直接 SQL，也不提供触发和
-取消之外的修改操作。[日志](tasks/read-logs.md)、[编写](tasks/manage-jobs.md)、
+CLI 不提供持续观察、日志跟随、shell 补全、守护进程或直接 SQL。工作负载写操作仅限触发和取消；账户设置和恢复使用上文的安装管理命令。[日志](tasks/read-logs.md)、[编写](tasks/manage-jobs.md)、
 [Function 与 Workflow](tasks/functions-and-workflows.md)以及访问管理使用 API
 或 Console。

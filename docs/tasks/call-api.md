@@ -7,8 +7,17 @@ A second trigger with a new request key can start a second run.
 
 ## Before you begin
 
-Obtain the installation's trusted API base URL, the target workspace's tenant
-ID and a dedicated API key with the required action and resource grants. Use
+Before opening a terminal, obtain:
+
+- The installation's trusted API origin and the target workspace's tenant ID.
+- A dedicated API key with the actions for your task. Reading a Run needs
+  `instance:Get`; the complete trigger flow needs `job:List`, `job:Get`,
+  `job:Trigger`, `instance:List` and `instance:Get`. Job and instance routes
+  require credentials without a resource-group restriction.
+- An interactive Bash terminal, `curl` 7.87.0 or later, `uuidgen` and `jq`.
+
+Ask a workspace administrator to [issue an automation key](manage-access.md#issue-an-automation-key)
+if you do not have one. Use
 **Administration → API keys → API connection details** to copy the origin and
 workspace ID for an issued key. For a tenant key, you can also
 read its `tenant_id` from `GET /api/v1/identity`. Platform keys must explicitly
@@ -53,17 +62,6 @@ Preserve numeric IDs with lossless JSON parsing and follow each collection's
 pagination contract. See [HTTP client conventions](../reference/http-conventions.md)
 for exact int64 values, identifier types, time windows and trace diagnostics.
 
-## Read the current budget of one objective
-
-Obtain the objective's numeric ID from its **SLOs** address, the API origin
-and the workspace ID. Issue a key with `slo:GetBudget` for that objective.
-Request `GET /api/v1/slos/{id}/budget` with the key and the owning tenant.
-Record the returned `status`, `window_start` and `window_end`. An
-`unevaluated` budget has no evaluation for that window.
-
-Reading the objective configuration, listing objectives and reading budget
-history require separate grants.
-
 ## Read a Run by ID
 
 For read-only automation, obtain the Console Run link and workspace tenant ID
@@ -93,6 +91,10 @@ bounded wait. Keep the Run ID when passing the result to another caller.
 Only `Succeeded`, `Failed` and `Canceled` establish terminal Run outcomes.
 
 ## Read available jobs
+
+Use a key with `job:List` in the target workspace. The list returns up to
+20 active projected revisions in this example. Follow the collection's
+pagination contract when the intended Job is on a later page.
 
 ```bash
 curl --silent --show-error --fail-with-body \
@@ -151,7 +153,8 @@ using this block again. It sends the original request key. A human session
 and an API key identify different authenticated principals.
 
 If the original revision is inactive or paused, use the read-only recovery
-request. Keep the original revision and key when looking for the earlier run.
+request. Keep the original revision and request key when looking for the
+earlier run.
 
 ```bash
 (
@@ -216,6 +219,39 @@ scoped to the tenant, source UID and selected revision ID. Changing the
 revision or key can request another run. Reconciliation relies on retained
 identity records.
 
+## Observe the request
+
+While connected to the same workspace, run this block from the directory
+containing the saved request and receipt. It looks up the exact pair of
+`source_uid` and `occurrence_key`. This requires independent `instance:List` access.
+
+```bash
+(
+  set -e
+  request_file=orbitjob-trigger-request.json
+  jq -e --arg url "${ORBITJOB_API_URL:?}" --arg tenant "${ORBITJOB_TENANT_ID:?}" \
+    '.api_url == $url and .tenant_id == $tenant' "$request_file" >/dev/null || exit 1
+  SOURCE_UID=$(jq -er '.source_uid | strings | select(length > 0)' "$request_file") || exit 1
+  OCCURRENCE_KEY=$(jq -er '.occurrence_key | strings | select(length > 0)' orbitjob-trigger-receipt.json) || exit 1
+  api=(curl --silent --show-error --fail-with-body \
+    -H "Authorization: Bearer ${ORBITJOB_API_KEY:?Connect to the API first}" \
+    --url-query "tenant_id=${ORBITJOB_TENANT_ID:?Select the workspace first}")
+  "${api[@]}" --url-query "source_uid=$SOURCE_UID" --url-query "occurrence_key=$OCCURRENCE_KEY" \
+    "$ORBITJOB_API_URL/api/v1/instances"
+)
+```
+
+If the list is empty, wait a few seconds and repeat the lookup. Under Forbid
+concurrency, the Operator can hold this request behind an earlier execution
+before writing its ledger row. Set a time limit for polling and keep the
+receipt if no match appears. When a match appears, use its exact ledger `id`
+to [read the Run and Attempts](#read-a-run-by-id).
+
+Use `POST /api/v1/instances/{id}/cancel` with `instance:Cancel` to request a
+stop, then continue observing. Read or download archives with the independent
+`instance:ReadLogs` action. See [cancellation](cancel-a-run.md) and
+[logs](read-logs.md).
+
 ## Recover a trigger without its receipt
 
 Keep `orbitjob-trigger-request.json` and use the original workspace and
@@ -269,38 +305,16 @@ endpoint, or the read remains unconfirmed, follow the
 [uncertain trigger procedure](trigger-and-observe.md#recover-an-uncertain-trigger)
 with the original identity before requesting additional work.
 
-## Observe the request
+## Read the current budget of one objective
 
-While connected to the same workspace, run this block from the directory
-containing the saved request and receipt. It looks up the exact pair of
-`source_uid` and `occurrence_key`. This requires independent `instance:List` access.
+Obtain the objective's numeric ID from its **SLOs** address, the API origin
+and the workspace ID. Obtain a key with `slo:GetBudget` for that objective.
+Request `GET /api/v1/slos/{id}/budget` with the key and the owning tenant.
+Record the returned `status`, `window_start` and `window_end`. An
+`unevaluated` budget has no evaluation for that window.
 
-```bash
-(
-  set -e
-  request_file=orbitjob-trigger-request.json
-  jq -e --arg url "${ORBITJOB_API_URL:?}" --arg tenant "${ORBITJOB_TENANT_ID:?}" \
-    '.api_url == $url and .tenant_id == $tenant' "$request_file" >/dev/null || exit 1
-  SOURCE_UID=$(jq -er '.source_uid | strings | select(length > 0)' "$request_file") || exit 1
-  OCCURRENCE_KEY=$(jq -er '.occurrence_key | strings | select(length > 0)' orbitjob-trigger-receipt.json) || exit 1
-  api=(curl --silent --show-error --fail-with-body \
-    -H "Authorization: Bearer ${ORBITJOB_API_KEY:?Connect to the API first}" \
-    --url-query "tenant_id=${ORBITJOB_TENANT_ID:?Select the workspace first}")
-  "${api[@]}" --url-query "source_uid=$SOURCE_UID" --url-query "occurrence_key=$OCCURRENCE_KEY" \
-    "$ORBITJOB_API_URL/api/v1/instances"
-)
-```
-
-If the list is empty, wait a few seconds and repeat the lookup. Under Forbid
-concurrency, the Operator can hold this request behind an earlier execution
-before writing its ledger row. Set a time limit for polling and keep the
-receipt if no match appears. When a match appears, use its exact ledger `id`
-to [read the Run and Attempts](#read-a-run-by-id).
-
-Use `POST /api/v1/instances/{id}/cancel` with `instance:Cancel` to request a
-stop, then continue observing. Read or download archives with the independent
-`instance:ReadLogs` action. See [cancellation](cancel-a-run.md) and
-[logs](read-logs.md).
+Reading the objective configuration, listing objectives and reading budget
+history require separate grants.
 
 ## Handle failures
 

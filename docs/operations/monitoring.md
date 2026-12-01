@@ -10,6 +10,11 @@ then check the Run and its Attempts for the workload outcome.
 
 ## Before you begin
 
+Start with a running OrbitJob installation and the selected source checkout.
+On the management workstation, install Bash, GNU make, Helm 4, kubectl,
+Python 3 and curl. The local walkthrough also uses free loopback ports 9090
+and 3000 for Prometheus and Grafana.
+
 Obtain permission to install monitoring CRDs and cluster readers, a persistent
 StorageClass, sufficient cluster capacity and kubectl access to the intended
 context. The helper installs `kube-prometheus-stack` in `monitoring`, with a
@@ -25,6 +30,9 @@ Restrict this profile to a trusted local environment; set the installation's
 normal access policy before exposing a shared monitoring service.
 
 ## Install the local stack
+
+Install the stack, add the local database exporter if needed, then open the two
+loopback forwards. Continue to the checks only when those services respond.
 
 From the repository root, paste the block into an interactive Bash terminal.
 Select the intended local context and review the listed nodes before confirming.
@@ -96,7 +104,8 @@ kubectl --context "${MONITORING_CONTEXT:?Set the verified monitoring context}" \
 
 Open Prometheus at `http://localhost:9090` and Grafana at
 `http://localhost:3000`. Keep them bound to loopback unless the installation's
-access controls permit broader exposure.
+access controls permit broader exposure. Leave both terminals running while
+checking the stack; stop each forward with Ctrl+C when finished.
 
 ## Check targets, rules and dashboard
 
@@ -164,7 +173,7 @@ not provide that API.
 
 ## Read execution and storage signals
 
-Use low-level health with execution facts:
+Read component health signals alongside execution facts:
 
 | Signal | Interpretation and next check |
 |---|---|

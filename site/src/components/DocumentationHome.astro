@@ -7,15 +7,15 @@ const { base, prefix, zh, t } = uiLocale(Astro.url.pathname);
 const sourceRef = documentationSourceRef();
 const link = (route: string) => `${prefix}/docs/${route}/`;
 const starts = [
-  { title: t('Run your first job', '运行第一个作业'), href: 'getting-started', text: t('Join your team\'s workspace and use the Console to run a job and check its result.', '加入团队工作区，在 Console 中启动作业并查看结果。') },
-  { title: t('Install OrbitJob', '安装 OrbitJob'), href: 'setup/prerequisites', text: t('Check the cluster and database requirements, then install OrbitJob and set up access.', '先确认集群和数据库符合要求，再安装组件并为团队开通访问。') },
+  { title: t('Install OrbitJob', '安装 OrbitJob'), href: 'getting-started', text: t('Build from source, install locally with kind, and run a container job from the Console.', '从源码构建，在 kind 中完成本地安装，再通过 Console 运行容器作业。') },
+  { title: t('Run your first job', '运行第一个作业'), href: 'tutorials/first-job', text: t('With access to an installed workspace, use the Console to run a job and inspect its result.', '已有工作区访问权限时，在 Console 中运行作业并查看结果。') },
   { title: t('Find a run after triggering', '触发后查找运行记录'), href: 'tasks/trigger-and-observe', text: t('Find a run by its occurrence key and see where to look if it has not appeared.', '用触发回执中的标识查找运行记录。记录迟迟不出现时，查看排查步骤。') },
   { title: t('Run jobs in a workflow', '在 Workflow 中运行多个作业'), href: 'tasks/functions-and-workflows', fragment: '#create-and-run-a-workflow', text: t('Set the dependencies between jobs and check the result of each workflow step.', '设置作业之间的依赖关系，触发后查看每一步的结果。') },
 ];
 ---
 <StarlightPage frontmatter={{ title: t('OrbitJob documentation', 'OrbitJob 文档'), description: t('Install, use and operate OrbitJob on Kubernetes.', '在 Kubernetes 上安装、使用和运维 OrbitJob。'), tableOfContents: false, prev: false, next: false }}>
   <div class="documentation-home">
-    <p class="docs-lead">{t('OrbitJob runs containers on Kubernetes on a schedule or on demand. Use the Console, API or CLI to request a run and check its status. The execution history identifies the revision and attempts for each run.', 'OrbitJob 在 Kubernetes 上按计划或按需运行容器。使用 Console、API 或 CLI 启动作业并查询状态。运行历史会显示该次执行使用的定义修订版本，以及每次尝试的结果。')}</p>
+    <p class="docs-lead">{t('OrbitJob runs containers on Kubernetes on a schedule or on demand. Use the Console, API or CLI to request a run and check its status. The execution history identifies the revision and attempts for each run.', 'OrbitJob 在 Kubernetes 上按计划或按需运行容器。使用 Console、API 或 CLI 请求执行并查询状态。运行历史会显示该次执行使用的定义修订版本，以及每次尝试的结果。')}</p>
     <aside class="version-notice" aria-label={t('Documentation version', '文档版本')}>
       <strong>{t('Current source', '当前源码')}</strong>
       <p>{t('These guides apply to the current development version.', '文档适用于当前开发版本。')}

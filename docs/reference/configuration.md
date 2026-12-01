@@ -10,7 +10,7 @@ credential used by its clients.
 
 Use [values.yaml](../../charts/orbitjob/values.yaml) together with
 [values.schema.json](../../charts/orbitjob/values.schema.json). The schema checks
-shape and conditional requirements; templates add deployment constraints.
+structure and conditional requirements; templates add deployment constraints.
 
 | Area | Configuration and prerequisite |
 | --- | --- |
@@ -73,12 +73,15 @@ the role and DSN selection rules above.
 | `CONSOLE_RECOVERY_CONTACT` | Optional public HTTPS support page or single `mailto:` address on the signed-out password recovery screen. Helm sets it from `adminapi.console.recoveryContact`. |
 | `OPERATOR_NAMESPACE_TENANTS` | Explicit namespace/tenant mapping used by the Operator and additional Admin routes. |
 | `LOG_ARCHIVE_URL` | Internal archive endpoint. The Admin reader uses the mounted reader certificate, key and CA. |
+| `IMAGE_APPROVED_REGISTRIES` | Comma-separated additional OCI registry hosts, optionally including a port. The Admin image resolver already permits Docker Hub and GHCR. Entries use a host, not a URL or repository path; tag resolution uses HTTPS and permits public addresses only. |
+| `IMAGE_PRIVATE_REGISTRIES` | Comma-separated OCI registry hosts whose resolved private or shared-network addresses the Admin image resolver may contact. These hosts are also approved for resolution. Loopback, link-local and other non-global-unicast addresses remain blocked. This is an installation setting, not a field accepted from API callers. |
 
 ### HTTP rate limits
 
 The chart sets the environment variables from `adminapi.rateLimits`. The process
 uses its fallback when the variable is empty or invalid, including values below
-one. Each value sets both refill rate in requests per second and burst capacity.
+one. Each value sets both the refill rate in requests per second and the burst
+capacity.
 
 | Request bucket | Helm value | Environment variable | Helm default | Process fallback |
 | --- | --- | --- | --- | --- |
@@ -104,8 +107,8 @@ The archive stores data under `LOG_DIRECTORY` (default `/data`). Its byte limits
 use `LOG_TOTAL_BYTES`, `LOG_RUN_BYTES`, `LOG_HEAD_BYTES`, `LOG_WORKFLOW_BYTES`,
 `LOG_TENANT_BYTES`, `LOG_DECLARED_BYTES` and `LOG_RESERVE_BYTES`. Use the
 [archive capacity reference](../execution-logs.md) before changing them; lowering
-a configured budget cannot create filesystem space or safely discard protected
-evidence.
+a configured budget does not free filesystem space or permit safe deletion of
+protected evidence.
 
 ## CLI connection settings
 

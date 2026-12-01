@@ -117,8 +117,8 @@ appended. Malformed JSON or structural overflow returns 400/413 without an
 accepted output prefix. Verification can register source metadata independently
 of output acceptance.
 
-A persistence failure can occur after earlier output groups commit. A 503
-therefore requires replay of the original source records. Persisted per-record
+A persistence failure can occur after earlier output groups have been committed.
+A 503 therefore requires replay of the original source records. Persisted per-record
 source fingerprints deduplicate complete or regrouped replay; collector-generated
 request IDs are not the replay authority. Replay metadata itself remains
 bounded; exhaustion refuses new output and retains a loss marker where possible.
@@ -273,15 +273,15 @@ At the PostgreSQL physical metadata guard, existing archives can update state
 and accept cleanup while new registration is refused. Reclaim eligible rows,
 then have the database owner reclaim relation bloat in a maintenance window
 with `VACUUM FULL execution_log_archives` and `ANALYZE execution_log_archives`
-before expecting admission to resume. `VACUUM FULL` requires an exclusive lock
-and appropriate temporary storage; schedule it as database maintenance.
+before admission can be expected to resume. `VACUUM FULL` requires an exclusive
+lock and appropriate temporary storage; schedule it as database maintenance.
 
 Back up PostgreSQL, the archive volume and installation configuration as one
 recoverable installation. Verify restored directory identity, permissions and
 files together in an isolated environment. A database-only restore does not
 restore output; an archive-only restore does not restore authorized lookup.
 
-Application rollback must preserve archive files, additive schema and retention
+Application rollback must preserve archive files, schema additions and retention
 limits. Stopping collection does not authorize deletion of protected archives
 or unbounded queueing. Unavailable output has no reconstruction guarantee.
 [Verification](verification.md) records the scope of filesystem, retention,

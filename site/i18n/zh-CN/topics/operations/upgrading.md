@@ -13,6 +13,16 @@
 - 协调的[备份与恢复计划](backup-and-recovery.md)，包含 PostgreSQL、归档、采集器、Secret 和迁移输入通道。
 - 明确的维护窗口、测试工作负载和恢复决策点。
 
+按五个阶段完成升级：
+
+1. 确认已安装的发行，在工作负载继续运行时准备候选配置。
+2. 保存实时配置，阻止新提交，再排空已接受的工作。
+3. 停止旧写入方，完成并验证协调备份。
+4. 应用已审查的 CRD，使用候选配置执行升级。
+5. 检查历史、账户访问和日志，完成一次受控执行，再恢复本次维护所作的暂停。
+
+页末的证书续期和卸载是独立任务。某个阶段无法完成时，转到升级失败后的恢复章节。
+
 修改需要保留的安装前，先在隔离环境验证候选版本。阅读[数据库兼容性](../database-setup.md#migration-execution-and-compatibility)和适用的[已知限制](../known-issues.md)。[验证记录](../verification.md)记录了一次 Linux arm64 升级，起点是已发布的五个 v0.2.1 镜像，演练包括隔离恢复旧数据库，以及在候选版本上执行工作负载。请按实际要升级的版本、架构、数据库历史和存储配置进行验证。
 
 输入已有安装环境的上下文、命名空间及 Helm 发行名称。确认 `helm status` 标识目标发行。从候选配置准备至验证（包括备份步骤），使用同一 Bash 会话。[记录已部署的镜像身份](troubleshooting.md#record-deployed-image-identities)，并与保留的构建产物及备份记录一起用于升级交接。
@@ -218,7 +228,7 @@ else
 fi
 ```
 
-检查渲染出的每个镜像的仓库及完整仓库路径、标签和摘要。采集器使用其独立的 `logs.collectorImage` 配置。进入维护窗口前，确认实际节点能够取得通过镜像仓库镜像提供的候选摘要，且所选拉取策略适用于这些节点。离线升级时，设置 `RENDERED_MANIFEST="$CANDIDATE_MANIFEST"`，使用[逐节点本地镜像检查](registry-mirrors.md#check-local-images-before-an-offline-change)，确认所有符合条件的调度位置。将渲染出的 Console 源、命名空间 RBAC、PVC 行为、Admission 配置及网络规则与已安装配置比较。Chart 的 pre-upgrade Hook 在更新 Deployment 前执行迁移，不会停止旧进程。即使 Helm 回滚成功，也不能撤销已提交的迁移或外部工作负载影响。
+检查渲染出的每个镜像的仓库及完整仓库路径、标签和摘要。采集器使用其独立的 `logs.collectorImage` 配置。进入维护窗口前，确认实际节点能够取得通过镜像站提供的候选镜像摘要，且所选拉取策略适用于这些节点。离线升级时，设置 `RENDERED_MANIFEST="$CANDIDATE_MANIFEST"`，使用[逐节点本地镜像检查](registry-mirrors.md#check-local-images-before-an-offline-change)，确认所有符合条件的调度位置。将渲染出的 Console 源、命名空间 RBAC、PVC 行为、Admission 配置及网络规则与已安装配置比较。Chart 的 pre-upgrade Hook 在更新 Deployment 前执行迁移，不会停止旧进程。即使 Helm 回滚成功，也不能撤销已提交的迁移或外部工作负载影响。
 
 审查维护写入如何通过候选版本的准入策略。`admission.nativeWriters` 默认为 `[]`；此前使用 `kubectl` 的主体在升级后可能无法恢复工作负载 CR。资源受支持时，使用获授权的已检查定义 API；否则，应在停机前审查并配置实际原生写入方身份。不要为了使恢复通过而将 `kubernetes-admin` 广泛加入原生写入方允许范围。兼容旧版 v0 执行配置，不代表已检查 v1 定义 API 能够替代所有历史资源。
 
@@ -452,7 +462,7 @@ verify_upgrade_target
 1. 保存每个 ScheduledJob 和 WorkflowJob 的原始 `spec`、UID、`resourceVersion`、generation 和 `spec.suspend` 值。核对 UID，以保存的 Kubernetes `resourceVersion` 为写入前提，仅设置 `spec.suspend: true`。保留原本已挂起的 CR。记录已确认的对象，并核对其 `status.observedGeneration` 和实际投影定义，之后才能认定挂起已生效。
 2. 保存 Function 身份和状态。v0.2.1 为 Function 提供读取和调用接口，没有暂停或恢复写入 API。继续阻止调用方；不要直接在 PostgreSQL 中修改 Function 状态。
 3. 使用 `GET /api/v1/checks/<id>` 读取每个 Check，仅对活动定义使用 `POST /api/v1/checks/<id>/pause` 和 `{"version":N}`，其中 `N >= 1` 为当前定义版本。此操作需要 `check:Get` 和 `check:Pause`。保存租户、ID、`created_at`、原始状态和版本，以及成功响应中的新版本。原本已暂停的 Check 继续保持暂停。收到 409 或写入超时后需要审查；超时后状态相等不能证明存在已确认的维护写入。
-4. 将所有已接受收据与运行台账、JobRun CR 和物理 Kubernetes Job、Pod 关联核对。分页读取 `GET /api/v1/instances`，再读取每个运行的 `GET /api/v1/instances/<run_id>` 和 `GET /api/v1/instances/<run_id>/attempts`。这些读取需要 `instance:List` 和 `instance:Get`；`POST /api/v1/instances/<run_id>/cancel` 需要 `instance:Cancel`。Function 专属运行历史只包含终态运行，因此历史为空不能证明已排空。使用 v0.2.1 支持的筛选条件；不要向其实例 API 发送较新版本的 `ExecutionUnknown` 阶段。
+4. 将所有已接受请求的回执与执行台账、JobRun CR 和物理 Kubernetes Job、Pod 关联核对。分页读取 `GET /api/v1/instances`，再读取每个运行的 `GET /api/v1/instances/<run_id>` 和 `GET /api/v1/instances/<run_id>/attempts`。这些读取需要 `instance:List` 和 `instance:Get`；`POST /api/v1/instances/<run_id>/cancel` 需要 `instance:Cancel`。Function 专属运行历史只包含终态运行，因此历史为空不能证明已排空。使用 v0.2.1 支持的筛选条件；不要向其实例 API 发送较新版本的 `ExecutionUnknown` 阶段。
 5. 单独分页检查 Workflow 运行，使用 `GET /api/v1/workflows/<id>/runs` 和 `GET /api/v1/workflows/<id>/runs/<run_id>`，并核对每个运行的步骤。这些读取需要 `workflow:List` 和 `workflow:Get`。v0.2.1 的取消端点 `POST /api/v1/workflows/<id>/runs/<run_id>/cancel` 需要 `workflow:Trigger`。保持旧 Operator 可用，直到现有 Workflow 运行达到已确认终态或取消完成：其 walker 推进已有运行时不会检查任务 Job 的 `spec.suspend`。
 
 如果无法单独隔离经 Admin API 提交的客户端，在完成上述 API 操作后，保存 Admin API 规格和副本数，再停止其入口。原生 CR 提交者必须另行阻止；无法做到时，应停止升级。保持 Operator 运行以完成排空。Admin API 停止后，通过只读数据库、CR 和物理工作负载检查重新核对并持续维护完整的运行与 Workflow 清单；后续观测不得依赖已停止的 HTTP 接口。
@@ -507,7 +517,7 @@ v0.2.1 暴露 Workflow 的 `schedule` 和 `suspend` 字段，但没有 Workflow 
 )
 ```
 
-恢复服务时，使用维护前记录的实际副本数。停止写入后，重新核对 Run 台账、实际运行的工作负载和已记录的定义保存结果。如果存在迟到或未解决的工作，保持提交暂停，迁移前先查明原因。
+恢复服务时，使用维护前记录的实际副本数。停止写入后，重新核对执行台账、实际运行的工作负载和已记录的定义保存结果。如果存在迟到或未解决的工作，保持提交暂停，迁移前先查明原因。
 
 已安装发行版包含日志采集器时，应保持归档可用，直到采集器发送完待处理数据。
 检查偏移量、排队数据块和最后几次执行的归档输出。仅凭就绪状态无法确认队列为空。
@@ -602,11 +612,11 @@ verify_upgrade_target &&
 
 使用 `executionPolicyVersion: 1` 的 Workflow 要求每个引用 Job 的活动修订具有完整解析的执行策略版本 1 设置和不可变镜像摘要。保留的执行策略版本 0 Job 不会自动满足该要求。通过 [Job 编写流程](../tasks/manage-jobs.md)审查并发布符合要求的 Job，再从这类 Workflow 引用它们。
 
-引用 Job 尚未就绪时，API 仍可能接受已投影 Workflow 的触发请求。其 WorkflowRun 可能以 `workflow_reference_not_ready` 保持 `Pending`，此时尚无运行台账或步骤。保留已接受的 WorkflowRun 收据，检查其条件和引用的 Job 版本；触发已接受本身不能证明父运行已获准入。
+引用 Job 尚未就绪时，API 仍可能接受已投影 Workflow 的触发请求。其 WorkflowRun 可能以 `workflow_reference_not_ready` 保持 `Pending`，此时尚无执行台账记录或步骤。保留已接受的 WorkflowRun 收据，检查其条件和引用的 Job 版本；触发已接受本身不能证明父运行已获准入。
 
-### Admin API 推出变更后验证 Console
+### Admin API 更新后验证 Console
 
-等待 Admin API Deployment 完成推出变更。如果新旧副本在推出期间同时处理请求，一个副本返回的文档可能引用另一个副本没有的模块。
+等待 Admin API Deployment 完成更新。如果新旧副本在更新期间同时处理请求，一个副本返回的文档可能引用另一个副本没有的模块。
 
 ```bash
 kubectl --context "${KUBE_CONTEXT:?Select the installation context first}" \
@@ -636,7 +646,7 @@ state**。重新加载会保留已有标签页存储，但清除内存中的 Act
 
 只有来源 UID、控制版本和两个暂停值仍与最后一次已确认维护写入一致，才能恢复来源控制暂停状态。使用验证后的 CAS 版本和两个原始暂停值执行恢复。身份或版本变化、并发编辑或响应不明确时，需要审查。原本已暂停的来源应恢复为原始暂停状态。不要将旧版 CR 或 Check 暂停记录当作候选版本控制写入收据。
 
-通过已审查的已检查定义 API 或原生写入方，单独恢复旧版 CR。将维护记录、当前 UID、`resourceVersion` 和相关 `spec` 与已确认挂起记录核对；计入已审查的候选版本投影变更，发现并发或无法解释的编辑时停止恢复。以当前已验证的 Kubernetes `resourceVersion` 为前提，仅恢复原始 `spec.suspend` 值。保留原本的挂起状态。对于 v0.2.1 未执行的 Workflow 调度，在解除挂起前完成明确的调度审查。
+按审查结果，通过定义检查与保存 API 或获准的 Kubernetes 写入方式，单独恢复旧版 CR。将维护记录、当前 UID、`resourceVersion` 和相关 `spec` 与已确认挂起记录核对；计入已审查的候选版本投影变更，发现并发或无法解释的编辑时停止恢复。以当前已验证的 Kubernetes `resourceVersion` 为前提，仅恢复原始 `spec.suspend` 值。保留原本的挂起状态。对于 v0.2.1 未执行的 Workflow 调度，在解除挂起前完成明确的调度审查。
 
 Check 定义应单独恢复，且仅当本次维护将其从活动改为暂停时才可恢复。确认租户、ID、创建时间、状态，以及完全一致的已确认定义版本，然后使用该版本和 `check:Resume` 调用 `POST /api/v1/checks/<id>/resume`。游标时间戳或旧审计操作者不能证明暂停由本次维护产生。
 

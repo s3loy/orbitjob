@@ -1,8 +1,7 @@
 # The orbitjob CLI
 
-`orbitjob` lets you list jobs, trigger a revision, follow up on a Run and
-inspect Checks through the Admin API. Installation diagnostics also use
-`kubectl`. Neither path requires database credentials. Use the Console or
+`orbitjob` lets you list jobs, trigger a revision, view Run progress and inspect
+Checks through the Admin API. Installation diagnostics also use `kubectl`. Neither path requires database credentials. Use the Console or
 Admin API to edit definitions and manage access.
 
 ## Install
@@ -11,8 +10,8 @@ For a packaged installation, [choose the CLI from its verified package](setup/in
 `orbitjob version` prints the package version, source revision and source
 state recorded by the builder.
 
-For a source build, use a checkout with Go 1.27.4 or later. The following
-commands install the binary in the Go workspace's `bin` directory.
+For a source build, use Go 1.27.4 or later from a repository checkout. The
+following commands install the binary in the Go workspace's `bin` directory.
 
 ```sh
 mkdir -p "$(go env GOPATH)/bin"
@@ -77,11 +76,11 @@ Service on loopback.
 ) </dev/tty
 ```
 
-Keep the port-forward running. In another shell, use the
-[API connection prompts](tasks/call-api.md#before-you-begin) to enter the
-loopback origin `http://localhost:18080`, actual tenant ID and issued tenant
-key. [Local deployment](local-deployment.md) describes the source-development
-installation and its prerequisites.
+Keep the port-forward running. In another shell, set the API base URL to
+`http://localhost:18080` and supply the issued tenant-bound key through
+`ORBITJOB_API_KEY`. The CLI uses the key's tenant; you do not need a separate
+tenant selector. [Local deployment](local-deployment.md) describes the
+source-development installation and its prerequisites.
 
 ## Commands
 
@@ -189,8 +188,9 @@ valid current installation.
 - Reports the credential source, without printing the credential.
 - Requires `GET /api/v1/tenants` to return 200. A dedicated workload key can
   fail this check if it lacks tenant-list permission while other tasks work.
-- Checks that `orbitjob-operator-singleton` has a holder. It does not assess
-  renewal age or execution progress.
+- Checks that `orbitjob-operator-singleton` has a holder, a renewal timestamp
+  and a positive lease duration. Missing, expired or future-dated renewal
+  evidence fails the check. A valid Lease does not establish execution progress.
 - Runs `kubectl auth can-i` as the current kubeconfig identity for JobRun and,
   when installed, Workflow resources. `--namespaces` selects workload namespaces;
   otherwise it reads the deployed Operator's namespace mapping. This does not
@@ -212,7 +212,8 @@ API errors retain the server's error code/message. The client omits its
 Authorization header from error output. A connection-refused error includes a
 port-forward hint. Warnings alone do not fail `status` or `doctor`.
 
-The CLI provides no watching, log tailing, shell completion, daemon, direct
-SQL or mutations beyond trigger and cancel. Use the API or Console for
+The CLI provides no watching, log tailing, shell completion, daemon or direct
+SQL. Workload writes are limited to trigger and cancel; account setup and
+recovery use the installation commands described above. Use the API or Console for
 [logs](tasks/read-logs.md), [authoring](tasks/manage-jobs.md),
 [Functions and Workflows](tasks/functions-and-workflows.md) and access management.

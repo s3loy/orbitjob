@@ -23,6 +23,16 @@ reconciliation plan. The project does not establish an RPO or RTO for this
 procedure. A readable archive listing or a successful snapshot request is not
 a tested restoration.
 
+Back up the installation in this order:
+
+1. Record the source installation, live configuration and storage locations.
+2. Block submissions, drain accepted work and stop the writers.
+3. Save workload declarations and execution evidence, then copy PostgreSQL,
+   archive contents and each collector's stopped state.
+4. Verify the copies, record checksums and retain the complete backup outside
+   the source cluster and node storage.
+5. Restore into isolation and check the recovered data before switching service.
+
 Run the backup commands in the same Bash session. If you started from the
 upgrade guide, keep that session so the backup uses the selected release.
 For a standalone backup, start a new Bash session and enter the existing
@@ -145,9 +155,10 @@ Copy the private generated database state and runtime environment from the
 administrator's protected storage.
 
 The configuration export contains plaintext or base64-encoded secrets; base64
-is not encryption. Keep reports and ordinary source control separate. Do not
-blindly apply this export to another cluster: it contains server-assigned
-fields, stored credentials and resource identities that require review.
+is not encryption. Store the export separately from reports and ordinary source
+control. Do not blindly apply this export to another cluster: it contains
+server-assigned fields, stored credentials and resource identities that require
+review.
 
 ### Record archive and collector storage for the backup
 

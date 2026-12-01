@@ -16,7 +16,15 @@ KUBE_CONTEXT=$(kubectl config current-context) &&
   printf 'Kubernetes context: %s\n' "$KUBE_CONTEXT"
 ```
 
-从以下两种方式中选择一种，准备安装制品。
+按以下顺序完成安装：
+
+1. 从下文选择一种制品获取方式：经过验证的发行包，或源码构建。
+2. 准备发行命名空间和执行命名空间，再配置数据库。
+3. 选择 Console 访问方式，审查网络和存储配置。
+4. 渲染 Chart，验证镜像访问，再安装发行。
+5. 验证钩子、数据库访问、登录和一次完整的工作负载执行。
+
+容量和 GPU 检查用于评估具体的工作负载环境；安装计划需要这些检查时再执行。后文的管理工作站和工作区章节适用于已有安装的交接或扩展。
 
 ## 使用已发布的 Chart 包
 
@@ -105,7 +113,9 @@ fi
 
 ### 使用发行包中的 CLI
 
-解包前验证归档，再检查解包目录中的 `SHA256SUMS`。两项检查都应遵循附带的 README。将 `RELEASE` 与交付记录中的版本及源码修订版本核对。选择与运行 CLI 的机器匹配的可执行文件。发行包已经提供该文件，当前机器不需要 Go 工具链或检出的源码。
+安装不强制使用 CLI。需要从另一台工作站检查已有发行时，可以使用它。执行本小节时，另开一个 Bash 终端；保留安装终端及其变量，以便继续后续安装步骤。
+
+解包前验证归档，再检查解包目录中的 `SHA256SUMS`。两项检查都应遵循附带的 README。将 `RELEASE` 与交付记录中的版本及源码修订版本核对。选择与运行 CLI 的机器匹配的可执行文件。发行包已经提供该文件，当前机器不需要 Go 工具链或检出的源码。在已验证、已解包的发行包目录运行下方命令。
 
 ```bash
 unset ORBITJOB_CLI
@@ -271,7 +281,7 @@ PY
 
 ### 创建命名空间并准备数据库
 
-在预期上下文中创建发行版和执行命名空间：
+在预期上下文中创建发行版命名空间和执行命名空间：
 
 ```bash
 (
@@ -445,7 +455,7 @@ password? → Contact account support** 是否打开已配置的目标。安装�
 
 对每种资源，从节点可分配总量中减去显示的 **Requests**。例如，可分配 CPU 为 `10`、已有请求为 `600m` 时，此快照中的剩余量为 `9400m`。如果一个新 Pod 请求 `10` CPU，则超出剩余量。应在同一单位下比较数值。Kubernetes [Pod 的实际生效请求](https://kubernetes.io/docs/concepts/resource-management/effective-pod-requests-limits/)可能包含运行时开销或附加容器。
 
-在交接记录中保留时间戳、上下文、执行命名空间、已保存的 Job 修订版本及各符合条件节点的观测结果。当其他 Pod 进入或离开时，这些值可能发生变化。通过[已接受的请求](../tasks/trigger-and-observe.md#follow-the-accepted-request)确认准确执行的调度与启动情况。
+在交接记录中保留时间戳、上下文、执行命名空间、已保存的 Job 修订版本及各符合条件节点的观测结果。当其他 Pod 进入或离开时，这些值可能发生变化。通过[已接受的请求](../tasks/trigger-and-observe.md#follow-the-accepted-request)确认该次执行的调度与启动情况。
 
 ### 检查执行环境的 GPU 前提
 
@@ -515,11 +525,11 @@ kubectl --context "${KUBE_CONTEXT:?Select the installation context first}" \
   get nodes -o 'custom-columns=NAME:.metadata.name,OS:.status.nodeInfo.operatingSystem,ARCH:.status.nodeInfo.architecture'
 ```
 
-对于每个引用，确认经过批准的镜像仓库及完整仓库路径、所需的清单摘要和符合条件的节点平台。如果从显式指定的内部仓库请求镜像，组件镜像应使用该仓库经批准的准确前缀，`logs.collectorImage` 应使用其完整引用。将镜像复制到其他仓库时保留记录的摘要。如果使用节点级镜像仓库镜像，保留上游镜像引用，并为渲染结果中的每个上游主机配置镜像访问路径。组件镜像和采集器镜像可能来自不同的主机。
+对于每个引用，确认经过批准的镜像仓库及完整仓库路径、所需的清单摘要和符合条件的节点平台。如果从显式指定的内部仓库请求镜像，组件镜像应使用该仓库经批准的准确前缀，`logs.collectorImage` 应使用其完整引用。将镜像复制到其他仓库时保留记录的摘要。如果使用节点级镜像站，保留上游镜像引用，并为渲染结果中的每个上游主机配置镜像访问路径。组件镜像和采集器镜像可能来自不同的主机。
 
 对于 OCI 索引，应确认仓库能够提供记录的索引摘要及各必需节点平台选择的清单。按照平台描述符中的摘要从同一仓库获取子清单。对于单平台镜像，逐一核对所有符合条件的节点。对于混合架构安装环境，验证每个组件或工作负载镜像所需的全部操作系统和 CPU 组合。镜像配置 ID 和清单摘要标识不同的字节内容。即使仓库基础端点能够响应，也应检查完整仓库路径及摘要。在安装了 Docker Buildx 的工作站上，`docker buildx imagetools inspect --raw` 可以按仓库及摘要读取索引及各平台清单。参阅 [Buildx 清单检查参考](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/)。使用安装环境实际采用的仓库访问路径及凭据验证[节点拉取](../operations/registry-mirrors.md#verify-a-pull-from-an-eligible-node)。依赖预加载镜像时，请[检查每个符合条件节点上的本地引用](../operations/registry-mirrors.md#check-local-images-before-an-offline-change)。如果安装依赖仓库交付，请使用全新的验证性拉取确认交付能力。
 
-在所需的镜像交付路径、摘要及节点平台完成验证前，安装应保持待处理状态。变更镜像配置值后重新渲染，并为受影响的仓库或本地引用重复执行检查。
+验证所需的镜像交付路径、摘要及节点平台后，再开始安装。变更镜像配置值后重新渲染，并为受影响的仓库或本地引用重复执行检查。
 
 ### 安装发行
 
@@ -667,7 +677,7 @@ fi
 
 将成功的回环检查记录为运行端口转发的机器上的本地访问结果。对于团队访问，请遵循 [Console 交接检查](#confirm-a-team-console-handoff)。如果路由检查失败，请[分别排查 Admin 后端和公开路由](../operations/troubleshooting.md#the-console-or-api-is-unreachable)。接受新工作前，请使用下方检查验证工作负载执行。
 
-在已配置的源上打开 `/console/`。采用 HTTPS 时，输入凭据前应解决浏览器证书错误。对于新数据库，遵循 Helm 输出中的 **First sign-in**。在使用安装环境 Kubernetes 上下文的私有终端中执行其 `kubectl` 密码读取命令。以 `admin` 登录，确认能够打开 Default 工作区并更改初始密码。Helm 输出中的凭据读取及清理命令均包含发行命名空间。对于已有账户的数据库，使用已有账户登录。参阅[首次登录和凭据清理](../accounts.md#fresh-helm-installation)。
+在已配置的源上打开 `/console/`。采用 HTTPS 时，输入凭据前应解决浏览器证书错误。对于新数据库，遵循 Helm 输出中的 **First sign-in**。在使用安装环境 Kubernetes 上下文的私有终端中执行其 `kubectl` 密码读取命令。以 `admin` 登录并更换初始密码，再用新密码登录，确认能够打开 Default 工作区，最后执行说明中的清理命令移除初始凭据。Helm 输出中的凭据读取及清理命令均包含发行命名空间。对于已有账户的数据库，使用已有账户登录。参阅[首次登录和凭据清理](../accounts.md#fresh-helm-installation)。
 
 接受正常工作前，请在映射的命名空间中[运行 Shell 示例](../tutorials/first-job.md#create-a-job-as-an-author)。等待修订版本就绪，触发该版本并检查 Run 成功且归档包含预期输出。使用权限适当受限的身份验证一项被拒绝的操作。配置[监控](../operations/monitoring.md)，并测试[备份和恢复](../operations/backup-and-recovery.md)。日常运维使用[批量执行交接检查](../operations/monitoring.md#hand-off-an-installation-before-a-batch)。在 Admission 及日志归档证书到期前安排[内部 TLS 证书续期](../operations/upgrading.md#renew-internal-tls-certificates)。
 
@@ -856,7 +866,7 @@ fi
 )
 ```
 
-当生成的映射和 RoleBinding 与交接记录一致时，在[获准的升级流程](../operations/upgrading.md#prepare-the-candidate)中使用私有目录的 `candidate-values.json`。推出变更后，在 **Execution setup** 中重新检查原工作区及新工作区。如果此期间发行配置值发生变化，请从当前发行重新准备候选配置。
+当生成的映射和 RoleBinding 与交接记录一致时，在[获准的升级流程](../operations/upgrading.md#prepare-the-candidate)中使用私有目录的 `candidate-values.json`。部署更新后，在 **Execution setup** 中重新检查原工作区及新工作区。如果此期间发行配置值发生变化，请从当前发行重新准备候选配置。
 
 ## 安装失败时
 

@@ -8,10 +8,18 @@ constraints and how you intend to verify the change.
 
 ## Development environment
 
-- Go: use the version in [`go.mod`](go.mod); image build stages are in [`Dockerfile`](Dockerfile).
-- PostgreSQL for integration tests: use the service image in [the Integration workflow](.github/workflows/integration.yml), on a disposable instance.
-- golangci-lint: install the version pinned in [the Lint workflow](.github/workflows/lint.yml), rather than assuming the latest release matches CI.
-- Helm, kind and kubectl for chart or Kubernetes changes. The [Load Test workflow](.github/workflows/loadtest.yml) records its Helm/kind pins; [the local guide](docs/local-deployment.md) explains prerequisites and side effects.
+- Git, GNU make and Go 1.27.4 or later for backend development. The minimum Go
+  version is declared in [go.mod](go.mod); image build stages are in [Dockerfile](Dockerfile).
+- PostgreSQL 17 on a disposable instance for integration tests. Use the pinned
+  service image in [the Integration workflow](.github/workflows/integration.yml).
+- golangci-lint v2.15.0, pinned in [the Lint workflow](.github/workflows/lint.yml).
+- Docker with BuildKit, Helm 4, kind and kubectl for chart or Kubernetes changes.
+  CI uses Helm v4.2.4 and kind v0.32.0, pinned in [the Load Test workflow](.github/workflows/loadtest.yml).
+  Match kubectl's major and minor versions to the cluster. The
+  [local guide](docs/local-deployment.md) covers capacity and setup.
+
+Clone the repository and download its Go dependencies. External contributors
+should fork the repository on GitHub and use their fork's clone URL below.
 
 ```bash
 git clone --branch dev https://github.com/s3loy/orbitjob.git
@@ -44,7 +52,7 @@ go list -f '{{.ImportPath}} -> {{join .Imports " "}}' ./internal/core/... \
   | grep -E 'orbitjob/internal/(admin|operator)'
 ```
 
-Expect no matches. In that case `grep` exits 1.
+The command should produce no matches; `grep` then exits with status 1.
 
 Keep HTTP request and response types in the adapter. Pass `context.Context`
 as the first argument for operations that use it. Prefer the standard library
@@ -112,15 +120,18 @@ and run `make integration`. The target requires the DSN and runs packages
 serially without cached results.
 
 For Helm or Kubernetes changes, run `make kind-verify`. It includes
-`make helm-check` to render and validate the chart. The lifecycle check changes
-the database and Helm release in the selected kind cluster. Use a
-[disposable cluster and kubeconfig](docs/local-deployment.md#isolated-installation-and-console-checks).
-Report the checkout and the install or upgrade you exercised.
+`make helm-check` to render and validate the chart. Follow the
+[isolated installation and Console procedure](docs/local-deployment.md#isolated-installation-and-console-checks),
+which uses the fixed `orbitjob-console-e2e` acceptance environment and a private
+kubeconfig. Lifecycle verification rewrites the database and Helm release;
+do not point it at an installation whose data you need to retain. Report the
+checkout and the install or upgrade you exercised.
 
-Local Kubernetes checks reuse the long-lived `orbitjob-dev` cluster. Do not
-create a kind cluster per task or worktree. If a check needs an isolated
-installation, use a fixed-name verification cluster and delete it afterwards;
-`make kind-clean-stale` lists stale `orbitjob-*` clusters without deleting them.
+Routine Kubernetes development reuses the long-lived `orbitjob-dev` cluster,
+with separate namespaces and tenants for local tasks. The fixed acceptance
+environment serves the destructive lifecycle and installed Console harness;
+it is not a cluster per task or worktree. `make kind-clean-stale` lists stale
+`orbitjob-*` clusters without deleting them.
 
 ### Frontend checks
 
@@ -134,7 +145,8 @@ npm --prefix web exec -- playwright install chromium
 npm --prefix web run test:browser
 ```
 
-Use a Node.js version supported by [web/package.json](web/package.json).
+Use Node.js 22.13.0 or later in the 22.x line, 24.x, or 26 or later, as
+declared in [web/package.json](web/package.json).
 The browser suite uses fixtures and mocked HTTP. Use the
 [installed Console suite](docs/local-deployment.md#isolated-installation-and-console-checks)
 for a change that needs real API and Kubernetes execution. Run the Go
@@ -252,9 +264,11 @@ Runtime documentation is at `GET /openapi.json`. If handler behavior temporarily
 
 Update the guide someone needs to use the changed behavior. Check its commands,
 prerequisites, permissions and expected results against the implementation.
-Keep README focused on getting to the project and [USAGE](USAGE.md) focused on
-finding tasks. The [documentation guide](docs/project-site.md) explains how
-to register a topic, update generated references, check links and test the site.
+Keep README focused on introducing the project and [USAGE](USAGE.md) focused
+on finding tasks. The [documentation guide](docs/project-site.md) explains how
+to structure a topic, update generated references, check links and test the site.
+Read the complete changed page in order, including unchanged surrounding
+sections, then follow its entry link and next step in the rendered site.
 
 Before publication, review the Chinese counterpart and API descriptions
 against the English source. Record review hashes after checking the actual

@@ -37,7 +37,7 @@ its source and occurrence identity and continue bounded observation; see
 
 Use only parameters declared by the operation. Jobs and Workflows support
 literal name/namespace search; Functions support name/description search.
-SQL wildcard characters are not a client pattern language.
+Search does not interpret SQL wildcard characters as patterns.
 
 Instance and Workflow histories apply `created_from` inclusively and
 `created_before` exclusively to ledger creation time. Function history uses
@@ -45,9 +45,11 @@ invocation trigger time. Bounds use RFC3339 with a timezone and at most nine
 fractional digits. A window with equal bounds or reversed bounds is rejected. Histories order by
 descending timestamp with descending ID as a tie breaker.
 
-Set the API URL, tenant ID and key as shown in
-[Before you begin](../tasks/call-api.md#before-you-begin). Use URL encoding for
-query values, as in this instance summary request.
+This example expects three environment variables: `ORBITJOB_API_URL` is the
+installation's API base URL without a trailing slash, `ORBITJOB_TENANT_ID` is
+the target tenant's ID, and `ORBITJOB_API_KEY` is an issued key allowed to list
+that tenant's instances. Keep the key out of shell history. Use URL encoding
+for query values, as in this instance summary request.
 
 ```bash
 curl --silent --show-error --fail-with-body --get \

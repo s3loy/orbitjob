@@ -237,10 +237,11 @@ qualified production node-replacement procedure.
 
 ## Start and verify the candidate
 
-While old publishers remain stopped, apply reviewed CRDs and the matching
-ordered migration inputs. The current chain ends at 0028 audit resource identities;
-preserve all earlier SQL bytes and the installed Helm input channel.
-Account setup requires the matching Admin image and origin settings.
+While old publishers remain stopped, apply reviewed CRDs and the complete
+ordered migration chain from the selected candidate. Preserve all earlier SQL
+bytes and the installed Helm input channel. Direct account provisioning and
+membership assignment require migration 0030. Account setup also requires the
+matching Admin image and origin settings.
 
 If this window requires checking migrations before any application starts,
 prepare and review a manifest transformation that holds application replicas

@@ -1,7 +1,6 @@
 # Project status
 
-Implementation inventory checked against the current source on 2026-11-16. This page describes the repository's
-current capabilities. Release availability is recorded in the
+This page describes capabilities in the current source. Release availability is recorded in the
 [Changelog](../CHANGELOG.md); test results and their scope are maintained in
 [verification](verification.md).
 

@@ -6,8 +6,8 @@
 
 ScheduledJob 定义容器作业，并可配置 cron 调度。WorkflowJob 定义依赖图，
 其中的任务引用同一命名空间中的 ScheduledJob。Function 和 Check 通过
-Admin API 存储定义。Operator 将可执行配置投影为不可变修订版本。编辑定义会改变
-后续执行选择，不会重写已准入运行所固定的配置。
+Admin API 存储定义。Operator 将可执行配置投影为不可变修订版本。编辑定义会影响
+后续执行使用的修订版本，不会重写已准入运行所固定的配置。
 
 API 为手动作业请求或 Function 调用发布 JobRun，为工作流请求发布 WorkflowRun。
 初始 HTTP 回执以命名空间、名称和 `occurrence_key` 标识资源。Operator 在
@@ -40,15 +40,15 @@ API 为手动作业请求或 Function 调用发布 JobRun，为工作流请求�
 
 请求创建 Kubernetes Job 前，Operator 持久化 `CreatingAttempt`。不确定的
 创建响应依据该 Attempt 的原始地址和不可变身份进行协调。Operator 校验 JobRun、
-Job 和 Pod 的归属；仅匹配资源名称不足以确认。延迟观测到达时，终态结果仍保持最终性。
+Job 和 Pod 的归属；仅匹配资源名称不足以确认。后续收到延迟观测时，也不会改变已确定的终态结果。
 
 ## 重试与截止时间
 
 `retryPolicy.maxAttempts` 限制平台 Attempt 数，包括首次尝试。省略或为零时
 解析为一个 Attempt；负值无效。`jobTemplate.backoffLimit` 设置每个 Attempt
 内的 Kubernetes Job 退避次数。Pod 使用 `restartPolicy: Never`，因此失败容器
-不会在同一 Pod 内重启。新增 Pod 或另一个 Attempt 仍可能重复产生工作负载
-的外部效果。启用任一重试机制前，必须确保重复效果是安全的。
+不会在同一 Pod 内重启。新增 Pod 或另一个 Attempt 仍可能对外部系统产生重复影响。
+启用任一重试机制前，必须确保重复执行不会造成不安全的外部影响。
 
 执行策略版本 1 在 `backoffLimit > 0` 或 `maxAttempts > 1` 时要求
 `retrySafe: true`。它将 CPU、内存和临时存储的请求及限制解析到修订版本中。
@@ -75,21 +75,21 @@ Workflow 支持 Allow 和 Forbid。版本 1 的手动 WorkflowRun
 挂起 ScheduledJob 会阻止计划和手动启动。挂起 WorkflowJob 会暂停自动启动，
 手动请求仍然可用。执行控制区分调度暂停、执行暂停和身份删除。执行暂停还会阻止
 新的根运行、工作流步骤和尚未开始的派发；可能已经启动的工作仍可观察和取消。
-暂停不会取消正在运行的工作。身份删除是不可逆的墓碑标记，与日志清理相互独立。
+暂停不会取消正在运行的工作。身份删除会留下不可逆的删除标记，与日志清理相互独立。
 
 取消请求会记录停止意图。随后，Operator 等待该 Attempt 的工作负载停止。新工作负载 Pod 通过 Operator
 管理的 finalizer 保留终止证据。Operator 要求控制器确认停止，并获得完整的
-所属 Pod 终止证据，才会释放证据保留并删除原始 Job。删除时间戳、空 Pod 清单、
+所属 Pod 终止证据，才会释放证据保留 finalizer 并删除原始 Job。删除时间戳、空 Pod 清单、
 节点丢失或强制移除均不能证明工作负载代码已经停止。确认超时保留不确定状态，
 后续证据充分时仍可恢复。
 
 ## 历史、输出与派生结果
 
-运行台账记录身份、Attempt 和结果。执行归档独立于 Pod 保留，存储有界生命周期
-事件和容器 stdout/stderr。归档缺口和采集状态限定了可用输出；日志丢失不会改变
+运行台账记录身份、Attempt 和结果。执行归档存储容量受限的生命周期事件和容器 stdout/stderr，
+其保留不依赖于 Pod 是否保留。采集缺口和采集状态说明可用输出的范围和限制；日志丢失不会改变
 工作负载的业务结果。
 
 终态执行事实先于派生的 Check、Function 和 SLI 记录。待处理投影以幂等方式重试，
-并受到常规清理保护。因此，终态运行可能先于派生历史或指标出现。执行历史、
-Function 历史和日志保护分别具有独立的保留生命周期。运行边界请参阅
+常规清理不会删除这些投影所需的记录。因此，终态运行可能先于派生历史或指标出现。执行历史、
+Function 历史和日志保护分别具有独立的保留生命周期。操作与职责边界请参阅
 [执行日志](../execution-logs.md)和[架构](../architecture.md)。

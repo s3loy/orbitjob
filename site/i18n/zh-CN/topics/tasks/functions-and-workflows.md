@@ -6,69 +6,98 @@
 
 创建、编辑和调用 Function 分别需要 `function:Create`、`function:Update` 和 `function:Invoke` 权限。列出 Function 或查询调用历史需要 `function:List`，查看定义或单次调用详情需要 `function:Get`，读取输出需要 `function:ReadLogs`。限定资源组的凭据只能在本组创建 Function。访问已有 Function 及其调用记录时，按已保存的 Function 所属资源组鉴权。显式 Deny 仍然生效。
 
-交接配置供核查时，打开 Function 的 **Configuration** 标签页，并与在该工作区具有定义读取权限的同事共享页面。Console 确认同事没有更新权限时，页面不显示 **Edit function**。直接打开编辑器链接时显示 **Function update access required**，并提供 **View saved configuration**。
+### 在 Console 中创建并调用
 
-选择 **Copy configuration JSON** 共享已保存 Function 的可编辑字段。JSON 与 Function API 使用的定义请求体一致。在同一工作区创建独立 Function 时，使用新名称以及具有 `function:Create` 权限的账户或 key。
+1. 打开 **Functions → Create a function**。输入名称，检查容器镜像、argv、资源、超时、重试设置及活动或暂停状态。如果准备调用，在 **Invocation state** 中使用 **Active**。
+2. 选择 **Review function**，核对拟保存的配置，再选择 **Confirm save**。
+3. 等待 **Saved version is ready**。调用前，活动执行修订版本必须与已保存的定义版本一致。如果保存时处于暂停状态，先核对状态再发起新调用。
+4. 选择 **Invoke**，核对定义版本，再选择 **Confirm invoke**。调用使用该版本保存的命令和参数。**Wait for an outcome (seconds)** 控制请求等待执行结果的时长。
+5. 保留 JobRun 回执，按下方说明用 **Occurrence key** 查找同一次执行。确认已记录的终态；具有日志权限时，读取 **Execution logs**。
 
-打开 **Functions → Create a function**。保存前检查容器镜像、argv、资源、超时、重试设置以及活动或暂停状态。创建 API 要求 `X-OrbitJob-Idempotency-Key`。在保留的相同操作者及请求身份下，相同规范化载荷返回原始创建快照，即使 Function 后来已被编辑。同一身份下的输入变化会冲突。
+如果确认对话框打开期间 Function 发生变更，请在被拒绝的确认中选择 **Read current definition**。对照版本、活动执行版本、镜像、命令及参数。新读取的版本就绪后，确认该版本以启动独立调用。读取操作本身不会启动调用。
 
-当前已登录标签页为所选工作区保留草稿及未确认的保存状态。重新加载标签页可以恢复原始创建请求。响应丢失后选择 **Retry the same creation request**，发送其原始输入和 key。对于未确认的更新，使用 **Check stored definition** 对照已保存版本和配置。检查不会提交另一次更新。
-
-更新将替换完整的可变定义，并要求提供 `expected_version`。编辑现有 Function 时，选择 **Review function**，将变更后的输入与草稿所依据的已保存版本对照。核查中还提供完整的拟议配置。**Keep editing** 保留本地草稿。如果用于比较的版本不可用，并且准备从当前已保存定义重新开始，则使用 **Discard edits and reload current version**。增加 **Retries after the first attempt** 可能允许符合重试条件的失败后启动额外 Attempt。打开核查不会修改已保存定义，也不会调用 Function。
-
-进行下一次更新前，应读取并核查并发版本；省略的可选设置解析为创建默认值。定义保存和可执行活动修订版本就绪是不同状态。调用前，等待活动修订版本与目标定义版本一致。
-
-选择 **Invoke**，核对定义版本，然后选择 **Confirm invoke**。调用使用该版本保存的命令和参数。**Wait for an outcome (seconds)** 控制请求等待执行结果的时长。如果确认对话框打开期间 Function 发生变更，请在被拒绝的确认中选择 **Read current definition**。对照版本、活动执行版本、镜像、命令及参数。新读取的版本就绪后，确认该版本以启动独立调用。读取操作本身不会启动调用。
-
-API 请求使用空请求体的 `POST /api/v1/functions/{id}/invoke`。提供稳定的 `X-OrbitJob-Idempotency-Key` 使同一调用可重试，并设置 `expected_version` 查询参数要求指定定义版本。`wait_seconds` 默认值为 0，立即返回；1 至 60 的值最多等待相应秒数，并返回截至该时刻观测到的阶段。等待到期后，执行仍可能继续。
+### 查找本次调用
 
 保留 JobRun 回执。调用历史仅包含已结束的执行，Operator 写入终态后，调用历史可能稍后才更新。暂时查不到记录不能说明调用失败。可以按以下方式找到本次调用：
 
 1. 在 Console 回执中展开 **Request identity and original response**，保留其 **Occurrence key**。选择 **Check execution history again** 恢复检查。选择 **Open live run**，使用 `instance:List` 和 `instance:Get` 观测活动执行。请求取消需要 `instance:Cancel`。匹配的终态调用出现时，选择 **Open this execution**。**Open invocation history** 打开 Function 的 **Invocations** 标签页，可分页查看较早记录。
-2. 使用 API 请求 `GET /api/v1/functions/{id}/runs?occurrence_key=KEY`。将 `id` 设置为被调用 Function 的 ID，将 `KEY` 设置为回执中的确切键。保留历史与执行账本一致时，结果包含终态调用。安装实例的 OpenAPI 文档未列出此筛选项时，使用 `limit=20` 和 `offset` 读取连续页面，匹配返回的 `function_id` 和完整 `occurrence_key`。
+2. 使用 API 请求 `GET /api/v1/functions/{id}/runs?occurrence_key=KEY`。将 `id` 设置为被调用 Function 的 ID，将 `KEY` 设置为回执中的确切键。保留历史与执行台账一致时，结果包含终态调用。安装实例的 OpenAPI 文档未列出此筛选项时，使用 `limit=20` 和 `offset` 读取连续页面，匹配返回的 `function_id` 和完整 `occurrence_key`。
 3. 将匹配记录中的 `run_id`（UUID）用于 `GET /api/v1/functions/{id}/runs/{run_id}`，查看结果和各次 Attempt。在 **Execution logs** 中查看保留的输出，也可以请求 `GET /api/v1/functions/{id}/runs/{run_id}/logs/archive`。历史记录的数字 ID 和实例数字 ID 都不能代替该 UUID。
 
-从 **Runs** 开始交接时，打开已完成的 Function 执行并选择 **Find this invocation**。Console 查找相同 Function 和完整发生项键，并使用现有定义及历史权限打开匹配调用。如果准确结果不可用，选择 **Open invocation history** 核查已记录结果。在匹配调用中，**Back to Run** 返回原始执行账本条目。
+保留的执行台账条目缺失或关联存在歧义时，历史返回 `occurrence_key: null`，详情响应包含 `attempts: null`；确切查找在此情况下不返回匹配项。记录终态调用期间也可能返回空响应。观察期限结束后查找仍为空时，请保留回执。安装运维人员可以按命名空间和名称核查原始 JobRun。
 
-从 **Invocations** 开始交接时，打开结果并选择 **Find execution Run**，在通用 **Runs** 执行账本中定位相同执行。查找使用 Function 源和完整发生项键。选择 **Open execution Run #…** 核查执行账本条目及其 Attempt。**Back to Invocation** 返回同一结果。查找需要工作区中的 `instance:List` 权限，打开 Run 需要 `instance:Get`。关联缺失或存在歧义时，Console 保留原始调用以供核查。
+### 查看和交接已记录结果
 
-调用的 **Execution revision** 和 **Definition version** 来自唯一匹配的保留执行账本条目。交接核查时，将这些标识与其输出结合使用。**Open current function** 打开当前 **Configuration** 标签页；考虑替代执行前，核查当前 Function 状态和定义。选择 **Back to Invocation** 返回同一已记录结果。映射仍可用时，调用详情标识历史修订版本。展开 **Recorded container configuration** 查看该调用保留修订版本中的镜像、命令和参数。此读取要求针对 Function 的 `function:Get`。已记录输入不可用时，使用原始已核查定义作为早期执行的证据。
+从 **Runs** 开始交接时，打开已完成的 Function 执行并选择 **Find this invocation**。Console 查找相同 Function 和完整触发标识，并使用现有定义及历史权限打开匹配调用。如果准确结果不可用，选择 **Open invocation history** 核查已记录结果。在匹配调用中，**Back to Run** 返回原始执行台账条目。
+
+从 **Invocations** 开始交接时，打开结果并选择 **Find execution Run**，在通用 **Runs** 执行台账中定位相同执行。查找使用 Function 源和完整触发标识。选择 **Open execution Run #…** 核查执行台账条目及其 Attempt。**Back to Invocation** 返回同一结果。查找需要工作区中的 `instance:List` 权限，打开 Run 需要 `instance:Get`。关联缺失或存在歧义时，Console 保留原始调用以供核查。
+
+调用的 **Execution revision** 和 **Definition version** 来自唯一匹配的保留执行台账条目。交接核查时，将这些标识与其输出结合使用。**Open current function** 打开当前 **Configuration** 标签页；考虑替代执行前，核查当前 Function 状态和定义。选择 **Back to Invocation** 返回同一已记录结果。映射仍可用时，调用详情标识历史修订版本。展开 **Recorded container configuration** 查看该调用保留修订版本中的镜像、命令和参数。此读取要求针对 Function 的 `function:Get`。已记录输入不可用时，使用原始已核查定义作为早期执行的证据。
 
 **Invocations** 显示结果中保存的 **Latest attempt duration**。**Trigger to recorded finish** 衡量两个已记录时间戳之间的区间，详情页以 UTC 显示二者。OrbitJob 在有证据时使用最近 Attempt 的完成时间作为结束时间；缺少该证据时，结束时间可能是结果记录时间。API 响应延迟应在调用方测量。任一时间戳不可用时，Console 不记录该间隔值。
 
 在调用详情页面，使用 **Copy invocation link** 将其工作区包含在地址中。位于另一工作区的接收方可以先确认指定工作区，再打开记录。接收方需要该工作区的访问权限及读取调用的权限。使用独立标签页打开链接可保留原工作区及当前视图。
 
-保留执行账本条目缺失或关联存在歧义时，历史返回 `occurrence_key: null`，详情响应包含 `attempts: null`；确切查找在此情况下不返回匹配项。记录终态调用期间也可能返回空响应。观察期限结束后查找仍为空时，请保留回执。安装运维人员可以按命名空间和名称核查原始 JobRun。
+### 编辑或暂停 Function
+
+交接配置供核查时，打开 Function 的 **Configuration** 标签页，并与在该工作区具有定义读取权限的同事共享页面。Console 确认同事没有更新权限时，页面不显示 **Edit function**。直接打开编辑器链接时显示 **Function update access required**，并提供 **View saved configuration**。
+
+选择 **Copy configuration JSON** 共享已保存 Function 的可编辑字段。JSON 与 Function API 使用的定义请求体一致。在同一工作区创建独立 Function 时，使用新名称以及具有 `function:Create` 权限的账户或 key。
+
+更新将替换完整的可变定义，并要求提供 `expected_version`。编辑现有 Function 时，选择 **Review function**，将变更后的输入与草稿所依据的已保存版本对照。核查中还提供完整的拟议配置。**Keep editing** 保留本地草稿。如果用于比较的版本不可用，并且准备从当前已保存定义重新开始，则使用 **Discard edits and reload current version**。增加 **Retries after the first attempt** 可能允许符合重试条件的失败后启动额外 Attempt。打开核查不会修改已保存定义，也不会调用 Function。
+
+进行下一次更新前，应读取并核查并发版本；省略的可选设置解析为创建默认值。
 
 暂停 Function 阻止新调用。通过回执或 **Invocations** 继续观测已接受的调用。如果确认对话框打开期间其他作者暂停了 Function，请求将被拒绝。在同一对话框中选择 **Read current definition**，核查调用状态和版本。暂停的定义不允许确认。管理 API 不提供 Function 删除操作。
+
+### 使用 Function API
+
+按 [API 连接说明](call-api.md#before-you-begin)将本地客户端连接到安装实例。使用对目标工作区及资源组具有 Function 授权的密钥。
+
+创建 API 要求 `X-OrbitJob-Idempotency-Key`。在保留的相同操作者及请求身份下，相同规范化载荷返回原始创建快照，即使 Function 后来已被编辑。同一身份下的输入变化会冲突。
+
+API 请求使用空请求体的 `POST /api/v1/functions/{id}/invoke`。提供稳定的 `X-OrbitJob-Idempotency-Key` 使同一调用可重试，并设置 `expected_version` 查询参数要求指定定义版本。`wait_seconds` 默认值为 0，立即返回；1 至 60 的值最多等待相应秒数，并返回截至该时刻观测到的阶段。等待到期后，执行仍可能继续。
+
+### 恢复 Function 保存
+
+当前已登录标签页为所选工作区保留草稿及未确认的保存状态。重新加载标签页可以恢复原始创建请求。响应丢失后选择 **Retry the same creation request**，发送其原始输入和 key。对于未确认的更新，使用 **Check stored definition** 对照已保存版本和配置。检查不会提交另一次更新。
 
 ## 创建并运行 Workflow
 
 Workflow 读取要求 `workflow:Get` 和 `workflow:List`。编写还要求 `workflow:Apply`、已授权命名空间，以及不受资源组限制的凭据。触发和取消使用 `workflow:Trigger`。
 
-打开 **Workflows → Create a workflow**，选择执行命名空间并打开 **Tasks**。为各任务分配唯一名称，并按依赖顺序连接节点。`dependsOn` 中存在循环或未知任务名称时，无法投影。
+选择映射到该工作区的命名空间。对于新建的版本 1 Workflow，每个引用 Job 都需要就绪的活动修订版本，其中包含版本 1 执行设置及不可变镜像摘要。可以先按 [Job 编写流程](manage-jobs.md)准备这些 Job，也可以在下方第 2 步的任务面板中创建。
+
+1. 打开 **Workflows → Create a workflow**，输入名称，选择执行命名空间并打开 **Tasks**。为各任务分配唯一名称，并按依赖顺序连接节点。`dependsOn` 中存在循环或未知任务名称时，无法投影。
+
+2. 对于各任务，使用 **Choose an existing job** 在同一命名空间选择 ScheduledJob，或选择 **Create job** 在任务面板配置可复用 Job。创建需要 `job:Apply`，读取其投影修订版本需要 `job:List`。核对配置、执行集群检查并确认保存 Job。已检查修订版本就绪后选择 **Use job in task**。Job 独立于 Workflow 草稿出现在 **Jobs** 中，Workflow 自身在另一步骤保存。
+
+3. 选择 Allow 或 Forbid 并发策略。可选计划采用五字段 cron 及 IANA 时区，默认为 UTC。**Preview schedule times** 使用 scheduler 的解析器显示当前配置未来匹配的日历时间，包括自动启动已暂停的情况。实际自动 Run 遵循已保存定义和执行控制。错过的自动启动将被跳过。夏令时空缺时间被跳过，重复的本地时间表示不同时间点。自动启动暂停期间仍可提交手动请求。使用独立的执行暂停控制，暂停新的执行准入。
+
+4. 选择 **Review and save**，再选择 **Check against cluster**。核对检查后的配置，选择 **Save definition** 和 **Confirm save**，等待 **Saved version is ready**。
+5. 从保存结果选择 **Run once**，或从 Workflow 页面选择 **Trigger**，核对目标后确认。保留回执，打开匹配的执行，核对父运行及各步骤的结果。
+
+在配置核查中，**Jobs referenced by multiple tasks** 列出各共享 Job 及选择它的任务。Workflow 分别评估各任务的依赖和条件。多个任务执行同一 Job 时，各任务具有独立 Run 与 Attempt 历史。启动 Workflow 前，核查各任务规则及适用运行控制。
+
+非空的 `jobRef` 可以引用不可用的 ScheduledJob 并仍然完成投影；活动 Workflow 修订版本不能证明其引用的 Job 已就绪。任务条件可以读取已声明上游的终态阶段、Attempt 数量或终态 Attempt 时长。条件未通过时，跳过任务，不创建子 Run。
+
+执行策略版本 1 在父运行准入时固定所有任务的修订版本。每个引用的 ScheduledJob 都必须有活动修订版本，且其中包含已解析的版本 1 执行设置和不可变镜像摘要。旧版 0 在任务开始时解析作业并选择修订版本。引用作业缺失时，旧版任务可能以 `missing_job_reference` 为原因跳过。每个任务使用其引用作业自身的资源、超时和重试预算。Workflow 实际耗时超时由 Operator 强制实施，因此 Operator 故障可能延迟超时处理。它不替代每个 Attempt 的 Kubernetes 截止时间。
+
+FailFast 下，终态步骤失败停止新工作，已运行步骤仍可观测；Continue 则由依赖和条件规则决定符合条件的工作。执行证据未知的步骤阻止新的 Workflow 工作；不可假定其失败、已取消或可安全替换。
+
+### 编辑任务并恢复草稿
 
 重命名现有任务时，选中该任务，输入 1 至 128 字符的唯一名称，并按 Enter 或离开字段。Console 在同一次编辑中更新引用原名称的依赖及条件规则。如果字段显示错误，请更正新名称或重新输入当前名称，再进行检查或保存。编辑有效前，图和生成的 YAML 保留当前名称。如果较早草稿已包含无效引用，应与已知正常定义对照，更正受影响的依赖列表和 **Condition rules**，再重新检查草稿。
 
 重新加载同一已登录标签页时，Console 恢复 Workflow 草稿，包括任务位置、依赖、条件规则、未解决的任务名称和尚待处理的 YAML 编辑。恢复任务编辑器内未完成的 Job 时，选择 **Resume job draft**。浏览器在当前账户和工作区下保留草稿。
 
-对于各任务，使用 **Choose an existing job** 在同一命名空间选择 ScheduledJob，或选择 **Create job** 在任务面板配置可复用 Job。创建需要 `job:Apply`，读取其投影修订版本需要 `job:List`。核查、检查并确认 Job 保存。已检查修订版本就绪后选择 **Use job in task**。Job 独立于 Workflow 草稿出现在 **Jobs** 中，Workflow 自身在另一步骤保存。
-
 如果 Job 保存响应丢失，选择 **Resume job draft** 检查原始保存结果。待处理保存还出现在 **Activity** 中，其中 **Return to workflow task** 打开原编辑器。
 
-非空的 `jobRef` 可以引用不可用的 ScheduledJob 并仍然完成投影；活动 Workflow 修订版本不能证明其引用的 Job 已就绪。任务条件可以读取已声明上游的终态阶段、Attempt 数量或终态 Attempt 时长。条件未通过时，跳过任务，不创建子 Run。
-
-在配置核查中，**Jobs referenced by multiple tasks** 列出各共享 Job 及选择它的任务。Workflow 分别评估各任务的依赖和条件。多个任务执行同一 Job 时，各任务具有独立 Run 与 Attempt 历史。启动 Workflow 前，核查各任务规则及适用运行控制。
-
-选择 Allow 或 Forbid 并发策略。可选计划采用五字段 cron 及 IANA 时区，默认为 UTC。**Preview schedule times** 使用 scheduler 的解析器显示当前配置未来匹配的日历时间，包括自动启动已暂停的情况。实际自动 Run 遵循已保存定义和执行控制。错过的自动启动将被跳过。夏令时空缺时间被跳过，重复的本地时间表示不同时间点。自动启动暂停期间仍可提交手动请求。使用独立执行暂停控制冻结新的准入。
+### 查看 Workflow 及其已记录任务
 
 交接已保存任务供核查时，等待 **Saved version is ready**，然后选择 **Open workflow**。在 **Definition** 标签页选择任务并复制浏览器地址。同事在同一工作区具有读取权限时，可以打开地址并核查所选任务的 Job 引用、依赖及条件。如果任务不可用，定义显示可用任务，并注明无法选择链接指定的任务。
 
 核查已保存任务引用的当前 Job 时，选择 **Find current Job definition**。查找需要对实时定义具有 `job:Get`，并对活动 Job 投影具有 `job:List`。匹配修订版本可用时选择 **Open current Job definition**。**Back to Workflow** 返回同一任务。在历史 Workflow Run 中，通过 **Pinned Job revision** 核查该次执行所选版本。
-
-执行策略版本 1 在父运行准入时固定所有任务的修订版本。每个引用的 ScheduledJob 都必须有活动修订版本，且其中包含已解析的版本 1 执行设置和不可变镜像摘要。旧版 0 在任务开始时解析作业并选择修订版本。引用作业缺失时，旧版任务可能以 `missing_job_reference` 为原因跳过。每个任务使用其引用作业自身的资源、超时和重试预算。Workflow 实际耗时超时由 Operator 强制实施，因此 Operator 故障可能延迟超时处理。它不替代每个 Attempt 的 Kubernetes 截止时间。
-
-核查类型化定义，通过集群检查后保存。已保存修订版本就绪时，从保存结果选择 **Run once**，或从 Workflow 页面选择 **Trigger**。通过回执打开执行，核查父级及各步骤结果。FailFast 下，终态步骤失败停止新工作，已运行步骤仍可观测；Continue 则由依赖和条件规则决定符合条件的工作。执行证据未知的步骤阻止新的 Workflow 工作；不可假定其失败、已取消或可安全替换。
 
 在已记录任务图中打开步骤的日志和 Attempt，排查其结果。使用 **Open current workflow** 返回可用的当前定义。对该定义的变更适用于未来 Run。历史页面显示执行固定的修订版本。
 
@@ -116,9 +145,9 @@ Workflow 读取要求 `workflow:Get` 和 `workflow:List`。编写还要求 `work
 
 执行出现在历史之前，回执可以显示原始 WorkflowRun 的最近一次观测。**Waiting for a referenced Job to become ready** 表示 Operator 无法准入所需 Job 修订版本；也可能报告正在等待并发执行。未观测到或无法读取的请求具有未确认结果。检查其状态时保留原始回执。
 
-API 查找使用 `GET /api/v1/workflows/{id}/runs?occurrence_key=KEY`，不指定时间范围或分页偏移。将 `id` 设置为 Workflow 修订版本 ID，将 `KEY` 设置为回执中的 `occurrence_key`。`items` 包含记录时，将返回的 `workflow_source_uid` 与所选 Workflow 核对。如果没有执行账本行，`request_status` 可以报告 `present`、`not_observed` 或 `unavailable`。存在的请求可以包含 `blocking_reason`，例如 `workflow_reference_not_ready`。较早服务器可能返回空列表且不含请求观测。安装实例的 OpenAPI 文档未在该路由列出 `occurrence_key` 时，使用 `limit` 和 `offset` 依次读取历史页面并比较键。保留的历史修订版本仍可提供此列表和 Run 详情。取消要求同一源的活动修订版本及父级 Run ID。请保留两个数值 ID 的精确十进制文本，用于 [API 取消流程](cancel-a-run.md#workflow-run)。读取被拒绝时，核验所选工作区中用于历史和请求观测的 `workflow:List` 或用于详情的 `workflow:Get`。
+API 查找使用 `GET /api/v1/workflows/{id}/runs?occurrence_key=KEY`，不指定时间范围或分页偏移。将 `id` 设置为 Workflow 修订版本 ID，将 `KEY` 设置为回执中的 `occurrence_key`。`items` 包含记录时，将返回的 `workflow_source_uid` 与所选 Workflow 核对。如果没有执行台账行，`request_status` 可以报告 `present`、`not_observed` 或 `unavailable`。存在的请求可以包含 `blocking_reason`，例如 `workflow_reference_not_ready`。较早服务器可能返回空列表且不含请求观测。安装实例的 OpenAPI 文档未在该路由列出 `occurrence_key` 时，使用 `limit` 和 `offset` 依次读取历史页面并比较键。保留的历史修订版本仍可提供此列表和 Run 详情。取消要求同一源的活动修订版本及父级 Run ID。请保留两个数值 ID 的精确十进制文本，用于 [API 取消流程](cancel-a-run.md#workflow-run)。读取被拒绝时，核验所选工作区中用于历史和请求观测的 `workflow:List` 或用于详情的 `workflow:Get`。
 
-例如，升级后，新建的版本 1 Workflow 可以引用保留的版本 0 ScheduledJob。触发操作会发布 WorkflowRun。只要该引用不符合要求，Operator 就会将 WorkflowRun 置于 `Pending`，并报告条件消息 `workflow_reference_not_ready`。这时尚未写入父运行台账，也未创建子 Run。引用没有活动修订版本，或镜像没有不可变摘要时，也可能出现相同状态。
+例如，升级后，新建的版本 1 Workflow 可以引用保留的版本 0 ScheduledJob。触发操作会发布 WorkflowRun。只要该引用不符合要求，Operator 就会将 WorkflowRun 置于 `Pending`，并报告条件消息 `workflow_reference_not_ready`。这时执行台账中尚无父运行记录，也未创建子 Run。引用没有活动修订版本，或镜像没有不可变摘要时，也可能出现相同状态。
 
 保留原回执，请有 Kubernetes 读取权限的安装实例管理员[检查 WorkflowRun 和引用作业](../operations/troubleshooting.md#a-workflow-stays-pending)。如果能够让目标引用作业满足要求，请继续观察原请求。Operator 会按固定的 Workflow 修订版本重试准入，并重新检查引用作业当前的活动修订版本。编辑 Workflow 会影响后续触发。需要停止原请求时，请安装实例管理员先停止待准入的 WorkflowRun，再提交替代请求。已有台账运行 ID 时，按[Workflow 取消流程](cancel-a-run.md#workflow-run)操作。
 

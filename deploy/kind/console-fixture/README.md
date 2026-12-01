@@ -4,8 +4,12 @@ This helper provisions test-only accounts, API keys and Function definitions
 for the dedicated `orbitjob-console-e2e` kind installation. Credential setup
 uses guarded owner SQL in this disposable database. Function seeding calls the
 existing `FunctionRepository.CreateForTenant`; it inserts no execution revision
-or invocation history. The real operator must project the active revision and
+or invocation history. The Operator must project the active revision and
 execute every invocation used as evidence.
+
+This fixed acceptance environment is separate from routine development in
+`orbitjob-dev`. Its harness tests destructive installation and credential
+lifecycles; do not create a separate fixture cluster for each task or worktree.
 
 Run commands from the repository root. All commands require:
 
@@ -56,7 +60,10 @@ checks above. It is separate from the normal
 
 After credential preparation, the manifest supplies the primary tenant, group
 and foreign-tenant IDs. The harness passes them automatically to `seed`.
-The helper accepts the non-secret IDs separately:
+For manual seeding, set `PRIMARY_TENANT_ID`, `PRIMARY_GROUP_ID` and
+`FOREIGN_TENANT_ID` from the `tenantId`, `groupId` and `foreignTenantId` fields
+of the private credential manifest. Read only those fields; do not print the
+manifest or its credentials. The helper accepts the non-secret IDs separately:
 
 ```bash
 export KUBECONFIG="$PWD/.runtime/console-kind/kubeconfig"
@@ -91,7 +98,7 @@ confirming no helper process is running.
 | `grouped` | Active definition in the supplied primary resource group. |
 | `foreign` | Active definition owned by the second tenant, for isolation checks. |
 
-`seed` waits up to its bounded `--timeout` for the five active primary-tenant
+`seed` waits up to `--timeout` for the five active primary-tenant
 definitions to acquire real active revisions in namespace `orbitjob`, generation
 one. A paused Function is intentionally excluded from projection. The foreign
 tenant may have no operator namespace mapping, so its definition supports
@@ -111,9 +118,10 @@ wait expires. Only the operator runs Function sync; `cmd/scheduler` evaluates
 SLOs and cannot substitute for it.
 
 Use personal fixture accounts in the installed Console, or dedicated API keys
-with the Function HTTP endpoints, to invoke. Keep one idempotency key per intent
-and reuse it after ambiguous responses. Observe JobRun status, Kubernetes Jobs and terminal history. Never
-insert a `function_runs` row to make an installed test pass. A history UUID is
+with the Function HTTP endpoints, to invoke. Keep one idempotency key per intended
+execution and reuse it after ambiguous responses. Observe JobRun status,
+Kubernetes Jobs and terminal history. Never insert a `function_runs` row to make
+an installed test pass. A history UUID is
 not the ordinary numeric ledger Run ID.
 
 ## Retire and clean up

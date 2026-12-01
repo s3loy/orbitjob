@@ -2,19 +2,19 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 
 export const groups = [
-  ['getting-started', 'Getting started', 'Run an existing job or create a small example.'],
+  ['getting-started', 'Getting started', 'Install OrbitJob locally and run your first container job.'],
+  ['setup', 'Installation', 'Check prerequisites and install OrbitJob on Kubernetes.'],
   ['concepts', 'Concepts', 'How OrbitJob runs work, records outcomes and grants access.'],
   ['tasks', 'Tasks', 'Create jobs, follow runs, read output and manage access.'],
   ['tutorials', 'Tutorials', 'Run a job in the Console and inspect its result.'],
   ['reference', 'Reference', 'Look up API operations, fields, commands and defaults.'],
-  ['setup', 'Installation', 'Check prerequisites and install OrbitJob on Kubernetes.'],
   ['operations', 'Operations', 'Monitor, troubleshoot, back up and upgrade an installation.'],
   ['contribute', 'Contributing', 'Build locally, run checks and contribute changes.'],
 ].map(([id, title, description]) => ({ id, title, description }));
 
 export const chineseGroups = {
-  'getting-started': ['开始使用', '运行团队提供的作业，或创建一个示例作业。'],
-  concepts: ['概念', '了解 OrbitJob 如何执行工作负载、记录结果和检查访问权限。'],
+  'getting-started': ['开始使用', '在本地安装 OrbitJob，并运行第一个容器作业。'],
+  concepts: ['概念', '了解 OrbitJob 如何执行工作负载、记录结果和授予访问权限。'],
   tasks: ['任务', '创建作业、跟踪执行、读取日志和管理权限。'],
   tutorials: ['教程', '在 Console 中运行作业并查看结果。'],
   reference: ['参考', '查阅接口、字段、命令和默认值。'],

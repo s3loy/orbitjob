@@ -30,7 +30,7 @@ enable the legacy adapter explicitly.
 | `jobTemplate.command`, `jobTemplate.args` | Literal argument arrays. A shell is used only when explicitly selected as the command. |
 | `jobTemplate.backoffLimit` | Kubernetes Job retry budget within one platform attempt. |
 | `jobTemplate.resources` | CPU, memory and ephemeral-storage requests/limits supported by the execution policy. |
-| `retryPolicy.maxAttempts` | Total platform attempts, including the first. Effective omission is one attempt. |
+| `retryPolicy.maxAttempts` | Total platform attempts, including the first. When omitted, the effective value is one attempt. |
 | `history.successfulRuns`, `history.failedRuns` | Retained terminal runs by outcome. Zero selects the platform default; it does not request unlimited history. |
 
 The Operator considers ScheduledJob cron matches within a one-hour lookback
@@ -44,17 +44,18 @@ Candidates must belong to the active revision's lifetime and still pass
 concurrency and other admission checks. For an example, see
 [generate a schedule](../tasks/manage-jobs.md#generate-a-schedule).
 
-Version 1 normalizes all three resource dimensions. The current standard profile
-uses these values:
+Version 1 fills omitted requests and limits from the defaults below, then
+validates the resulting CPU, memory and ephemeral-storage values against the
+maximum accepted values.
 
-| Resource | Request | Limit | Acceptance maximum |
+| Resource | Default request | Default limit | Acceptance maximum |
 | --- | --- | --- | --- |
 | CPU | `100m` | `1` | `16` |
 | Memory | `128Mi` | `256Mi` | `64Gi` |
 | Ephemeral storage | `100Mi` | `1Gi` | `100Gi` |
 
 Quantities must be positive, CPU uses at most millicore precision and byte
-quantities contain whole bytes. Requests cannot exceed limits. These are
+quantities contain whole bytes. Resource requests cannot exceed limits. These are
 acceptance bounds, not measured node capacity. Accepted revisions retain their
 normalized values. Consult the execution policy implementation (repository: `../../internal/domain/executionpolicy/policy.go`)
 and [distributed CRD](../../scheduledjob-crd.yaml)
@@ -62,7 +63,7 @@ when configuring native tooling.
 
 The typed template does not accept an arbitrary Kubernetes Pod spec. Configure
 only supported fields; arbitrary environment variables, volume mounts and Pod
-security settings are not import fields in this API. See
+security settings are not accepted fields in this API. See
 [manage jobs](../tasks/manage-jobs.md) for the complete authoring workflow.
 
 ## WorkflowJob

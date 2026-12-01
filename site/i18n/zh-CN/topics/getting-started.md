@@ -1,27 +1,87 @@
 # 入门
 
-要在 OrbitJob 中运行容器，先加入团队的工作区。工作区决定可访问的作业和运行记录。首次运行可以用 Console，自动化脚本可以调用 API。
+从源码构建 OrbitJob，安装到本地 kind 集群，再通过 Console 运行一个 Shell 作业。作业会打印 `hello from OrbitJob`，完成后可在执行日志中查看。
 
-## 选择起点
+## 准备环境
 
-| 任务 | 起点 |
-|---|---|
-| 执行团队提供的作业 | [运行第一个作业](tutorials/first-job.md) |
-| 创建并运行自己的容器作业 | [运行 Shell 示例](tutorials/first-job.md#create-a-job-as-an-author) |
-| 接入脚本或服务 | [调用 API](tasks/call-api.md) |
-| 为团队安装 OrbitJob | [安装 OrbitJob](setup/installation.md) |
-| 了解运行、重试和不确定结果 | [执行模型](concepts/execution-model.md) |
+- 启动支持 BuildKit 的 Docker，至少分配 4 个 vCPU 和 8 GiB 内存。Docker 存储所在磁盘至少有 40 GiB 可用空间。
+- 安装 Git、Bash、Go 1.27.4 或更高版本、GNU make、kind、Helm 4、`kubectl`、netcat、OpenSSL 和 `shasum`。`kubectl` 的主版本号和次版本号应与 kind 集群的 Kubernetes 服务端一致。构建时在 Docker 内运行 Node.js。
+- 使用默认配置时，保留本地端口 15432 和 18080，供数据库配置和 Console 访问使用。
 
-## 获取访问权限
+<a id="choose-your-starting-point"></a>
 
-向安装管理员或工作区管理员索取可信的 Console 地址，例如 `https://orbitjob.example.com/console/`。用邀请加入工作区，或使用已经加入该工作区的账户。要运行现有作业，先向管理员确认可运行哪一个。要创建自己的作业，先确认映射到工作区的执行命名空间，并申请创建作业的权限。具体授权见[管理访问权限](tasks/manage-access.md#select-the-required-capabilities)。
+## 安装到 kind
 
-用个人用户名和密码登录。在 **Account** 中选择已启用的工作区，再选择 **Open workspace**。脚本调用 API 时，单独申请有名称的 API 密钥，并在授权请求头中发送。邀请、密码、会话和管理员设置见[账户指南](accounts.md)。
+1. 克隆仓库并运行快速安装脚本。如果你已经克隆仓库，在仓库根目录运行最后一条命令即可。
 
-运行已有作业时，默认 Operator 角色可以触发作业、查看运行记录和读取日志。Viewer 如需触发作业，要另外申请授权。创建作业需要 `job:Apply`，即使受邀时选了 Administrator 角色，也需要另行授予这项权限。该角色读取执行日志也需要额外授权。实际权限取决于工作区中生效的策略。
+   ```bash
+   git clone --branch dev https://github.com/s3loy/orbitjob.git
+   cd orbitjob
+   bash scripts/quickstart.sh
+   ```
 
-## 跟踪一次执行
+   脚本会检查 Docker 资源，准备 `orbitjob-dev` 集群和 PostgreSQL，构建并加载组件镜像，然后等待 Helm 完成安装。脚本会把当前 Kubernetes 上下文切换为 `kind-orbitjob-dev`。安装完成后，终端会显示 `[quickstart] [OK] quickstart complete`。
 
-[运行第一个作业](tutorials/first-job.md)列出了触发前所需的权限。保留触发回执，直到找到对应的运行记录。该记录显示 `Succeeded`、`Failed` 或 `Canceled` 时，结果已经确认。若显示 `ExecutionUnknown` 或 `CancelUnknown`，继续跟踪这条记录。有日志读取权限时，可另行核对输出。
+   如果集群中已有 OrbitJob 安装或数据库，脚本会停止。你可以继续使用已有安装，也可以按本文末尾的升级流程操作。
 
-查找等待执行或结果尚未确定的运行，参阅[触发与观察](tasks/trigger-and-observe.md)。如需请求停止运行或解读保留的输出，参阅[取消运行](tasks/cancel-a-run.md)或[读取日志](tasks/read-logs.md)。
+2. 打开 Console 前，检查这些资源的状态。
+
+   ```bash
+   kubectl --context kind-orbitjob-dev --namespace orbitjob-system \
+     get deployments,statefulsets,daemonsets,pvc
+   ```
+
+   OrbitJob 的 Deployment 和 StatefulSet 在 `READY` 列中的两个数字应相同。日志采集器 DaemonSet 的 `READY` 应等于 `DESIRED`，归档 PVC 的状态应为 `Bound`。
+
+   组件未就绪时，先检查对应 Pod 的事件和日志，再继续操作。安装脚本失败时，保留最初的错误信息。
+
+<a id="obtain-access"></a>
+
+## 打开 Console
+
+1. 打开另一个终端，启动端口转发并保持运行。`kubectl` 开始转发后，打开 `http://localhost:18080/console/`。
+
+   ```bash
+   kubectl --context kind-orbitjob-dev --namespace orbitjob-system \
+     port-forward service/orbitjob-admin-api 18080:8080
+   ```
+
+2. 如果是全新安装，在第一个终端中读取初始密码。请妥善保管密码。
+
+   ```bash
+   kubectl --context kind-orbitjob-dev --namespace orbitjob-system \
+     get secret orbitjob-initial-admin \
+     -o 'go-template={{.data.password | base64decode}}{{"\n"}}'
+   ```
+
+3. 以 `admin` 登录。在 **Account → Change password** 中输入至少 15 个字符的新密码，再选择 **Change password and sign out**。
+4. 用新密码重新登录后，在 **Account** 中选择 Default 工作区，再选择 **Open workspace**。然后从集群中删除初始凭据。
+
+   ```bash
+   kubectl --context kind-orbitjob-dev --namespace orbitjob-system \
+     delete secret orbitjob-initial-admin
+   ```
+
+<a id="follow-one-execution"></a>
+
+## 运行 Shell 作业
+
+1. 在 Default 工作区打开 **Jobs → Create a job**，填写名称、命名空间和脚本。本地 Chart 将 `default` 命名空间映射到该工作区。
+
+   | 设置 | 值 |
+   | --- | --- |
+   | Name | `hello-orbitjob` |
+   | Namespace | `default` |
+   | Shell script | `printf 'hello from OrbitJob\n'` |
+
+   其他设置保持默认。作业使用 **Manual only** 触发方式、**Shell** 运行环境（`busybox:1.37.0`）和 120 秒超时，只尝试一次，Kubernetes Job 的退避重试次数上限为 0。
+
+2. 选择 **Review and save**，然后选择 **Check against cluster**。Admin API 需要访问镜像仓库以解析标签，kind 节点需要能够拉取解析出的镜像。核对镜像摘要，选择 **Save definition**，再选择 **Confirm save**。
+3. 等待 **Saved version is ready**。选择 **Run once**，再选择 **Confirm run**。从回执打开 **View run**，等待 Run 进入 `Succeeded`。
+4. 在 **Execution logs** 中查看 `hello from OrbitJob`，需要时选择 **Refresh output**。这个作业没有定时计划，需要检查时可再次手动运行。完成后，在端口转发所在的终端按 Ctrl+C 停止转发。
+
+## 接下来
+
+从当前源码重新构建和部署时，参阅[本地开发](local-deployment.md)。为团队集群安装时，参阅[安装 OrbitJob](setup/installation.md)。如果 kind 中已有需要保留的 OrbitJob 安装，参阅[升级 OrbitJob](operations/upgrading.md)。首次安装失败时，参阅[安装恢复](setup/installation.md#if-installation-fails)。
+
+如果团队已经为你开通账户，请在该安装环境中继续[运行第一个作业](tutorials/first-job.md)。

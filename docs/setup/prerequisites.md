@@ -13,7 +13,8 @@ cluster can follow [local development](../local-deployment.md).
 ## Choose the installation artifact
 
 Keep the chart, CustomResourceDefinitions (CRDs), migrations and images at
-one revision. The current source declares chart and application version 0.3.0.
+one revision. The current source declares chart and application version 0.3.0;
+that version is a source candidate until its release has been published.
 For a published version beginning with v0.3.0, select its tag in
 [the repository tag list](https://github.com/s3loy/orbitjob/tags) and verify the tag
 and commit on the successful
@@ -170,6 +171,10 @@ initially free backing storage. Docker Desktop's guest filesystem and the host
 filesystem containing its virtual disk must both meet the free-space check.
 These are local prerequisites, not production sizing or throughput guarantees.
 Load testing has separate CPU requirements in the [load testing guide](../loadtest-guide.md).
+
+Before installing, you should have the selected artifact or source commit,
+cluster access, a reachable database, archive storage and a plan for Console
+access. Record the namespace, storage and network choices with the installation.
 
 The default installation runs one replica each of the Admin API, Scheduler,
 Operator and archive, and two admission replicas. Before adopting an

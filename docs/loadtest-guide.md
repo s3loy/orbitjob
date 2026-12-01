@@ -28,8 +28,8 @@ The supplied profiles create 1,200 ScheduledJobs across four tenants.
 Of those, 360 use cron and 840 are triggered manually, including the 120
 webhook cases. The workload includes data processing, SQL, HTTP, operational
 checks and expected failures. It measures ScheduledJobs. See the separate
-[Functions and Workflows guide](tasks/functions-and-workflows.md) for those
-execution surfaces.
+[Functions and Workflows guide](tasks/functions-and-workflows.md) for their
+execution procedures.
 
 Keep the generated `tenant-ids.json` with the run. Preparation, execution and
 verification use its tenant ULIDs to identify the same workload. A new run ID
@@ -44,8 +44,10 @@ interpreting a dynamic result.
 
 ## Before you begin
 
-Install the current source using [local development](local-deployment.md) in a
-dedicated cluster. The harness assumes the repository's local PostgreSQL
+Install the current source using [local development](local-deployment.md),
+reusing the `orbitjob-dev` kind cluster. Reserve this installation for the full
+run: separate workload namespaces do not isolate Operator restarts or database
+faults from other users of the same installation. The harness assumes the repository's local PostgreSQL
 Deployment named `orbitjob-postgres`, database/user `orbitjob` / `postgres` and
 `psql` access inside that Pod. Its prepare/reset/fault paths are not a general
 external-database harness.
@@ -57,7 +59,7 @@ the Admin API can create run requests in the fixture namespaces. For normal
 tenant setup use [workspace administration](accounts.md) and the chart's
 namespace mappings.
 
-Install Docker, kind, kubectl, Helm, Go, curl, Git, OpenSSL and Bash. Keep the
+Install Docker, kind, kubectl, Helm 4, Go 1.27.4 or later, curl, Git, OpenSSL and Bash. Keep the
 host awake for the full run. On macOS the engine uses a process-bound
 `caffeinate -i -s` assertion, and standard preflight requires AC power. Other
 platforms need their own no-suspend arrangement. Suspension stretches schedules
@@ -77,7 +79,7 @@ export ORBITJOB_API_URL=http://localhost:18080
 kubectl config current-context
 ```
 
-Confirm that the context is the dedicated installation before running a
+Confirm that the context is the reserved installation before running a
 command that changes it. Use a fresh `RUN_ID` for each execution. The commands
 use smoke below. For qualification, select `standard` and
 `test/load/config/standard.yaml`. Run artifacts under `test/load/runs/`
@@ -127,7 +129,7 @@ process memory. The single-replica fixture's boot identity and journal sequence
 are continuity evidence.
 
 Open three additional terminals, one for each forward. Each must use the
-kubeconfig of the dedicated cluster. If you use a private kubeconfig, set its
+kubeconfig of the reserved cluster. If you use a private kubeconfig, set its
 absolute path in each terminal. The commands show the local development
 context `kind-orbitjob-dev`, the control plane namespace `orbitjob-system`,
 the load fixture namespace `orbitjob-load` and the database namespace
@@ -192,8 +194,8 @@ durable termination evidence.
 
 ### Grant fixture trigger publication
 
-The namespaces were created after chart installation. Give the Admin API only
-the fixture CR publication surface in those tool-owned namespaces:
+The namespaces were created after chart installation. In those tool-owned
+namespaces, give the Admin API only the permissions needed to publish fixture CRs:
 
 ```bash
 for namespace in $(kubectl get namespace \
@@ -268,7 +270,7 @@ go run ./scripts/loadtest settle --run-id "$RUN_ID"
 ```
 
 `settle` reports one sample of nonterminal Runs. Repeat it while those Runs
-are draining. A failed sample or a tenant with no matching rows leaves the
+remain nonterminal. A failed sample or a tenant with no matching rows leaves the
 count unknown. Even with zero in flight, continue to verification promptly.
 It checks missed projections and separately accounts for cron activity.
 
@@ -289,8 +291,8 @@ resources and fixture journal available until verification finishes.
 The fixture journal is independent of its dedupe set. Its boot identity and
 complete sequence interval must remain intact; a restart loses evidence rather
 than proving no duplicate effect. Fault checkpoints bind injection,
-restoration, readiness, submission and observation to the same run/fault/canary.
-Independent database clock samples bound timing uncertainty. Unsupported or
+restoration, readiness, submission and observation to the same run, fault and
+canary. Independent database clock samples bound timing uncertainty. Unsupported or
 missing sources cannot produce a PASS.
 
 ## 6. Read and retain the result
@@ -331,12 +333,12 @@ certificate-chain validation. Keep these limits with reported results.
 
 `scripts/loadtest-ci.sh smoke` or `standard` automates the local fixture,
 forwarding, reset, generation, prepare, trigger grants, run, settle, verify and
-report sequence. It resets all positively owned prior load tenants before
+report sequence. It resets all prior load tenants confirmed as tool-owned before
 starting, so use it only in the dedicated installation after preserving needed
 evidence. It accepts only those two profiles, not arbitrary config variants.
 Its settle loop samples up to 60 times at 15-second intervals, then still runs
-the independent verifier when the wait expires. It does not convert unknown
-settling into success.
+the independent verifier when the wait expires. An unknown settle count does not
+count as success.
 
 `make loadtest-smoke` and `make loadtest-long` run preflight only.
 `make loadtest-full` runs standard preflight and generation, then requires
@@ -371,5 +373,6 @@ go run ./scripts/loadtest clean --run-id "$RUN_ID" --confirm
 ```
 
 `clean` removes that run directory only. Stop only the forwards started for
-this run. Remove shared fixture manifests or the isolated cluster separately
-after reviewing ownership and preserving any needed execution evidence.
+this run. Remove shared fixture manifests separately after reviewing ownership
+and preserving any needed execution evidence. Retain the shared `orbitjob-dev`
+cluster for subsequent local work.

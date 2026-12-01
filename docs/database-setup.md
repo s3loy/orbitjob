@@ -247,10 +247,11 @@ before modifying PostgreSQL when using a tool that supports both checks.
   --runtime-env .runtime/database.env
 ```
 
-The input must be a regular private file with no group or other permission.
-Initial external setup checks the connection with a five-second timeout, initializes
-roles and passwords, then checks login connectivity as migrator, admin and
-runtime. It does not apply numbered migrations or create the Default workspace.
+The input must be a private regular file with no permissions for group or other
+users. Initial external setup checks the connection with a five-second timeout,
+initializes roles and passwords, then checks login connectivity as migrator,
+admin and runtime. It does not apply numbered migrations or create the Default
+workspace.
 If setup fails, keep the file and check the error before retrying. If the
 state file was written, rerun the setup command with the same paths to refresh
 the environment file. If no state was written, ask the database administrator
@@ -258,9 +259,9 @@ to check which roles or passwords changed. A fresh attempt generates new role
 passwords. Confirm that those roles belong to this installation and correct
 the error before repeating setup with the original input file.
 
-A setup machine's port-forward is not an address cluster Pods can use. Configure
-a DNS endpoint reachable by all consumers or derive a separate in-cluster Secret
-with reviewed endpoint replacement, as the kind helper does. Replacing an address
+A port-forward address on the setup machine is not reachable from cluster Pods.
+Configure a DNS endpoint reachable by all consumers or derive a separate
+in-cluster Secret with reviewed endpoint replacement, as the kind helper does. Replacing an address
 must preserve the intended database, TLS identity and credential mapping.
 
 ### TLS files
@@ -305,7 +306,7 @@ fi
 
 The following command creates a private temporary manifest and does not place
 credentials in command arguments. It requires Bash, Python 3, OpenSSL and
-kubectl. It deliberately refuses an existing Secret:
+kubectl. It refuses to overwrite an existing Secret:
 
 ```bash
 (
@@ -480,8 +481,8 @@ audited cleanup. Output remains on the separate archive PVC. Directory storage
 and identity admission have independent capacity limits; see
 [execution logs](execution-logs.md).
 
-Bounded SECURITY DEFINER functions grant Admin only the required read/identity
-surface while retaining tenant table RLS:
+Bounded SECURITY DEFINER functions grant Admin only the required read and identity
+operations while retaining tenant table RLS:
 
 | Migration | Behavior |
 |---|---|
@@ -625,7 +626,7 @@ credentials. Keep the old database and volumes until the new installation's
 history, accounts, policies, execution evidence and archive reads have been
 verified. See [backup and recovery](operations/backup-and-recovery.md).
 
-Application rollback must preserve additive schema, accounts, audit records,
+Application rollback must preserve schema additions, accounts, audit records,
 deduplication and uncertainty evidence. An older binary that lacks those
 contracts is not a compatible recovery version. Restore a coordinated backup
 when a schema rollback is required. Do not run historical down files or edit

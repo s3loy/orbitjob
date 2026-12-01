@@ -80,39 +80,6 @@ publish the same run using its recorded identity.
 Use `check:Pause` or `check:Resume` to change future scheduling. Pausing leaves
 possibly started executions to complete or be handled separately.
 
-### Verify the schedule after resuming
-
-After resuming, open **Results** and select **Refresh** to read the current
-Check state. **Next scheduled** shows the time in UTC from the Check's
-schedule. Use the recorded **Scheduled** time on a new result to verify
-which probe ran. Earlier results remain in the history with their original
-timestamps. Check the execution controls if a planned probe has not started.
-
-### Hand off evidence of recovery
-
-When a handoff starts in **Runs**, open the Check execution and select
-**Open Check result** if the link is available. This requires
-`checkrun:Get` for the retained result. The result represents the
-occurrence, while the Run shows individual Attempts. Use **Back to Run**
-to return to the Attempt you were inspecting.
-
-Open **Results** on the Check for the affected endpoint. After the next
-scheduled probe, select **Refresh**. Open a recent **Success** and compare its
-**Scheduled** and **Recorded** times with the incident window. Open the earlier
-**Failed** result separately and note which evidence it includes. Then check
-for results recorded after the success. If a newer result failed, include its
-link and report that sustained recovery is unconfirmed. Select **Copy Check
-result link** from each result and share those links, the Check name and the
-expected status with the next shift. A recipient working in another workspace
-confirms the named workspace before loading the result. The recipient needs
-an active membership and `checkrun:Get` for that result.
-
-When a status or recorded-time filter yields **No matching results**, adjust
-the selected filters to review other history. **Clear status filter** keeps
-the recorded-time range and returns to the first page. On a paused Check,
-an empty selection describes the chosen filter. Check the schedule separately
-before expecting a new result.
-
 ## Create an SLI
 
 1. On the Check, choose **Create indicator** and enter a **Name**. You can also
@@ -193,7 +160,7 @@ scope.
 
 **No budget recorded** means the installation has yet to return an evaluation
 for the objective. An evaluation can report **Coverage not established**
-when the source is inactive or the window lacks eligible observations. Use
+when the source is inactive or the window lacks eligible observations. Check
 **Evaluated** and the recorded explanation, then open the linked SLI to
 verify the source and its measurement start. **History** retains the state and
 recorded explanation for each returned window. Compare the displayed UTC
@@ -262,6 +229,39 @@ that was truncated. Use `slo:Pause` with the current version to stop normal
 evaluation and keep the definition and history. Create a replacement only
 after reviewing its intended window and confirming it meets the creation
 requirements.
+
+## Verify the schedule after resuming
+
+After resuming, open **Results** and select **Refresh** to read the current
+Check state. **Next scheduled** shows the time in UTC from the Check's
+schedule. Use the recorded **Scheduled** time on a new result to verify
+which probe ran. Earlier results remain in the history with their original
+timestamps. Check the execution controls if a planned probe has not started.
+
+## Hand off evidence of recovery
+
+When a handoff starts in **Runs**, open the Check execution and select
+**Open Check result** if the link is available. This requires
+`checkrun:Get` for the retained result. The result represents the
+occurrence, while the Run shows individual Attempts. Use **Back to Run**
+to return to the Attempt you were inspecting.
+
+Open **Results** on the Check for the affected endpoint. After the next
+scheduled probe, select **Refresh**. Open a recent **Success** and compare its
+**Scheduled** and **Recorded** times with the incident window. Open the earlier
+**Failed** result separately and note which evidence it includes. Then check
+for results recorded after the success. If a newer result failed, include its
+link and report that sustained recovery is unconfirmed. Select **Copy Check
+result link** from each result and share those links, the Check name and the
+expected status with the next shift. A recipient working in another workspace
+confirms the named workspace before loading the result. The recipient needs
+an active membership and `checkrun:Get` for that result.
+
+When a status or recorded-time filter yields **No matching results**, adjust
+the selected filters to review other history. **Clear status filter** keeps
+the recorded-time range and returns to the first page. On a paused Check,
+an empty selection describes the chosen filter. Check the schedule separately
+before expecting a new result.
 
 ## Change or remove monitoring resources
 

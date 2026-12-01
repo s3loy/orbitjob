@@ -2,8 +2,10 @@
 
 # Cancel a run
 
-A stop request can reach the Operator while a container is still running.
-After submitting the request, check the outcome of the same execution.
+Request a stop for a Job or Workflow run, then follow the same execution
+until its outcome is known. A successful cancellation request acknowledges
+the request; the later `Canceled` phase confirms that cancellation completed.
+A container can continue running while the Operator checks termination.
 
 ## Before you begin
 
@@ -21,8 +23,12 @@ without a resource-group restriction.
 
 ### Job run
 
-Open the Job run in the Console and select **Request cancel**. Check the run ID
-in the dialog, then choose **Confirm cancel request**.
+1. Open the Job run in the intended workspace and review its Attempts.
+2. Select **Request cancel**. Check the run ID in the dialog, then choose
+   **Confirm cancel request**.
+3. Return to the same Run and refresh its phase. Use
+   [Interpret the result](#interpret-the-result) to distinguish a recorded
+   request from a confirmed stop or an execution that already completed.
 
 For the CLI, configure and export the API address and tenant API key (repository: `../cli.md#configuration`).
 Enter the exact ledger instance ID, obtained by matching the trigger receipt

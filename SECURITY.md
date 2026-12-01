@@ -64,26 +64,30 @@ get of `bootstrap-api-key`, without list/update/patch. The deprecated
 
 ## Browser Console
 
-Users obtain personal accounts through single-use installation capabilities or
-workspace invitations. API keys do not identify account owners and cannot sign
-in to the Console. Initial setup requires `/orbitjob-identity` with the
-installation's Admin DSN. A persistent claimed marker prevents setup from
-reopening automatically; lost installation administration requires an operator
-recovery capability. See [accounts and recovery](docs/accounts.md).
+Helm initializes the first administrator account when installing against an
+unclaimed database. Administrators can create further accounts, and workspace
+invitations can create an account when redeemed. API keys do not identify
+account owners and cannot sign in to the Console. Manual setup and recovery
+use `/orbitjob-identity` with the installation's Admin DSN. A persistent claimed
+marker prevents initial setup from reopening automatically; lost installation
+administration requires an operator-issued recovery capability. See
+[accounts and recovery](docs/accounts.md).
 
 Passwords use Argon2id with 64 MiB memory, three iterations and parallelism one.
 They require at least 15 characters and at most 1,024 UTF-8 bytes, with a local
-common-password blocklist and rejection of short repeated patterns. This source
-provides no email reset service, OIDC, passkeys or multifactor authentication.
+common-password blocklist. Passwords formed by repeating short patterns are
+rejected. This version provides no email reset service, OIDC, passkeys or
+multifactor authentication.
 Existing-account invitation acceptance requires that account's live session and
 never changes its password. Only installation administrators issue global reset
 links. Password changes/resets revoke all sessions for the affected account.
 
 Production cookies use `__Host-orbitjob_session`, `HttpOnly`, `Secure`,
 `SameSite=Strict`, `Path=/` and no `Domain`. Only the session-secret hash is stored
-in PostgreSQL. Remembered sessions have a seven-day absolute lifetime; unchecked
-remember creates a browser-session cookie with an eight-hour server lifetime.
-Polling does not extend expiry. Browser restoration can retain session cookies;
+in PostgreSQL. Sessions with the remember option selected have a seven-day
+absolute lifetime. Without that option, the browser receives a session cookie
+and the server expires the session after eight hours. Polling does not extend
+expiry. Browser restoration can retain session cookies;
 shared-device users must sign out.
 
 A separate CSRF token stays in page memory. Cookie-authenticated writes require
@@ -128,11 +132,14 @@ query/mutation caches; discard/disconnect removes them, and disconnected clients
 drop late creation responses. A lost creation result requires reconciliation,
 without automatic replacement-key creation.
 
-Console Job, Workflow and Function authoring drafts remain in page memory for
-the current connection. Reloading, signing out, receiving a 401 or changing
-identity/workspace clears them. Server-side private draft persistence and
-recovery are unavailable. Save unfinished content outside the Console before
-ending or changing the connection.
+Console Job, Workflow and Function authoring drafts use the current tab's
+`sessionStorage`, scoped to the signed-in session and workspace. Reloading the
+tab or returning to the same workspace retains those drafts. Signing out,
+receiving a 401 or changing account/session clears them; losing workspace
+membership removes that workspace's drafts. If browser storage is unavailable,
+drafts remain in page memory only. Same-origin scripts can read stored drafts.
+Server-side private draft persistence and recovery are unavailable. Export
+unfinished content before ending the session if you need to keep it.
 
 Accepted definition-save and Function-create operations retain server-side
 actor/request identity for reconciliation. Their operation receipts identify
@@ -288,12 +295,11 @@ Function routes resolve the actual parent group and history UUID. The legacy
 snapshot route has byte/line/time bounds and no durable retention promise.
 Kubernetes garbage collection can remove that source evidence.
 
-A trusted Fluent Bit collector reads mapped task CRI paths and forwards output
-to the archive over collector mTLS; Admin uses reader mTLS. The single archive
-writer uses Runtime database
-credentials and a dedicated bounded PVC. Cursor reads, follow/search/export
-and audited DeleteLogs requests remain independently authorized. Output is inert
-text and may contain secrets. Capacity or collection failures produce gaps;
+A trusted Fluent Bit collector reads task CRI paths in mapped namespaces and
+forwards output to the archive over collector mTLS; Admin uses reader mTLS. The
+single archive writer uses Runtime database credentials and a dedicated bounded
+PVC. Cursor reads, follow/search/export and audited DeleteLogs requests remain
+independently authorized. Output is inert text and may contain secrets. Capacity or collection failures produce gaps;
 sealed archives do not prove complete coverage. See
 [execution logs](docs/execution-logs.md) for retention, integrity and recovery.
 

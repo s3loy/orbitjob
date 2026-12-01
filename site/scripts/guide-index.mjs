@@ -1,6 +1,6 @@
 const paths = {
   concepts: [
-    ['concepts/execution-model', 'See how a saved definition becomes a Run, when the Operator retries it and what each phase means.', '了解定义如何用于执行、Operator 何时重试，以及各个阶段的含义。'],
+    ['concepts/execution-model', 'See how a saved definition becomes a Run, when the Operator retries it and what each phase means.', '了解已保存的定义如何产生 Run、Operator 何时重试，以及各个阶段的含义。'],
     ['concepts/architecture', 'Find which component creates a resource, runs the workload or stores the result.', '查明由哪个组件创建资源、运行工作负载或保存结果。'],
     ['concepts/security', 'Review the trust boundaries before granting access to API clients or Kubernetes writers.', '给 API 客户端或 Kubernetes 写入方授权前，先核对各层的权限范围。'],
   ],
@@ -20,14 +20,14 @@ const paths = {
   setup: [
     ['setup/prerequisites', 'Choose a version and check access to Kubernetes, PostgreSQL and storage.', '选择要安装的版本，确认具备 Kubernetes、PostgreSQL 和存储访问权限。'],
     ['setup/installation', 'Install from release artifacts or build from source, then set up access and verify a run.', '使用发行产物或从源码安装，配置访问权限并试运行作业。'],
-    ['operations/upgrading', 'Upgrade an installation that already has a release or data to keep.', '升级已有安装，并保留原有数据。'],
+    ['operations/upgrading', 'Check compatibility, back up data and plan the upgrade of an existing installation.', '检查兼容性、备份数据，规划已有安装的升级步骤。'],
   ],
   operations: [
     ['operations/accounts', 'Set up the first administrator and give team members access to their workspace.', '创建首位管理员，并为团队开通工作区权限。'],
     ['operations/troubleshooting', 'Start with the observed failure and collect evidence from the affected component.', '根据故障现象定位组件，查阅对应的事件、日志和运行记录。'],
     ['operations/monitoring', 'Check whether Prometheus is scraping current metrics and which alerts are firing.', '查看 Prometheus 是否采集到了最新指标，以及有哪些告警正在触发。'],
     ['operations/backup-and-recovery', 'Stop writers, back up the database and execution data, then test a separate restore.', '停止写入，备份数据库和执行数据，再在隔离环境中验证恢复。'],
-    ['operations/upgrading', 'Drain accepted work, apply a candidate and verify the installation before resuming submissions.', '等待已接受的任务结束，升级后通过验收再恢复提交。'],
+    ['operations/upgrading', 'Stop submissions and writers, migrate data and verify the upgrade before resuming work.', '停止提交和写入，迁移数据并验证升级结果，再恢复工作。'],
     ['operations/limitations', 'Check which upgrades, recovery procedures and workload conditions have been verified.', '查看哪些升级、恢复和工作负载场景已经验证。'],
     ['operations/maintenance', 'Maintain an existing local kind installation without discarding its data.', '维护已有的本地 kind 安装并保留其中的数据。'],
   ],

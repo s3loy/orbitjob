@@ -1,13 +1,14 @@
 # OrbitJob usage
 
-If you already have workspace access, start with [Run your first job](docs/tutorials/first-job.md).
-Open the Console at your installation’s `/console/` address. For scripts, use
-the API address and a named key issued by your administrator. These guides
-describe the current source and its matching component images.
+To install OrbitJob locally, start with [Getting started](docs/getting-started.md).
+If you already have workspace access, follow [Run your first job](docs/tutorials/first-job.md)
+at your installation's `/console/` address. For scripts, use the API address
+and a named key issued by your administrator. These guides describe the
+current source and its matching component images.
 
 ## Getting started
 
-- [Choose your first-use path](docs/getting-started.md)
+- [Install OrbitJob locally](docs/getting-started.md)
 - [Run your first job](docs/tutorials/first-job.md)
 - [Prepare installation prerequisites](docs/setup/prerequisites.md)
 - [Install on Kubernetes](docs/setup/installation.md)
@@ -19,7 +20,7 @@ describe the current source and its matching component images.
 - [Cancel an execution](docs/tasks/cancel-a-run.md)
 - [Read and download execution logs](docs/tasks/read-logs.md)
 - [Manage workspace access](docs/tasks/manage-access.md)
-- [Call the HTTP API safely](docs/tasks/call-api.md)
+- [Call the HTTP API](docs/tasks/call-api.md)
 - [Use Functions and Workflows](docs/tasks/functions-and-workflows.md)
 - [Configure Checks, SLIs and SLOs](docs/tasks/checks-and-slos.md)
 

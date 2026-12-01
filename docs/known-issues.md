@@ -7,6 +7,16 @@ The [project status](status.md) describes the capabilities available in source.
 
 ## Current implementation gaps
 
+### Admin registry policy has no Helm configuration values
+
+The Admin process accepts `IMAGE_APPROVED_REGISTRIES` and
+`IMAGE_PRIVATE_REGISTRIES`, but the current chart exposes neither dedicated
+values for them nor a general environment override. Helm `--set` alone cannot
+configure these process options. If your workload registry needs a policy
+extension, maintain a reviewed Deployment customization and verify Admin's
+registry access separately from node image pulls. A node mirror does not
+configure the Admin resolver. See [registry mirrors](operations/registry-mirrors.md).
+
 ### Check results can lack observed response data
 
 The stored configuration and final Run phase can outlast probe output. Use

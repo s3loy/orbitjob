@@ -20,14 +20,20 @@ and timeout. See [execution model](../concepts/execution-model.md).
 
 ## Use the Console
 
-Open **Jobs**, select the job and choose **Trigger**. Review the target and
-submit. The Console associates the operation with a stable request key and
-retains accepted Job receipts across navigation and reloads in the same
-browser tab, account session and workspace.
-Open **Request details** and record the resource namespace/name, **Occurrence**
-(`occurrence_key`) and **Intent** (request key). Select **View run** when
-it appears. If you open a record from the job's **Runs** tab, compare
-**Occurrence key** under **Run identity & trigger** with the receipt.
+1. Open **Jobs**, select the job and choose **Trigger**. Review the target
+   and choose **Confirm trigger**.
+2. Keep the receipt. Open **Request details** and record the resource
+   namespace/name, **Occurrence** (`occurrence_key`) and **Intent** (request key).
+3. Select **View run** when it appears. If you open a record from the job's
+   **Runs** tab, compare **Occurrence key** under **Run identity & trigger**
+   with the receipt.
+4. Check the matching Run's phase and Attempts. `Succeeded`, `Failed` and
+   `Canceled` are terminal outcomes. If the Run is still waiting or its
+   outcome is unknown, [follow the accepted request](#follow-the-accepted-request).
+
+The Console associates the operation with a stable request key and retains
+accepted Job receipts across navigation and reloads in the same browser tab,
+account session and workspace.
 
 On the Run, **Run revision** identifies the definition used for that execution.
 For a Job Run, choose **Recorded Job definition** to inspect the saved image,
@@ -62,35 +68,6 @@ Review the parent's final phase and sibling steps before reporting the batch
 outcome. The link requires independent `workflow:Get` on that revision.
 When handing off, share the parent Run link and the specific child Run link
 with a reader who has both grants.
-
-## Review the shift in Overview
-
-Open **Overview** in the workspace for the shift. **Last 24 hours** counts
-Runs created in the displayed interval using each Run's current phase.
-Select **Stop unconfirmed** or **Outcome unknown** when either state appears.
-The link opens **Runs** with the same time interval and the selected phase.
-Open the specific Run to review its Attempts and the available evidence.
-Use [the cancellation result guide](cancel-a-run.md#interpret-the-result)
-when the previous shift could not confirm a stop.
-
-To review older unresolved work, open **View all runs** and select the phase
-without a created time range. An accepted request may still be waiting for a
-Run to enter the ledger. Use its receipt to follow that request.
-
-In **Runs**, use **Started from** to narrow a mixed history to a recorded
-trigger. Select **Schedule** for scheduled Job Runs or **Workflow** for
-Workflow step Runs. The list and its matching counts use the same trigger,
-phase and created-time range. When a shared address specifies a trigger and
-the connected installation cannot apply it, choose **Clear trigger filter**
-to browse the remaining selection.
-
-For a count of recorded work by waiting state, open **Runs** and select
-**All phases**. **Waiting states in the Run ledger** shows separate counts for
-**Pending**, **Preparing attempt**, and **Retry waiting**, including zero counts.
-Select a count to inspect the specific phase with the same created time range
-and execution filters. Zero means no Run in the selected scope currently has
-that phase. For an accepted request still awaiting its first Run record, follow
-the original request receipt.
 
 ## Follow the accepted request
 
@@ -222,6 +199,35 @@ and attempts without that evidence may have no recorded placement.
 `ExecutionUnknown` and `CancelUnknown`
 remain nonterminal. Missing logs or Kubernetes objects are insufficient evidence
 of success, failure or cancellation.
+
+## Review the shift in Overview
+
+Open **Overview** in the workspace for the shift. **Last 24 hours** counts
+Runs created in the displayed interval using each Run's current phase.
+Select **Stop unconfirmed** or **Outcome unknown** when either state appears.
+The link opens **Runs** with the same time interval and the selected phase.
+Open the specific Run to review its Attempts and the available evidence.
+Use [the cancellation result guide](cancel-a-run.md#interpret-the-result)
+when the previous shift could not confirm a stop.
+
+To review older unresolved work, open **View all runs** and select the phase
+without a created time range. An accepted request may still be waiting for a
+Run to enter the ledger. Use its receipt to follow that request.
+
+In **Runs**, use **Started from** to narrow a mixed history to a recorded
+trigger. Select **Schedule** for scheduled Job Runs or **Workflow** for
+Workflow step Runs. The list and its matching counts use the same trigger,
+phase and created-time range. When a shared address specifies a trigger and
+the connected installation cannot apply it, choose **Clear trigger filter**
+to browse the remaining selection.
+
+For a count of recorded work by waiting state, open **Runs** and select
+**All phases**. **Waiting states in the Run ledger** shows separate counts for
+**Pending**, **Preparing attempt**, and **Retry waiting**, including zero counts.
+Select a count to inspect the specific phase with the same created time range
+and execution filters. Zero means no Run in the selected scope currently has
+that phase. For an accepted request still awaiting its first Run record, follow
+the original request receipt.
 
 ## Recover an uncertain trigger
 

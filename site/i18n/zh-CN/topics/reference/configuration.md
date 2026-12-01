@@ -37,7 +37,7 @@ BASH
 
 ## 数据库环境变量解析
 
-每行使用第一个非空变量。DSN 必须标识该组件使用的角色；共享回退变量不代表所有者连接适合应用使用。
+每行使用第一个非空变量。DSN 必须标识该组件使用的角色；多个组件共用回退变量，并不意味着应用可以使用所有者连接。
 
 | 进程 | 解析顺序 |
 | --- | --- |
@@ -59,6 +59,8 @@ BASH
 | `CONSOLE_RECOVERY_CONTACT` | 未登录状态下的密码恢复页面可选的公开 HTTPS 支持页面或单个 `mailto:` 地址。Helm 从 `adminapi.console.recoveryContact` 设置该值。 |
 | `OPERATOR_NAMESPACE_TENANTS` | Operator 和额外 Admin 路由使用的显式命名空间与租户映射。 |
 | `LOG_ARCHIVE_URL` | 内部归档端点。Admin 读取方使用挂载的读取方证书、密钥和 CA。 |
+| `IMAGE_APPROVED_REGISTRIES` | 额外允许的 OCI 镜像仓库主机，以逗号分隔，可包含端口。Admin 镜像解析器默认允许 Docker Hub 和 GHCR。每项填写主机，不填写 URL 或仓库路径；标签解析使用 HTTPS，且只连接公开地址。 |
+| `IMAGE_PRIVATE_REGISTRIES` | Admin 镜像解析器可以连接其私有地址或共享网络地址的 OCI 镜像仓库主机，以逗号分隔。这些主机同时被加入允许解析的列表。回环、链路本地和其他非全局单播地址仍被阻止。这是安装配置，不接受 API 调用方通过请求字段指定。 |
 
 ### HTTP 限流
 
@@ -76,7 +78,7 @@ Chart 根据 `adminapi.rateLimits` 设置环境变量。变量为空或值无效
 
 Operator 默认调度间隔为五秒（`OPERATOR_SCHEDULE_INTERVAL_SEC`），保留处理间隔为五分钟（`OPERATOR_RETENTION_INTERVAL_MIN`），健康端口为 `8082`（`OPERATOR_HEALTH_PORT`）。Scheduler 健康端口默认为 `6060`（`SCHEDULER_HEALTH_PORT`）。这些设置不构成调度延迟或可用性保证。
 
-归档将数据保存在 `LOG_DIRECTORY` 下，默认目录为 `/data`。字节限制使用 `LOG_TOTAL_BYTES`、`LOG_RUN_BYTES`、`LOG_HEAD_BYTES`、`LOG_WORKFLOW_BYTES`、`LOG_TENANT_BYTES`、`LOG_DECLARED_BYTES` 和 `LOG_RESERVE_BYTES`。更改前应阅读[归档容量参考](../execution-logs.md)；降低配置预算不能创造文件系统空间，也不能安全丢弃受保护证据。
+归档将数据保存在 `LOG_DIRECTORY` 下，默认目录为 `/data`。字节限制使用 `LOG_TOTAL_BYTES`、`LOG_RUN_BYTES`、`LOG_HEAD_BYTES`、`LOG_WORKFLOW_BYTES`、`LOG_TENANT_BYTES`、`LOG_DECLARED_BYTES` 和 `LOG_RESERVE_BYTES`。更改前应阅读[归档容量参考](../execution-logs.md)；降低配置预算不会释放文件系统空间，也不能安全丢弃受保护证据。
 
 ## CLI 连接设置
 

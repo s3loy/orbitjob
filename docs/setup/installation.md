@@ -27,7 +27,18 @@ KUBE_CONTEXT=$(kubectl config current-context) &&
   printf 'Kubernetes context: %s\n' "$KUBE_CONTEXT"
 ```
 
-Choose one of the following artifact paths.
+Complete the installation in this order:
+
+1. Choose one artifact path below: a verified release package or a source build.
+2. Prepare the release and execution namespaces, then configure the database.
+3. Choose Console access and review networking and storage values.
+4. Render the chart, verify image access and install the release.
+5. Verify hooks, database access, sign-in and a complete workload execution.
+
+The capacity and GPU checks are for reviewing a particular workload environment;
+use them when those checks are part of your installation plan. The later
+workstation and workspace sections apply when handing off or extending an
+existing installation.
 
 ## Use a packaged release
 
@@ -135,12 +146,17 @@ installation. Continue at
 
 ### Use the packaged CLI
 
+The CLI is optional for installation. Use it to inspect an existing release
+from another workstation. Use a separate Bash terminal for this subsection;
+keep the installation terminal and its variables for the remaining steps.
+
 Verify the archive before extracting it, then check `SHA256SUMS` in the
 extracted directory. Use the accompanying README for both checks. Compare
 `RELEASE` with the version and source
 revision from the delivery record. Select the executable for the machine
 on which you run the CLI. The package supplies the executable and requires no
-Go toolchain or checkout on this machine.
+Go toolchain or checkout on this machine. Run the following block from the
+verified, unpacked package directory.
 
 ```bash
 unset ORBITJOB_CLI
@@ -336,9 +352,9 @@ PY
 Stop when another release owns a resource or already maps the namespace.
 Choose a different namespace, extend the owning release, or coordinate a
 separate handoff with its maintainer. Keep the original Helm ownership and
-bindings until that handoff is complete. A clear result covers this ownership
-check. Review the rendered resources and validate the full candidate before
-installation or upgrade.
+bindings until that handoff is complete. A result without ownership conflicts
+covers this check only. Review the rendered resources and validate the full
+candidate before installation or upgrade.
 
 ### Create namespaces and prepare the database
 
@@ -702,8 +718,8 @@ eligible node](../operations/registry-mirrors.md#check-local-images-before-an-of
 Use a fresh canary pull to verify registry delivery where the installation
 depends on it.
 
-Keep the install pending until its required image delivery route, digest and
-node platform are verified. When changing image values, render again and
+Install only after verifying the required image delivery route, digest and
+node platform. When changing image values, render again and
 repeat the checks for the affected repositories or local references.
 
 ### Install the release
@@ -897,16 +913,18 @@ Verify workload execution using the checks below before accepting new work.
 Open `/console/` on the configured origin. For HTTPS, resolve browser
 certificate errors before entering credentials. For a new database, follow
 **First sign-in** in the Helm output. In a private terminal using the installation's Kubernetes
-context, run its `kubectl` password retrieval command. Sign in as `admin`,
-confirm that the Default workspace opens, and change the initial password.
+context, run its `kubectl` password retrieval command. Sign in as `admin`
+and replace the initial password. Sign in again with the new password,
+confirm that the Default workspace opens, then remove the initial credential
+using the cleanup command in the notes.
 The Helm output includes the release namespace in the retrieval and cleanup
 commands. For a database with existing accounts, sign in with an existing
 account. See [first sign-in and credential cleanup](../accounts.md#fresh-helm-installation).
 
 Before admitting normal work, [run the Shell example](../tutorials/first-job.md#create-a-job-as-an-author)
-in the mapped namespace. Wait for the revision, trigger it and check that the
-Run succeeds and the archive contains the expected output. Verify one denied
-operation with an appropriately restricted identity. Set up
+in the mapped namespace. Wait for the revision to be ready, trigger it and check
+that the Run succeeds and the archive contains the expected output. Verify one
+denied operation with an appropriately restricted identity. Set up
 [monitoring](../operations/monitoring.md) and test
 [backup and recovery](../operations/backup-and-recovery.md).
 Use the [batch handoff checks](../operations/monitoring.md#hand-off-an-installation-before-a-batch)

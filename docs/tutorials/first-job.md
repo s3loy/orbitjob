@@ -1,23 +1,22 @@
 # Run your first job
 
-Start with a job your team already runs, or [create a manual Shell job](#create-a-job-as-an-author)
-that prints `hello from OrbitJob`. In both exercises, the trigger returns a
-receipt. Use it to find your run and see how it ended.
+Run a job your team already uses, or [create a manual Shell job](#create-a-job-as-an-author)
+that prints `hello from OrbitJob`. In either exercise, you use the trigger
+receipt to open the matching Run and check its result.
 
 ## Before you begin
 
-Your installation needs the Console, a running Operator and a workspace
-with a configured execution namespace. If you just completed a fresh Helm
-installation, [sign in as `admin`](../accounts.md#fresh-helm-installation) and
-use the Default workspace. To join an existing installation, obtain its
-Console address and a workspace invitation.
+Use an installation with the Console, a running Operator and a workspace with
+a mapped execution namespace.
 
-Both exercises need `job:List`, `job:Get` and `job:Trigger` to start the
-run, and `instance:List` and `instance:Get` to follow it. Ask for
-`instance:ReadLogs` to read the output. These actions need access without a
-resource-group restriction. The default Operator invitation includes them.
-See [workspace access](../tasks/manage-access.md) if your workspace customizes
-its roles or policies.
+- After a fresh Helm installation, [sign in as `admin`](../accounts.md#fresh-helm-installation)
+  and use the Default workspace. For an existing installation, use its Console
+  address and your workspace invitation or account.
+- Both exercises require `job:List`, `job:Get` and `job:Trigger` to find and
+  start the job, and `instance:List` and `instance:Get` to follow the Run. Ask
+  for `instance:ReadLogs` to read output. Use credentials without a resource-group
+  restriction. The **Run workloads** access preset includes these grants. For a
+  custom role, see [workspace access](../tasks/manage-access.md).
 
 Sign in with your account. If the Console opens a different workspace, use
 **Account → Open workspace** to select the intended one.
@@ -29,81 +28,81 @@ to run.
 
 1. Open **Jobs**, find the job and verify its namespace, image, command,
    timeout and retry settings.
-2. If the job shows **Paused**, ask its author to review and resume it.
-   Otherwise, select **Trigger**, review the request and choose
+2. If the job shows **Paused**, ask its author to review and resume it. When
+   the job is ready, select **Trigger**, review the request and choose
    **Confirm trigger**. Keep the receipt. The initial phase can be blank
    until the Operator reports it.
-3. Select **View run** when it appears on the receipt. To look it up yourself,
-   open a candidate run from the job's **Runs** tab. Compare **Occurrence key**
-   under **Run identity & trigger** with **Occurrence** under the receipt's
-   **Request details**.
+3. Select **View run** when it appears on the receipt. To find the Run in
+   **Runs** yourself, match **Occurrence key** under **Run identity & trigger**
+   to **Occurrence** in the receipt's **Request details**.
 4. Look for `Succeeded`, `Failed` or `Canceled` on the matching run.
-   **Attempts and container logs** shows each time OrbitJob tried to run it.
+   Review the Attempt details for each time OrbitJob tried to run it.
 5. If you have access, open **Execution logs** to inspect retained events and
    output. Check collection warnings and gaps before relying on the output.
 
-With Forbid concurrency, the receipt can appear while an earlier run is
-still active. If that happens or the run's outcome stays unknown, keep the
-receipt and [follow the accepted request](../tasks/trigger-and-observe.md#follow-the-accepted-request).
-See [read execution logs](../tasks/read-logs.md) if the archive is unavailable
-or reports a gap.
+With Forbid concurrency, an accepted Run can wait for an earlier Run to finish.
+If the Run is waiting or its outcome stays unknown, keep the receipt and
+[follow the accepted request](../tasks/trigger-and-observe.md#follow-the-accepted-request).
+If the archive is unavailable or reports a gap, see
+[read execution logs](../tasks/read-logs.md).
 
 ## Create a job as an author
 
-The initial `admin` account has authoring and log access in Default. For
-another account, check [`job:Apply` and log access](../accounts.md#grant-job-authoring-access)
-in the intended workspace. Use a namespace mapped to that workspace and an
-approved BusyBox image. The Admin API resolves image tags during the cluster
-check. The node still needs access to pull the image, and the image must run
-as a non-root user. Verifying the output requires `instance:ReadLogs` and an
-installation that archives execution output.
+Use the initial `admin` account in Default or confirm that your account has
+[`job:Apply` and log access](../accounts.md#grant-job-authoring-access) in the
+target workspace. Confirm that the default BusyBox image is approved and
+that the node can pull it and run it as a non-root user. If your installation
+requires another approved image, use that image instead. The cluster check
+resolves its tag. For the output
+check, the installation must archive execution logs and your account needs
+`instance:ReadLogs`.
 
-For a workload that requires a GPU, check the
-[execution environment and the installed release](../setup/installation.md#check-gpu-prerequisites-for-an-execution-environment)
-before preparing the definition.
+1. Open **Jobs → Create a job**. Enter `hello-orbitjob` or another unused
+   name you have permission to use. Choose the mapped namespace. In
+   **Shell script**, enter `printf 'hello from OrbitJob\n'` and leave the
+   additional arguments empty.
 
-1. Open **Jobs → Create a job**. Use the following settings.
+   Keep these defaults for the exercise.
 
-   | Setting | Value |
+   | Setting | Default |
    |---|---|
-   | Name | `hello-orbitjob` or another unused name covered by your authoring grant |
-   | Namespace | The mapped execution namespace |
    | Trigger mode | **Manual only** |
    | Runtime | **Shell** (`busybox:1.37.0`) |
    | Execution method | **Shell script** |
-   | Shell script | `printf 'hello from OrbitJob\n'` |
-   | Timeout in seconds | 60 |
+   | Timeout in seconds | 120 |
    | **Maximum attempts** under **Run policies** | 1 |
    | Kubernetes Job backoff limit | 0 |
 
-   Replace the Hello example in **Shell script** and leave the additional
-   arguments empty. Pin an approved digest if you require reproducible image
-   content.
+   **Manual only** keeps the example unscheduled. One Attempt and a backoff
+   limit of zero keep both retry layers disabled. Use an approved image
+   digest if you need reproducible image content.
 
 2. Select **Review and save**, then **Check against cluster**. Inspect the
    resolved image digest and any Kubernetes admission changes. Verify the resource
-   requests, limits and **Kubernetes Job backoff limit**. Keep retries disabled
-   for this exercise. Execution policy version 1 requires a retry-safe
-   declaration to enable repeated execution.
-3. Select **Save definition**, then **Confirm save**. Keep the save receipt
-   and wait for **Saved version is ready**. Saving writes the definition.
-   Readiness confirms that the Operator has projected the saved revision.
-   If checks pause, select **Check readiness again**. If a newer version is
-   active, open the job and review that version before triggering it.
+   requests, limits and **Kubernetes Job backoff limit** in the checked definition.
+3. Select **Save definition**, then **Confirm save**. Keep the receipt and
+   wait for **Saved version is ready**. At that point, the Console has found
+   the revision that the Operator created from your saved definition.
 4. Select **Run once**, choose **Confirm run** and follow the receipt to
    **View run**. Confirm the `Succeeded` phase on the run.
-5. In **Execution logs**, select **Refresh output** as needed and look for
-   `hello from OrbitJob`. Use the phase to verify completion and the log to
-   verify the message. If the archive reports a gap or capacity rejection,
-   use [the log recovery procedure](../tasks/read-logs.md).
+5. In **Execution logs**, select **Refresh output** as needed. The expected
+   output is `hello from OrbitJob` and the Run has one successful Attempt.
+
+If readiness checks pause, select **Check readiness again**. If a newer
+version is active, open the job and review that version before triggering it.
+Execution policy version 1 requires a retry-safe declaration when you enable
+repeated execution for another job. For a GPU workload, check the
+[execution environment and the installed release](../setup/installation.md#check-gpu-prerequisites-for-an-execution-environment)
+before preparing its definition.
 
 If a save response is lost, keep the draft and select **Check save outcome**
-before another save. If the cluster check reports an image error, send the
-image reference and check error to the installation administrator. If the Run
-stalls at startup after saving, keep the receipt and use
+before another save. For a cluster-check image error, send the image reference
+and error to the installation administrator. If the Run stalls at startup, keep
+the receipt and use
 [Pod image pull troubleshooting](../operations/troubleshooting.md#pods-cannot-pull-or-start-their-image)
-to distinguish pull errors and container startup errors. See
-[manage jobs](../tasks/manage-jobs.md) for authoring and save recovery.
+to check image pull and container startup separately. If the archive reports a
+gap or capacity rejection, use [the log recovery procedure](../tasks/read-logs.md).
+See [manage jobs](../tasks/manage-jobs.md) for authoring and save recovery.
 
 ## Finish the exercise
 

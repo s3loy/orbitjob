@@ -7,22 +7,27 @@ latest recorded execution outcome.
 
 ## Before you begin
 
-For a job, open the run from **Jobs** or **Runs**. You need
-`instance:ReadLogs` with a credential that has no resource-group restriction.
-If a personal account can read a Run but its retained logs are denied,
+Find the execution in its workspace and obtain the corresponding log grant:
+
+- For a Job, open the Run from **Jobs** or **Runs**. Opening the Run requires
+  `instance:Get`; reading output requires `instance:ReadLogs`. Use a credential
+  that has no resource-group restriction.
+- For a Workflow, open its recorded task graph, select a task and follow the
+  link to its step Run. That page shows the Run revision and recorded evidence.
+  **Open current job** appears when the current source can be looked up in the
+  workspace. Opening the parent requires `workflow:Get`. Opening the step and
+  reading its logs use the Job-run grants above.
+- For a Function, open a completed run under **Invocations**. You need
+  `function:Get` for the invocation detail and `function:ReadLogs` for its output. If your credential is restricted to a
+  resource group, use the invocation route for a Function in that group.
+- For a Check, open the execution Run from the Check result or from **Runs**.
+  The Run identifies it as **Check execution**. Its retained probe output uses
+  the Job-run grants above. Opening the Check result requires `checkrun:Get`.
+
+If your personal account can read a Run but its retained logs are denied,
 choose **Check log permission** in **Execution logs**. Account fills in the
 exact Run grant. Select **Check policy grant** to check it, then use
 **Return to previous page** to reopen the Run with its selection.
-For a workflow, open its recorded task graph, select a task and follow
-the link to its step run. That page shows the Run revision and the evidence
-recorded for it. **Open current job** appears when the current source can be
-looked up in the workspace.
-For a Function, open a completed run under **Invocations**. You need
-`function:ReadLogs` on the Function. If your credential is restricted to a
-resource group, use the invocation route for a Function in that group.
-For a Check, open the execution Run from the Check result or from **Runs**.
-The Run identifies it as **Check execution**. Inspect its recorded Attempts
-and **Execution logs** for probe output.
 
 OrbitJob looks up the archive using the run's recorded identity. If the
 Function definition is unavailable, its log URL can stop working even while
@@ -30,12 +35,22 @@ the files are still on disk.
 
 ## Inspect output in the Console
 
-Select one Attempt or all Attempts, filter by stage, or search the retained
-text. On a Job or Workflow step Run, either Attempt selector updates the
-address. The address also keeps the selected log stage. Reopen or share the
-address to restore those selections. From Attempt details, choose **View
-retained output** to open the corresponding archive filter. Use it when
-**Container logs** can no longer read the original Pod.
+1. Select **Command output** for retained container stdout and stderr. Select
+   **Platform events** for execution-stage observations such as admission and
+   container startup. Admission in the execution ledger can precede container
+   startup. Use **All stages** to read the output and events together, including
+   preparation and exit records. **Download filtered logs** applies the selected
+   stage, Attempt and search.
+
+2. Select one Attempt or all Attempts, filter by stage, or search the retained
+   text. On a Job or Workflow step Run, either Attempt selector updates the
+   address. The address also keeps the selected log stage. Reopen or share the
+   address to restore those selections. From Attempt details, choose **View
+   retained output** to open the corresponding archive filter. Use it when
+   **Container logs** can no longer read the original Pod.
+3. Check the collection state and any gap markers. If the archive is still
+   collecting, follow it for new output. Confirm the execution outcome from
+   the Run phase.
 
 For an active Job Run with an Attempt, select **Check Pod scheduling** and
 then **Read logs**. **Pod waiting for scheduling** shows the verified Pod
@@ -48,13 +63,6 @@ Function invocation, open **Container logs and Job evidence** and select
 **Read logs**. A retained Kubernetes Job can supply its final failure
 condition even if the container output cannot be read. Check the Run phase
 separately for the ledger's current outcome.
-
-Select **Command output** for retained container stdout and stderr. Select
-**Platform events** for execution-stage observations such as admission and
-container startup. Admission in the execution ledger can precede container
-startup. Use **All stages** to read the output and events together, including
-preparation and exit records. **Download filtered logs** applies the selected
-stage, Attempt and search.
 
 Log rows display the recorded date and time in UTC. Hover over the time to
 see the archive timestamp at its recorded precision. A time marked

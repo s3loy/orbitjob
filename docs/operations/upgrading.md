@@ -24,6 +24,18 @@ maintenance access and authority to pause every affected workload. Obtain:
   PostgreSQL, archive, collectors, Secrets and the migration input channel.
 - A defined maintenance window, test workload and decision point for recovery.
 
+Work through the upgrade in five stages:
+
+1. Identify the installed release and prepare the candidate without stopping work.
+2. Save the live configuration, block new submissions and drain accepted work.
+3. Stop the old writers and verify a coordinated backup.
+4. Apply the reviewed CRDs and upgrade with the candidate values.
+5. Check history, account access, logs and one controlled execution, then restore
+   only the pauses introduced by this maintenance window.
+
+Certificate renewal and uninstall are separate tasks at the end of this page.
+Use the failure-recovery section if a stage cannot complete.
+
 Verify the candidate in an isolated environment before changing a retained
 installation. Read [database compatibility](../database-setup.md#migration-execution-and-compatibility)
 and the applicable [known limitations](../known-issues.md). For a worked
