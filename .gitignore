@@ -49,6 +49,9 @@ go.work.sum
 .worktrees/
 .rtk/
 
+# Local experiments are maintained outside the production source tree.
+/experiments/
+
 bin/
 docs/superpowers/
 
