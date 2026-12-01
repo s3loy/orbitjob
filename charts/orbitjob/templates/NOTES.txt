@@ -1,0 +1,130 @@
+OrbitJob release {{ .Release.Name }} in namespace {{ .Release.Namespace }}
+
+Open the Console and sign in
+
+After reconnecting, confirm the intended Helm revision is deployed before
+using these instructions.
+
+Load the kubeconfig for this installation and set KUBE_CONTEXT to the context
+used by Helm. Set it in each terminal that runs these commands. List the
+available contexts with kubectl config get-contexts -o name. The Console opens
+in your browser and does not require the OrbitJob CLI.
+
+{{- $context := `"${KUBE_CONTEXT:?Set KUBE_CONTEXT to the installation context}"` }}
+{{- $origin := .Values.adminapi.console.publicOrigin }}
+{{- $loopback := regexMatch `^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$` $origin }}
+{{- if and .Values.adminapi.console.allowInsecureLocalhost (or (empty $origin) $loopback) }}
+{{- $origin = default "http://localhost:8080" $origin }}
+{{- $local := urlParse $origin }}
+{{- $port := default "80" (regexFind "[0-9]+$" (regexFind ":[0-9]+$" $local.host)) }}
+
+1. Open the Console. Keep this command running in its terminal:
+   kubectl --context {{ $context }} -n {{ .Release.Namespace }} port-forward --address {{ $local.hostname }} service/orbitjob-admin-api {{ $port }}:{{ .Values.adminapi.service.port }}
+   Confirm the terminal shows forwarding on the address you will open.
+   Open {{ $origin }}/console/ in your browser.
+{{- else if $origin }}
+
+1. Open the Console in your browser:
+   {{ $origin }}/console/
+{{- else }}
+
+1. Set the Console address before signing in.
+   Set adminapi.console.publicOrigin to the HTTPS address users will open.
+   An internal DNS name or a private IP served by your HTTPS gateway can be used.
+   For local testing on the installation machine, enable loopback HTTP in
+   adminapi.console.allowInsecureLocalhost.
+{{- end }}
+
+2. First sign-in
+   For a new database, sign in as admin. Read the generated password in a
+   separate private terminal:
+   kubectl --context {{ $context }} -n {{ .Release.Namespace }} get secret orbitjob-initial-admin -o 'go-template={{ `{{with .data.password}}{{. | base64decode}}{{"\n"}}{{else}}The initial password is missing. Check the installation state.{{end}}` }}'
+
+   After signing in, change the password under Account. Sign in with the new
+   password, then remove the initial credential:
+   kubectl --context {{ $context }} -n {{ .Release.Namespace }} delete secret orbitjob-initial-admin
+
+   If the database already contains accounts, sign in with an existing account.
+   The initial Secret may already have been removed.
+
+Check the latest Helm revision before reopening these instructions:
+  helm get metadata {{ .Release.Name }} -n {{ .Release.Namespace }} --kube-context {{ $context }}
+Set RELEASE_REVISION to that revision when it matches the intended change and
+has status deployed. Then open its notes:
+  helm get notes {{ .Release.Name }} -n {{ .Release.Namespace }} --kube-context {{ $context }} --revision "${RELEASE_REVISION:?Set the confirmed deployed revision}"
+
+Console and Admin API network access
+Use the configured Console origin for browser sign-in, including its port.
+The Ingress and Service details below describe network routing.
+{{- if .Values.adminapi.ingress.enabled }}
+Ingress: {{ .Release.Namespace }}/orbitjob-admin-api
+{{- if .Values.adminapi.ingress.host }}
+Ingress routing hostname: {{ .Values.adminapi.ingress.host }}
+Point this hostname to the existing Ingress controller's reachable address.
+{{- else }}
+Discover the Ingress controller address:
+  kubectl --context {{ $context }} -n {{ .Release.Namespace }} get ingress orbitjob-admin-api -o jsonpath='{range .status.loadBalancer.ingress[*]}{.ip}{.hostname}{"\n"}{end}'
+An empty status does not provide a routing address. Obtain the controller address from your gateway administrator.
+{{- end }}
+The chart requires an existing Ingress controller. Only /, /console, /api/v1 and /openapi.json are forwarded; /metrics and /healthz are excluded.
+{{- if .Values.adminapi.ingress.tls.enabled }}
+TLS terminates at the controller using the existing Secret {{ .Values.adminapi.ingress.tls.secretName }} in namespace {{ .Release.Namespace }}. Certificate provisioning and renewal are managed separately.
+{{- else }}
+Configure HTTPS and access controls at the gateway before sending credentials over a public network. This Ingress does not configure TLS.
+{{- end }}
+{{- else if eq .Values.adminapi.service.type "LoadBalancer" }}
+Discover the assigned load balancer hostname or IP:
+  kubectl --context {{ $context }} -n {{ .Release.Namespace }} get service orbitjob-admin-api -o jsonpath='{range .status.loadBalancer.ingress[*]}{.ip}{.hostname}{"\n"}{end}'
+Load balancer Service port: {{ .Values.adminapi.service.port }}
+An empty status means no address is available from Kubernetes yet.
+{{- else if eq .Values.adminapi.service.type "NodePort" }}
+Discover the allocated node port:
+  kubectl --context {{ $context }} -n {{ .Release.Namespace }} get service orbitjob-admin-api -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}{"\n"}'
+Obtain the node address for gateway routing from your cluster administrator. Kubernetes does not assign a public node address through this chart.
+{{- else }}
+The Admin API Service is internal to the cluster.
+{{- end }}
+{{- if ne .Values.adminapi.service.type "ClusterIP" }}
+Direct {{ .Values.adminapi.service.type }} access exposes the entire HTTP service, including /metrics and /healthz. Apply gateway HTTPS and network access controls before public use; enable Ingress when path filtering is required.
+{{- end }}
+{{- if $origin }}
+
+Administrator recovery
+If no installation administrator can sign in, use a Kubernetes identity that can
+execute commands in the Admin Pod. Replace admin only when recovering a different
+administrator username. Run this in a private terminal:
+  recovery_file=$(mktemp) &&
+    kubectl --context {{ $context }} -n {{ .Release.Namespace }} exec deployment/orbitjob-admin-api -c admin-api -- /orbitjob-identity -action recovery -username admin -origin {{ $origin | quote }} > "$recovery_file" &&
+    printf 'Private recovery file: %s\n' "$recovery_file"
+Open the url value in the printed file within 15 minutes, set the password, and
+remove the file.
+
+Manual setup
+If the Console shows Finish installation setup after the database is ready, use
+a Kubernetes identity that can execute commands in the Admin Pod:
+  setup_file=$(mktemp) &&
+    kubectl --context {{ $context }} -n {{ .Release.Namespace }} exec deployment/orbitjob-admin-api -c admin-api -- /orbitjob-identity -action setup -origin {{ $origin | quote }} > "$setup_file" &&
+    printf 'Private setup file: %s\n' "$setup_file"
+Open the url value in the printed file within 15 minutes, set up the account,
+and remove the file.
+{{- end }}
+{{- if .Values.adminapi.console.recoveryContact }}
+
+Password reset requests are directed to the configured account support contact.
+{{- end }}
+
+{{- if and .Values.logs.enabled .Values.operator.enabled }}
+Collector state: {{ .Values.logs.collectorPersistence.mode }}
+{{- if eq .Values.logs.collectorPersistence.mode "hostPath" }}
+Node directory: {{ .Values.logs.collectorPersistence.hostPathBase }}/{{ .Release.Namespace }}/{{ .Release.Name }}
+{{- end }}
+The collector output queue is limited to {{ .Values.logs.collectorBuffer }}.
+The physical directory quota is {{ if .Values.logs.collectorPersistence.quotaVerified }}declared by the administrator{{ else }}UNVERIFIED{{ end }}; Helm does not provision or measure node filesystem quotas.
+Provision and monitor the directory quota on every execution node before using the production profile. Node loss and queue overflow can still lose unexported output.
+{{- end }}
+
+{{- if .Values.operator.enabled }}
+Execution networking: {{ if .Values.executionNetwork.enabled }}restricted-v1 NetworkPolicy rendered{{ else }}DISABLED{{ end }}.
+CNI enforcement is {{ if .Values.executionNetwork.enforcementVerified }}declared by the administrator{{ else }}UNVERIFIED{{ end }}; perform a real allowed/denied connectivity test before production use.
+Legacy execution profile 0 is excluded from this policy and is not a secure multi-tenant profile. Existing allow policies can add permissions beyond this policy.
+{{- end }}

@@ -7,6 +7,8 @@ package checkschedule
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -46,11 +48,12 @@ type Scope struct {
 // CheckSource reads due checks and advances their scheduling cursor.
 type CheckSource interface {
 	ListDue(ctx context.Context, tenantID string, now time.Time, limit int) ([]check.Snapshot, error)
-	UpdateNextRunAt(ctx context.Context, tenantID string, id int64, nextRunAt time.Time) error
+	UpdateNextRunAt(ctx context.Context, tenantID string, id int64, version int, previous, nextRunAt time.Time) (bool, error)
 }
 
 // RevisionWriter materializes the check's definition revision.
 type RevisionWriter interface {
+	RevisionByID(context.Context, string, int64) (revision.Revision, error)
 	ApplyRevisionForTenant(ctx context.Context, tenantID string, rev revision.Revision) (int64, error)
 }
 
@@ -58,7 +61,7 @@ type RevisionWriter interface {
 // Kubernetes representation.
 type RunRecorder interface {
 	CreateOccurrenceForTenant(ctx context.Context, tenantID string, run jobrun.JobRun, maxAttempts int, actor string) (jobrun.StoredRun, bool, error)
-	OpenRuns(ctx context.Context, tenantID, sourceUID string) ([]jobrun.OpenRun, error)
+	OpenCheckRunsAfter(ctx context.Context, tenantID string, after int64, limit int) ([]jobrun.OpenRun, error)
 }
 
 // RunPublisher exposes a stored run as a JobRun custom resource. It must be
@@ -74,13 +77,15 @@ type TickUseCase struct {
 	revisions RevisionWriter
 	runs      RunRecorder
 	publisher RunPublisher
+	// The single scheduler loop keeps independent progress for each tenant.
+	repairAfter map[string]int64
 	// Now defaults to time.Now; tests pin it so occurrence keys are stable.
 	Now func() time.Time
 }
 
 // NewTickUseCase assembles the check firing loop.
 func NewTickUseCase(checks CheckSource, revisions RevisionWriter, runs RunRecorder, publisher RunPublisher) *TickUseCase {
-	return &TickUseCase{checks: checks, revisions: revisions, runs: runs, publisher: publisher}
+	return &TickUseCase{checks: checks, revisions: revisions, runs: runs, publisher: publisher, repairAfter: make(map[string]int64)}
 }
 
 func (uc *TickUseCase) now() time.Time {
@@ -102,6 +107,9 @@ func (uc *TickUseCase) RunBatch(ctx context.Context, scope Scope, limit int) (in
 	}
 	now := uc.now()
 
+	if err := uc.repairOpenRuns(ctx, scope.TenantID, limit); err != nil {
+		slog.ErrorContext(ctx, "repairing accepted Check runs failed", "tenant", scope.TenantID, "error", err)
+	}
 	checks, err := uc.checks.ListDue(ctx, scope.TenantID, now, limit)
 	if err != nil {
 		return 0, fmt.Errorf("list due checks: %w", err)
@@ -133,13 +141,6 @@ func (uc *TickUseCase) RunBatch(ctx context.Context, scope Scope, limit int) (in
 func (uc *TickUseCase) fireCheck(ctx context.Context, scope Scope, c check.Snapshot, now time.Time) (int, error) {
 	sourceUID := check.CheckSourceUID(c.ID)
 
-	// Repair before firing. A run whose CR was never published sits non-terminal
-	// forever with nothing observing it; republishing open runs here breaks that
-	// cycle the way the job scheduler repairs its own before applying policy.
-	if err := uc.repairOpenRuns(ctx, scope, sourceUID); err != nil {
-		return 0, err
-	}
-
 	revisionID, err := (projection.Service{Revisions: uc.revisions, Now: uc.Now}).
 		ApplyCheck(ctx, c, scope.Namespace, scope.TenantID, ActorCheckScheduler)
 	if err != nil {
@@ -161,6 +162,26 @@ func (uc *TickUseCase) fireCheck(ctx context.Context, scope Scope, c check.Snaps
 		// The check semantics count retries; the platform counts attempts.
 	}, c.RetryLimit+1, ActorCheckScheduler)
 	if err != nil {
+		var blocked *jobrun.AdmissionBlockedError
+		if errors.As(err, &blocked) && blocked.Reason == "check_schedule_changed" {
+			return 0, nil
+		}
+		if errors.As(err, &blocked) && blocked.Reason == "before_revision_activation" {
+			// A newly projected version cannot execute a slot from before its
+			// activation. Skip that unaccepted slot without changing its identity
+			// or bypassing admission; the next slot uses this activated revision.
+			next := nextRunAt(c, now)
+			advanced, advanceErr := uc.checks.UpdateNextRunAt(ctx, scope.TenantID, c.ID, c.Version, scheduledAt, next)
+			if advanceErr != nil {
+				return 0, fmt.Errorf("advance next_run_at after ineligible occurrence: %w", advanceErr)
+			}
+			slog.Info("skipped check occurrence before revision activation",
+				"tenant", scope.TenantID, "check_id", c.ID, "source_uid", sourceUID,
+				"revision_id", revisionID, "scheduled_for", scheduledAt,
+				"next_run_at", next, "cursor_advanced", advanced,
+			)
+			return 0, nil
+		}
 		return 0, fmt.Errorf("create occurrence: %w", err)
 	}
 
@@ -168,15 +189,18 @@ func (uc *TickUseCase) fireCheck(ctx context.Context, scope Scope, c check.Snaps
 	// publish is idempotent, and a run whose CR was lost would otherwise be
 	// stranded by deduplication with nothing to execute it. Terminal history is
 	// skipped so a resync costs no API calls.
-	if !isNew && jobrun.Terminal(state.Phase) {
-		return 0, nil
-	}
-	if err := uc.publisher.Publish(ctx, uc.jobRunObject(scope, sourceUID, state, occurrenceKey, scheduledAt)); err != nil {
-		return 0, fmt.Errorf("publish run: %w", err)
+	if isNew || !jobrun.Terminal(state.Phase) {
+		spec, specErr := projection.CheckJobSpec(c)
+		if specErr != nil {
+			return 0, specErr
+		}
+		if err := uc.publisher.Publish(ctx, uc.jobRunObject(scope, sourceUID, state, occurrenceKey, scheduledAt, spec.TimeoutSeconds)); err != nil {
+			return 0, fmt.Errorf("publish run: %w", err)
+		}
 	}
 
 	next := nextRunAt(c, now)
-	if err := uc.checks.UpdateNextRunAt(ctx, scope.TenantID, c.ID, next); err != nil {
+	if _, err := uc.checks.UpdateNextRunAt(ctx, scope.TenantID, c.ID, c.Version, scheduledAt, next); err != nil {
 		return 0, fmt.Errorf("advance next_run_at: %w", err)
 	}
 
@@ -187,23 +211,47 @@ func (uc *TickUseCase) fireCheck(ctx context.Context, scope Scope, c check.Snaps
 	return 0, nil
 }
 
-// repairOpenRuns republishes the custom resource of every unfinished run of one
-// check. Names and annotations derive from stored state, so a repaired run is
-// indistinguishable from one published at occurrence time.
-func (uc *TickUseCase) repairOpenRuns(ctx context.Context, scope Scope, sourceUID string) error {
-	open, err := uc.runs.OpenRuns(ctx, scope.TenantID, sourceUID)
-	if err != nil {
-		return fmt.Errorf("list open runs for %s: %w", sourceUID, err)
+// Repair committed work even when its Check is paused, deleted or no longer
+// due. Keyset progress keeps later runs reachable if some publications fail.
+func (uc *TickUseCase) repairOpenRuns(ctx context.Context, tenant string, limit int) error {
+	after := uc.repairAfter[tenant]
+	open, err := uc.runs.OpenCheckRunsAfter(ctx, tenant, after, limit)
+	if err == nil && len(open) == 0 && after != 0 {
+		open, err = uc.runs.OpenCheckRunsAfter(ctx, tenant, 0, limit)
 	}
+	if err != nil {
+		return err
+	}
+	uc.repairAfter[tenant] = 0
+	if len(open) == limit {
+		uc.repairAfter[tenant] = open[len(open)-1].ID
+	}
+	var failures []error
 	for _, run := range open {
-		obj := uc.jobRunObject(scope, sourceUID, jobrun.StoredRun{
-			ID: run.ID, RevisionID: run.RevisionID, Phase: run.Phase,
-		}, run.OccurrenceKey, run.ScheduledFor)
-		if err := uc.publisher.Publish(ctx, obj); err != nil {
-			return fmt.Errorf("repair run %d for %s: %w", run.ID, sourceUID, err)
+		if err := uc.repairOpenRun(ctx, tenant, run); err != nil {
+			failures = append(failures, fmt.Errorf("repair Check run %d: %w", run.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
+}
+
+func (uc *TickUseCase) repairOpenRun(ctx context.Context, tenant string, run jobrun.OpenRun) error {
+	rev, err := uc.revisions.RevisionByID(ctx, tenant, run.RevisionID)
+	if err != nil {
+		return err
+	}
+	if rev.Identity.SourceMode != check.SourceModeCheck || rev.Identity.Namespace == "" {
+		return fmt.Errorf("pinned Check revision identity is unavailable")
+	}
+	var spec v1alpha1.ScheduledJobSpec
+	if err := json.Unmarshal([]byte(rev.NormalizedSpec), &spec); err != nil {
+		return err
+	}
+	obj := uc.jobRunObject(Scope{TenantID: tenant, Namespace: rev.Identity.Namespace}, rev.Identity.SourceUID, jobrun.StoredRun{
+		ID: run.ID, RevisionID: run.RevisionID, Phase: run.Phase,
+	}, run.OccurrenceKey, run.ScheduledFor, spec.TimeoutSeconds)
+	obj.Spec.Actor = run.Actor
+	return uc.publisher.Publish(ctx, obj)
 }
 
 // jobRunObject renders the JobRun CR for one check occurrence. There are no
@@ -211,7 +259,11 @@ func (uc *TickUseCase) repairOpenRuns(ctx context.Context, scope Scope, sourceUI
 // naming an object that does not exist makes the garbage collector delete the
 // run it points at. Retention removes check runs explicitly, like every other
 // run.
-func (uc *TickUseCase) jobRunObject(scope Scope, sourceUID string, state jobrun.StoredRun, occurrenceKey string, scheduledAt time.Time) v1alpha1.JobRun {
+func (uc *TickUseCase) jobRunObject(scope Scope, sourceUID string, state jobrun.StoredRun, occurrenceKey string, scheduledAt time.Time, timeout ...int32) v1alpha1.JobRun {
+	var seconds int32
+	if len(timeout) > 0 {
+		seconds = timeout[0]
+	}
 	return v1alpha1.JobRun{
 		TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "JobRun"},
 		ObjectMeta: metav1.ObjectMeta{
@@ -228,7 +280,9 @@ func (uc *TickUseCase) jobRunObject(scope Scope, sourceUID string, state jobrun.
 			DefinitionRevision: state.RevisionID,
 			Trigger:            v1alpha1.Check,
 			Actor:              ActorCheckScheduler,
+			TimeoutSeconds:     seconds,
 			OccurrenceKey:      occurrenceKey,
+			CancelRequested:    state.Phase == jobrun.CancelRequested || state.Phase == jobrun.CancelUnknown,
 		},
 	}
 }
@@ -252,7 +306,11 @@ func nextRunAt(c check.Snapshot, now time.Time) time.Time {
 	if c.ScheduleType == check.ScheduleTypeCron && c.CronExpr != nil {
 		schedule, err := cron.ParseStandard(*c.CronExpr)
 		if err == nil {
-			return schedule.Next(now)
+			loc, err := time.LoadLocation(c.Timezone)
+			if err != nil {
+				loc = time.UTC
+			}
+			return schedule.Next(now.In(loc)).UTC()
 		}
 		slog.Error("check cron expression no longer parses; falling back to one minute",
 			"check_id", c.ID, "cron", *c.CronExpr, "error", err)

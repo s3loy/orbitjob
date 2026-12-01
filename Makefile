@@ -1,7 +1,8 @@
 .PHONY: dev build build-all test test-cover test-cover-check test-race bench bench-etcd-memory bench-etcd integration
 .PHONY: lint vet check openapi-check openapi-gen tidy-check hooks
 .PHONY: docker-build kind-load observability-status
-.PHONY: kind-up kind-db kind-status kind-down kind-verify kind-env
+.PHONY: kind-up kind-db kind-status kind-down kind-verify kind-env test-python
+.PHONY: kind-clusters kind-clean-stale kind-start kind-limits
 .PHONY: helm-migrations-sync helm-migrations-check helm-check
 .PHONY: migrate-up migrate-version
 .PHONY: loadtest-preflight loadtest-generate loadtest-prepare loadtest-run
@@ -36,6 +37,12 @@ build-all:
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/operator    ./cmd/operator/
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/configure   ./cmd/configure/
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/bootstrap   ./cmd/bootstrap/
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/migrate     ./cmd/migrate/
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/log-archive ./cmd/log-archive/
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/orbitjob    ./cmd/orbitjob/
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/orbitjob-identity ./cmd/orbitjob-identity/
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/healthcheck ./cmd/healthcheck/
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/admission ./cmd/admission/
 
 # ---- Test ----
 test:
@@ -67,7 +74,7 @@ BENCH_PACKAGES := \
 # re-verify. bench.txt is the file the Benchmark workflow feeds to
 # github-action-benchmark, so the tee is part of the contract.
 bench:
-	go test -run='^$$' -bench=. -benchmem $(BENCH_PACKAGES) | tee bench.txt
+	bash scripts/run-benchmarks.sh $(BENCH_PACKAGES)
 
 # bench-etcd-memory runs the election benchmarks at higher count for
 # benchstat-style comparisons. Takes minutes: the contention benchmark holds
@@ -85,7 +92,8 @@ bench-etcd:
 # Integration packages share one database and some tests rebuild public, so
 # package-level parallelism can remove pgcrypto while another package uses it.
 integration:
-	go test -p=1 -count=1 -tags integration ./db/migrations ./internal/platform/postgrestest ./internal/admin/bootstrap ./internal/admin/http ./internal/admin/store/postgres ./internal/core/store/postgres
+	@test -n "$$TEST_DATABASE_DSN" || { printf 'TEST_DATABASE_DSN is required; integration tests must not be skipped\n' >&2; exit 2; }
+	go test -p=1 -count=1 -tags integration ./db/migrations ./internal/platform/postgrestest ./internal/admin/bootstrap ./internal/admin/http ./internal/admin/store/postgres ./internal/core/store/postgres ./scripts/loadtest ./deploy/kind/console-fixture
 
 # ---- Lint & Vet ----
 lint:
@@ -96,6 +104,9 @@ vet:
 
 # ---- Quality Checks ----
 check: lint vet test-race openapi-check tidy-check
+
+test-python:
+	@set -e; for test_file in scripts/*_test.py; do python3 -B "$$test_file"; done
 	@echo "All checks passed."
 
 openapi-check:
@@ -105,7 +116,7 @@ openapi-gen:
 	go run ./cmd/openapi-gen -out api/openapi.yaml
 
 tidy-check:
-	go mod tidy && git diff --exit-code go.sum
+	go mod tidy -diff
 
 # ---- Docker ----
 # Local builds serve development only. Published images are built and pushed
@@ -117,13 +128,13 @@ REGISTRY ?= ghcr.io/s3loy
 APP_VERSION := $(shell sed -n 's/^appVersion: *"\(.*\)"/\1/p' charts/orbitjob/Chart.yaml)
 TAG ?= v$(APP_VERSION)
 
-DOCKER_COMPONENTS := admin-api:admin scheduler:scheduler operator:operator migrate:migrate bootstrap:bootstrap
+DOCKER_COMPONENTS := admin-api:admin scheduler:scheduler operator:operator migrate:migrate bootstrap:bootstrap log-archive:log-archive admission:admission
 
 docker-build:
 	@set -e; for pair in $(DOCKER_COMPONENTS); do \
 	  name=$${pair%%:*}; target=$${pair##*:}; \
 	  echo "==> orbitjob-$$name (target $$target)"; \
-	  docker build --target $$target -t $(REGISTRY)/orbitjob-$$name:$(TAG) .; \
+	  bash scripts/registry-mirror-kind.sh build --target $$target -t $(REGISTRY)/orbitjob-$$name:$(TAG) .; \
 	done
 
 # Load locally built images into kind to avoid a registry pull
@@ -131,8 +142,10 @@ kind-load:
 	@set -e; for pair in $(DOCKER_COMPONENTS); do \
 	  name=$${pair%%:*}; \
 	  echo "==> load orbitjob-$$name"; \
-	  kind load docker-image $(REGISTRY)/orbitjob-$$name:$(TAG) --name orbitjob-dev; \
+	  kind load docker-image $(REGISTRY)/orbitjob-$$name:$(TAG) --name $(KIND_CLUSTER); \
 	done
+
+	@bash scripts/load-log-collector.sh $(KIND_CLUSTER)
 
 # The Docker Compose local path was removed. The product is Kubernetes-only and
 # the operator needs a cluster, so a Compose install could not run it; the
@@ -169,6 +182,11 @@ monitoring-down:
 	kubectl delete namespace monitoring --ignore-not-found
 
 # ---- Local Kubernetes ----
+# The canonical local cluster. Reuse it for every checkout and task; do not
+# create one kind cluster per task or worktree. Verification scripts may create
+# their own fixed-name clusters, but they must delete them when done.
+KIND_CLUSTER ?= orbitjob-dev
+
 helm-migrations-sync:
 	bash scripts/helm-migrations.sh sync
 
@@ -189,35 +207,62 @@ helm-check: helm-migrations-check
 # builds the cluster; without this the Helm hooks fail with
 # CreateContainerConfigError and the release lands in `failed`.
 kind-db:
+	@if [ -n "$${ORBITJOB_REGISTRY_MIRRORS:-}" ]; then \
+	  test "$$(kubectl config current-context)" = kind-$(KIND_CLUSTER) || \
+	    { echo 'kind-db requires the kind-$(KIND_CLUSTER) context with a registry mirror profile' >&2; exit 1; }; \
+	  bash scripts/registry-mirror-kind.sh preload-postgres $(KIND_CLUSTER); \
+	fi
 	bash scripts/kind-db.sh
 
 kind-up:
-	@if kind get clusters | grep -qx orbitjob-dev; then \
-		echo "kind cluster orbitjob-dev already exists."; \
+	@if kind get clusters | grep -qx "$(KIND_CLUSTER)"; then \
+		echo "kind cluster $(KIND_CLUSTER) already exists."; \
+	elif [ -n "$${ORBITJOB_REGISTRY_MIRRORS:-}" ]; then \
+		bash scripts/registry-mirror-kind.sh create $(KIND_CLUSTER) --config deploy/kind/orbitjob-dev.yaml --wait 5m; \
 	else \
-		kind create cluster --config deploy/kind/orbitjob-dev.yaml --wait 5m; \
+		kind create cluster --name $(KIND_CLUSTER) --config deploy/kind/orbitjob-dev.yaml --wait 5m; \
 	fi
-	@kubectl config use-context kind-orbitjob-dev >/dev/null
+	@if [ -n "$${ORBITJOB_REGISTRY_MIRRORS:-}" ]; then \
+		bash scripts/registry-mirror-kind.sh apply $(KIND_CLUSTER); \
+	fi
+	@bash scripts/kind-node-limits.sh $(KIND_CLUSTER)
+	@kubectl config use-context kind-$(KIND_CLUSTER) >/dev/null
 	@$(MAKE) --no-print-directory kind-status
 
 kind-status:
-	@test "$$(kubectl config current-context)" = "kind-orbitjob-dev"
-	@kubectl wait --for=condition=Ready node/orbitjob-dev-control-plane --timeout=60s
+	@test "$$(kubectl config current-context)" = "kind-$(KIND_CLUSTER)"
+	@kubectl wait --for=condition=Ready node/$(KIND_CLUSTER)-control-plane --timeout=60s
 	@kubectl get nodes -o wide
 	@kubectl get pods -A
 
 kind-verify: helm-check
 	ORBITJOB_IMAGE_TAG=$(TAG) bash deploy/kind/verify-install.sh
 
+# List every kind cluster so stale per-task clusters are visible.
+kind-clusters:
+	@kind get clusters
+
+# Dry-run by default; pass ARGS=--yes to delete non-allowlisted orbitjob-* clusters.
+kind-clean-stale:
+	@bash scripts/local-cluster-cleanup.sh $(ARGS)
+
+# Start a stopped cluster one node at a time and wait for readiness.
+kind-start:
+	@bash scripts/kind-start.sh $(KIND_CLUSTER)
+
+# Apply cgroup limits and disable auto-restart on an existing cluster's nodes.
+kind-limits:
+	@bash scripts/kind-node-limits.sh $(KIND_CLUSTER)
+
 kind-down:
-	@printf "Type 'delete-kind' to remove the orbitjob-dev cluster: "; read answer; \
+	@printf "Type 'delete-kind' to remove the $(KIND_CLUSTER) cluster: "; read answer; \
 	[ "$$answer" = "delete-kind" ] || { echo "Cancelled."; exit 1; }; \
-	kind delete cluster --name orbitjob-dev
+	kind delete cluster --name $(KIND_CLUSTER)
 
 kind-env:
-	@if ! kubectl config current-context 2>/dev/null | grep -q "kind-orbitjob-dev"; then \
-		echo "Error: Not connected to kind-orbitjob-dev cluster"; \
-		echo "Run: kubectl config use-context kind-orbitjob-dev"; \
+	@if ! kubectl config current-context 2>/dev/null | grep -q "kind-$(KIND_CLUSTER)"; then \
+		echo "Error: Not connected to kind-$(KIND_CLUSTER) cluster"; \
+		echo "Run: kubectl config use-context kind-$(KIND_CLUSTER)"; \
 		exit 1; \
 	fi
 	@echo "# OrbitJob environment variables for kind cluster"

@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // doctorTestKube scripts the cluster side of doctor for a healthy install,
@@ -15,7 +17,8 @@ func doctorTestKube(workflowCRDs bool) *fakeKube {
 	f.commands["get deployment orbitjob-operator -n orbitjob-system"] =
 		`{"spec":{"replicas":1,"template":{"spec":{"containers":[{"name":"operator","env":[{"name":"OPERATOR_NAMESPACE_TENANTS","value":"team-a=tenant-a"}]}]}}},"status":{"readyReplicas":1,"replicas":1}}`
 	f.commands["get lease orbitjob-operator-singleton -n orbitjob-system"] =
-		`{"spec":{"holderIdentity":"orbitjob-operator-7f4954869d-rrj4j"}}`
+		fmt.Sprintf(`{"spec":{"holderIdentity":"orbitjob-operator-7f4954869d-rrj4j","renewTime":%q,"leaseDurationSeconds":15}}`,
+			time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano))
 	f.commands["get secret bootstrap-api-key -n orbitjob-system"] =
 		`{"data":{"api-key":"ZHVtbXk="}}` // decodes to dummy
 	f.commands["auth can-i create jobruns.workloads.orbitjob.io -n team-a"] = "yes\n"
@@ -30,6 +33,47 @@ func doctorTestKube(workflowCRDs bool) *fakeKube {
 		f.commands["get crd workflowruns.workloads.orbitjob.io"] = "NOTFOUND"
 	}
 	return f
+}
+
+func TestInspectLeaderLeaseRequiresAValidRenewal(t *testing.T) {
+	observed := time.Date(2026, 11, 27, 4, 0, 15, 0, time.UTC)
+	const query = "get lease orbitjob-operator-singleton -n test-control --ignore-not-found -o json"
+	for _, tc := range []struct {
+		name     string
+		response string
+		want     string
+		wantErr  bool
+	}{
+		{"renewed", `{"spec":{"holderIdentity":"operator-a","renewTime":"2026-11-27T04:00:13.7Z","leaseDurationSeconds":15}}`,
+			"held by operator-a; renewed 2026-11-27T04:00:13.7Z; expires 2026-11-27T04:00:28.7Z", false},
+		{"expired", `{"spec":{"holderIdentity":"operator-a","renewTime":"2026-11-27T04:00:00Z","leaseDurationSeconds":15}}`,
+			"expired in namespace test-control at 2026-11-27T04:00:15Z", true},
+		{"absent", "", "absent in namespace test-control", true},
+		{"unreadable", "", "unverified in namespace test-control: read failed", true},
+		{"holder only", `{"spec":{"holderIdentity":"operator-a"}}`,
+			"missing holder, renewal time, or positive lease duration", true},
+		{"future clock", `{"spec":{"holderIdentity":"operator-a","renewTime":"2026-11-27T04:00:16Z","leaseDurationSeconds":15}}`,
+			"renewal is ahead of the observation clock", true},
+		{"invalid time", `{"spec":{"holderIdentity":"operator-a","renewTime":"yesterday","leaseDurationSeconds":15}}`,
+			"invalid Lease response", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kube := newFakeKube()
+			if tc.name != "unreadable" {
+				kube.commands[query] = tc.response
+			}
+			detail, err := inspectLeaderLease(context.Background(), kube, "test-control", func() time.Time { return observed })
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("lease detail=%q error=%v, wantErr=%v", detail, err, tc.wantErr)
+			}
+			if err != nil {
+				detail = err.Error()
+			}
+			if !strings.Contains(detail, tc.want) {
+				t.Fatalf("lease detail=%q, want %q", detail, tc.want)
+			}
+		})
+	}
 }
 
 func withFakeKube(t *testing.T, kube func() kubeRunner) {

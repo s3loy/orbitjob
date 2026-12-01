@@ -67,10 +67,27 @@ spec:
     matchLabels:
       app.kubernetes.io/name: orbitjob-operator
   podMetricsEndpoints:
-    # Numeric portNumber: the operator deployment declares no named
-    # containerPort yet. (Plain targetPort is treated as a name and matches
-    # nothing on prometheus-operator v3.)
-    - portNumber: 8082
+    - port: metrics
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: orbitjob-admission
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: orbitjob-observability
+spec:
+  jobLabel: app.kubernetes.io/name
+  namespaceSelector:
+    matchNames:
+      - orbitjob-system
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orbitjob-admission
+  podMetricsEndpoints:
+    - port: health
       path: /metrics
       interval: 30s
 ---
@@ -94,11 +111,8 @@ spec:
       path: /metrics
       interval: 30s
 ---
-# Alert rules from the observability design (docs/superpowers/plans/
-# observability-design.md section 7), plus the admin-api 5xx alert that the
-# design marked as not-yet-expressible and which orbitjob_http_requests_total
-# now makes real. All metric names are from the audited catalog in
-# internal/platform/metrics or kube-state-metrics builtins.
+# Alert rules for metrics emitted by internal/platform/metrics and
+# kube-state-metrics. This manifest owns the installed rule definitions.
 #
 # jobrun_phase is a StateSet: every run carries one series per known phase,
 # value 1 on the current phase and 0 on the rest, so "currently in phase X" is
@@ -180,6 +194,39 @@ spec:
           annotations:
             summary: "Scheduler process is down"
             description: "The scheduler's /metrics endpoint is unreachable. Leadership itself emits no metric in the default build; process liveness is the closest safe signal."
+        - alert: ExecutionIsolationNeedsRecovery
+          expr: |
+            max by (namespace, phase) (orbitjob_execution_isolated_runs{job="orbitjob-operator"}) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Execution evidence remains unresolved in {{ $labels.phase }}"
+            description: "The ledger contains {{ $value }} isolated run(s). Inspect authorized run attempts for the original Job UID, unknown reason and first unknown time. Restore trustworthy evidence before releasing concurrency slots; elapsed time and missing Pods do not prove termination."
+        - alert: ExecutionIsolationObservationStale
+          expr: |
+            orbitjob_execution_isolation_collection_success{job="orbitjob-operator"} == 0
+              or (time() - orbitjob_execution_isolation_observed_timestamp_seconds{job="orbitjob-operator"} > 180)
+              or (up{job="orbitjob-operator"} == 0)
+              or absent(up{job="orbitjob-operator"})
+              or (up{job="orbitjob-operator"} == 1
+                unless on (job, namespace, pod, instance) orbitjob_execution_isolation_collection_success{job="orbitjob-operator"})
+              or (up{job="orbitjob-operator"} == 1
+                unless on (job, namespace, pod, instance) orbitjob_execution_isolation_observed_timestamp_seconds{job="orbitjob-operator"})
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Execution isolation inventory is incomplete or stale"
+            description: "Operator scrape or inventory data is missing, failed, or stale. A missing or previous count cannot establish a current zero-obligation result."
+        - alert: OrbitJobAdmissionCertificateExpiring
+          expr: orbitjob_admission_tls_not_after_seconds{job="orbitjob-admission"} - time() < 30 * 24 * 60 * 60
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Admission serving certificate expires within 30 days"
+            description: "Renew the OrbitJob admission TLS cohort before expiry. The Kubernetes API server rejects managed definition writes when the fail-closed webhook cannot serve trusted TLS."
         - alert: PostgresExporterDown
           expr: up{job="orbitjob-postgres-exporter"} == 0
           for: 5m

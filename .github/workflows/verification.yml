@@ -1,0 +1,188 @@
+name: Release verification
+
+on:
+  workflow_call:
+    inputs:
+      verify_documentation:
+        default: true
+        type: boolean
+      include_benchmark_history:
+        default: false
+        type: boolean
+      verify_published_upgrade:
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend and Helm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Confirm source commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          install-only: true
+
+      - name: Run backend quality and coverage gates
+        run: |
+          make check
+          make test-cover-check
+
+      - name: Validate Helm chart
+        run: make helm-check
+
+      - name: Test installation and mirror tooling
+        run: make test-python
+
+      - name: Check published migration bytes
+        run: bash scripts/check-published-migrations.sh
+
+  postgres:
+    uses: ./.github/workflows/integration.yml
+
+  vulnerabilities:
+    uses: ./.github/workflows/govulncheck.yml
+
+  documentation:
+    if: inputs.verify_documentation
+    uses: ./.github/workflows/docs-verification.yml
+    permissions:
+      contents: read
+    with:
+      include_benchmark_history: ${{ inputs.include_benchmark_history }}
+
+  installation:
+    name: Installation lifecycle
+    needs: [backend, postgres, vulnerabilities, documentation]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      KIND_CLUSTER_NAME: orbitjob-verify
+      TAG: verify-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Require expected verification results
+        id: prerequisites
+        shell: bash
+        env:
+          BACKEND_RESULT: ${{ needs.backend.result }}
+          POSTGRES_RESULT: ${{ needs.postgres.result }}
+          VULNERABILITIES_RESULT: ${{ needs.vulnerabilities.result }}
+          DOCUMENTATION_RESULT: ${{ needs.documentation.result }}
+          VERIFY_DOCUMENTATION: ${{ inputs.verify_documentation }}
+        run: |
+          for check in "backend=$BACKEND_RESULT" "postgres=$POSTGRES_RESULT" \
+            "vulnerabilities=$VULNERABILITIES_RESULT"; do
+            if [[ ${check#*=} != success ]]; then
+              echo "Required verification did not succeed: $check" >&2
+              exit 1
+            fi
+          done
+          case "$VERIFY_DOCUMENTATION:$DOCUMENTATION_RESULT" in
+            true:success|false:skipped) ;;
+            *)
+              echo "Unexpected documentation verification result: $DOCUMENTATION_RESULT (enabled: $VERIFY_DOCUMENTATION)" >&2
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Confirm source commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Isolate Kubernetes configuration
+        run: echo "KUBECONFIG=$RUNNER_TEMP/orbitjob-release-kubeconfig" >> "$GITHUB_ENV"
+
+      # This job owns an ephemeral hosted runner; remove unused bundled SDKs
+      # before downloading Go or building the component images.
+      - name: Make room for the disposable installation
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          df -h /
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Read deployment tool versions
+        id: tools
+        run: |
+          kind_version="$(sed -n 's/^  KIND_VERSION: "\(.*\)"/\1/p' .github/workflows/loadtest.yml)"
+          helm_version="$(sed -n 's/^  HELM_VERSION: "\(.*\)"/\1/p' .github/workflows/loadtest.yml)"
+          [[ $kind_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ $helm_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "kind=$kind_version" >> "$GITHUB_OUTPUT"
+          echo "helm=$helm_version" >> "$GITHUB_OUTPUT"
+
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: ${{ steps.tools.outputs.helm }}
+
+      - name: Install kind
+        env:
+          KIND_VERSION: ${{ steps.tools.outputs.kind }}
+        run: go install "sigs.k8s.io/kind@${KIND_VERSION}"
+
+      - name: Verify upgrade from the published release
+        if: inputs.verify_published_upgrade
+        env:
+          KIND_CLUSTER_NAME: orbitjob-published-upgrade
+          KUBECONFIG: ${{ runner.temp }}/orbitjob-published-upgrade-kubeconfig
+          ORBITJOB_VERIFY_PUBLISHED_UPGRADE: 'true'
+          ORBITJOB_UPGRADE_RECEIPT: ${{ runner.temp }}/published-upgrade.json
+        run: make kind-verify
+
+      - name: Preserve published upgrade receipt
+        if: inputs.verify_published_upgrade
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.0
+        with:
+          name: published-upgrade-verification
+          path: ${{ runner.temp }}/published-upgrade.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Remove disposable upgrade cluster
+        if: always() && inputs.verify_published_upgrade
+        env:
+          KUBECONFIG: ${{ runner.temp }}/orbitjob-published-upgrade-kubeconfig
+        run: kind delete cluster --name orbitjob-published-upgrade
+
+      # Give the workflow ownership of the cluster and its cleanup.
+      - name: Create disposable verification cluster
+        run: kind create cluster --name "$KIND_CLUSTER_NAME" --kubeconfig "$KUBECONFIG" --wait 5m
+
+      # Builds and loads this checkout's component images, then exercises fresh
+      # install, repeated upgrade, failed migration and uninstall/reinstall.
+      - name: Verify installation lifecycle
+        run: make kind-verify
+
+      - name: Remove disposable cluster
+        if: always() && steps.prerequisites.outcome == 'success'
+        run: kind delete cluster --name "$KIND_CLUSTER_NAME"

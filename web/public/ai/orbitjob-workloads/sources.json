@@ -1,0 +1,90 @@
+{
+  "generatedFrom": "repository source files",
+  "files": {
+    "references/openapi.yaml": {
+      "source": "api/openapi.yaml",
+      "sourceSha256": "8627ce9818ed794697712fd97dfd4b1835f7f94cd73a8d4b54bf9419c387e3bc",
+      "generatedSha256": "8627ce9818ed794697712fd97dfd4b1835f7f94cd73a8d4b54bf9419c387e3bc"
+    },
+    "references/scheduledjob-crd.yaml": {
+      "source": "charts/orbitjob/crds/workloads.orbitjob.io_scheduledjobs.yaml",
+      "sourceSha256": "2b94ec5cebc14e7cd2a01faae72eef365e2453513de3d0a03841374930df11f3",
+      "generatedSha256": "2b94ec5cebc14e7cd2a01faae72eef365e2453513de3d0a03841374930df11f3"
+    },
+    "references/workflowjob-crd.yaml": {
+      "source": "charts/orbitjob/crds/workloads.orbitjob.io_workflowjobs.yaml",
+      "sourceSha256": "f979d0cba00724149e7050b3f58d95433fc57b69c1dccdef4c32ec29c61990b3",
+      "generatedSha256": "f979d0cba00724149e7050b3f58d95433fc57b69c1dccdef4c32ec29c61990b3"
+    },
+    "references/usage.md": {
+      "source": "USAGE.md",
+      "sourceSha256": "c44f54eccce73a8ba87a93191c2b08dcf54aa2d871f66ed46217e22973f0785f",
+      "generatedSha256": "66b8b1c58961a67f56e5fe75a0cf9f105c2dc9f1d03a18463403a17dc605cc52"
+    },
+    "references/docs/getting-started.md": {
+      "source": "docs/getting-started.md",
+      "sourceSha256": "f13c703c13e7474fe20029e6a5e301f3bd30385aa198fbafa3308cf132c79f98",
+      "generatedSha256": "20320e1cf6be3caa1887feadd916a107b907ee340738d3e580a44ae62b5da3ac"
+    },
+    "references/docs/concepts/execution-model.md": {
+      "source": "docs/concepts/execution-model.md",
+      "sourceSha256": "6d920e6598dabad90b92ed959f3c874708eef886378566bc26d1f2821a2dac51",
+      "generatedSha256": "053dcca0e671e45a5cb58e5bc14c882b036fd5abb1e3b080710690d67a16e23d"
+    },
+    "references/docs/reference/workload-resources.md": {
+      "source": "docs/reference/workload-resources.md",
+      "sourceSha256": "15ffa3b4ce41c40901ea566aa89fe52ca2bb370e54fdeceed56ca37d203b0a45",
+      "generatedSha256": "ab4cd64189701f3fb3c5c47082abb65a84de54d67165f764a3225e302153f47a"
+    },
+    "references/docs/reference/http-conventions.md": {
+      "source": "docs/reference/http-conventions.md",
+      "sourceSha256": "748b2fc36b219c32fe8d2bc7350659d6248b4a73a248f086b5e2ade7850065a5",
+      "generatedSha256": "7ad32715a7ee4979b7c83446994d834059ebde2e94d484493e6beac69b90c4e8"
+    },
+    "references/docs/reference/access-policies.md": {
+      "source": "docs/reference/access-policies.md",
+      "sourceSha256": "667315f99c4548bb6a71dfaba2e62a197e012e29e3bf800b4cef3a91e7971525",
+      "generatedSha256": "bf4fd33e10e4d7f21ad982df41c2efb33b1e90ce199da9863c1af3cbedff4a1a"
+    },
+    "references/docs/tasks/manage-jobs.md": {
+      "source": "docs/tasks/manage-jobs.md",
+      "sourceSha256": "b745a5e0afa216d601f08e50d1b88e5d64d26c9bba085c8e86f375b1244ea603",
+      "generatedSha256": "c340589ec111047994a0fa9a28ee6ea27a3d902ae0f0f39b0690102923cd725b"
+    },
+    "references/docs/tasks/trigger-and-observe.md": {
+      "source": "docs/tasks/trigger-and-observe.md",
+      "sourceSha256": "f8bd35cf15abfaacd8d0e30e3b8a09ed21569c8d335702e48ea83298038aa66c",
+      "generatedSha256": "00f0d77942d36cd968da9744f099523b485f1edd3c819d195ce444945768189f"
+    },
+    "references/docs/tasks/cancel-a-run.md": {
+      "source": "docs/tasks/cancel-a-run.md",
+      "sourceSha256": "ca19542095eca623457c1eafd96084a3d2a607e83ba4b9fa9bf858f9aa538baf",
+      "generatedSha256": "440fa5b43b6b688b0b7003fbd293438448cbb3259af8dbdc2d8bc3ab15de773b"
+    },
+    "references/docs/tasks/read-logs.md": {
+      "source": "docs/tasks/read-logs.md",
+      "sourceSha256": "3e1785462b8d7f75dcaa3b83f7e81edf0e5b770b2ed606f3a9e62dca7e9020ce",
+      "generatedSha256": "6461be5599365b0127af2a56c477bdaba862861860d4fee2606e0d804fc3f9d4"
+    },
+    "references/docs/tasks/manage-access.md": {
+      "source": "docs/tasks/manage-access.md",
+      "sourceSha256": "fe97858460f4f2901d938ce14b1dbd8d890126dabdb387240cb8ef53dab1393a",
+      "generatedSha256": "7d8bc92f8fad915516540e25959a5004f5ae35588dbdddbcfc792405cd93a60d"
+    },
+    "references/docs/tasks/call-api.md": {
+      "source": "docs/tasks/call-api.md",
+      "sourceSha256": "08a868044d91bb35839c3f4d5c07ba6f9d05b4af8cb76dd1d3c1c608953dff92",
+      "generatedSha256": "a998b8bd34774478db41d31b76930f3ff1cff70887349c7dfeebfac027e76d7b"
+    },
+    "references/docs/tasks/checks-and-slos.md": {
+      "source": "docs/tasks/checks-and-slos.md",
+      "sourceSha256": "bae38a1077806df60dd702652b375c9e4e6d0befff5df7848123dc4a11149ade",
+      "generatedSha256": "e119b5e8e45e1856bb488f2b802d1d4e3543bf4c4b9d57d094a7008191ced11d"
+    },
+    "references/docs/tasks/functions-and-workflows.md": {
+      "source": "docs/tasks/functions-and-workflows.md",
+      "sourceSha256": "476f7debfad36193aab65d451f7e5fde694c5a2d7671c6468aad4dac7244185d",
+      "generatedSha256": "e4fa31b8bda435cc523039f6869de055f1a277fa13b356bf1963e8bfbfc3b6f1"
+    }
+  }
+}

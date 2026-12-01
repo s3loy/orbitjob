@@ -17,11 +17,13 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 
+	"orbitjob/internal/admin/app/account"
 	apikeycommand "orbitjob/internal/admin/app/apikey/command"
 	apikeyquery "orbitjob/internal/admin/app/apikey/query"
 	checkcommand "orbitjob/internal/admin/app/check/command"
 	checkquery "orbitjob/internal/admin/app/check/query"
 	checkrunquery "orbitjob/internal/admin/app/checkrun/query"
+	functioncommand "orbitjob/internal/admin/app/function/command"
 	jobcommand "orbitjob/internal/admin/app/job/command"
 	jobquery "orbitjob/internal/admin/app/job/query"
 	policycommand "orbitjob/internal/admin/app/policy/command"
@@ -36,8 +38,11 @@ import (
 	sloquery "orbitjob/internal/admin/app/slo/query"
 	sloalertquery "orbitjob/internal/admin/app/sloalert/query"
 	slobudgetquery "orbitjob/internal/admin/app/slobudget/query"
+	appsourcecontrol "orbitjob/internal/admin/app/sourcecontrol"
 	tenantcommand "orbitjob/internal/admin/app/tenant/command"
 	tenantquery "orbitjob/internal/admin/app/tenant/query"
+	workspacequery "orbitjob/internal/admin/app/workspace/query"
+	"orbitjob/internal/admin/console"
 	adminhttp "orbitjob/internal/admin/http"
 	"orbitjob/internal/admin/http/middleware"
 	"orbitjob/internal/admin/kube"
@@ -46,6 +51,7 @@ import (
 	corepostgres "orbitjob/internal/core/store/postgres"
 	"orbitjob/internal/platform/config"
 	platformlogger "orbitjob/internal/platform/logger"
+	"strconv"
 )
 
 // Seams for the Kubernetes client the manual trigger path needs.
@@ -75,17 +81,28 @@ func newJobRunPublisher() (kube.JobRunPublisher, kube.WorkflowRunPublisher, erro
 }
 
 func newRouter(handler *adminhttp.Handler, auth *middleware.Auth, rl *middleware.RateLimiter) *gin.Engine {
-	r := gin.Default()
+	return newRouterWithConsole(handler, auth, rl, console.NewHandler(os.DirFS(console.AssetDirectory)))
+}
+
+func newRouterWithConsole(handler *adminhttp.Handler, auth *middleware.Auth, rl *middleware.RateLimiter, assets http.Handler) *gin.Engine {
+	r := gin.New()
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipQueryString: true}), gin.Recovery())
+	r.Use(func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), adminRequestTimeout)
+		defer cancel()
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	})
 	// Front of the chain so rejections by later middleware (401, 429) are
 	// still counted with the status the client received.
 	r.Use(middleware.RequestMetrics())
 	r.Use(middleware.TraceMiddleware())
-	if auth != nil {
-		r.Use(auth.Middleware())
-	}
-	if rl != nil {
-		r.Use(rl.Middleware())
-	}
+	r.GET("/", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, console.Prefix) })
+	r.HEAD("/", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, console.Prefix) })
+	r.GET("/console", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, console.Prefix) })
+	r.HEAD("/console", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, console.Prefix) })
+	r.GET("/console/*path", gin.WrapH(assets))
+	r.HEAD("/console/*path", gin.WrapH(assets))
 
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -98,7 +115,14 @@ func newRouter(handler *adminhttp.Handler, auth *middleware.Auth, rl *middleware
 	r.GET("/metrics", gin.WrapH(promhttp.Handler()))
 
 	if handler != nil {
-		handler.Register(r)
+		protected := r.Group("")
+		if auth != nil {
+			protected.Use(auth.Middleware())
+		}
+		if rl != nil {
+			protected.Use(rl.Middleware())
+		}
+		handler.Register(protected)
 	}
 
 	return r
@@ -139,8 +163,32 @@ func main() {
 		log.Fatal(err)
 	}
 	handler := buildHandler(db, publisher, workflowPublisher)
+	if err := wireDefinitionLogs(handler, db, publisher); err != nil {
+		log.Fatal(err)
+	}
+	if err := wireArchiveLogs(handler, db); err != nil {
+		log.Fatal(err)
+	}
 
+	security := middleware.ConsoleSecurity{
+		PublicOrigin:    os.Getenv("CONSOLE_PUBLIC_ORIGIN"),
+		RecoveryContact: os.Getenv("CONSOLE_RECOVERY_CONTACT"),
+	}
+	if raw := os.Getenv("CONSOLE_ALLOW_INSECURE_LOCALHOST"); raw != "" {
+		security.AllowInsecureLocalhost, err = strconv.ParseBool(raw)
+		if err != nil {
+			log.Fatal("CONSOLE_ALLOW_INSECURE_LOCALHOST must be a boolean")
+		}
+	}
+	if err := security.Validate(); err != nil {
+		log.Fatal(err)
+	}
+	accounts := account.NewService(adminpostgres.NewAccountRepository(db))
+	handler.SetAccountHTTP(adminhttp.NewAccountHTTP(accounts, security))
+	go cleanupAccountSessions(ctx, accounts)
 	auth := middleware.NewAuth(db)
+	auth.Accounts = accounts
+	auth.ConsoleSecurity = security
 	// Wire the policy loader: without it, requests authenticate but carry no
 	// grants, so every guarded route denies. It wraps the same pool and reads
 	// the same documents table the policy endpoints use.
@@ -151,13 +199,7 @@ func main() {
 	if addr == ":" {
 		addr = ":8080"
 	}
-	srv := &http.Server{
-		Addr:         addr,
-		Handler:      newRouter(handler, auth, rl),
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		IdleTimeout:  60 * time.Second,
-	}
+	srv := newHTTPServer(addr, newRouter(handler, auth, rl))
 
 	go func() {
 		slog.Info("admin-api listening", "addr", srv.Addr)
@@ -175,6 +217,15 @@ func main() {
 	}
 }
 
+// The outer deadline bounds auth, preparation and waiting. Socket writes retain
+// five additional seconds to deliver the reference after the handler returns.
+const adminRequestTimeout = time.Duration(functioninvoke.MaxInvokeWaitSeconds)*time.Second + 15*time.Second
+const adminWriteTimeout = adminRequestTimeout + 5*time.Second
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: handler, ReadTimeout: 15 * time.Second, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 16 * 1024, WriteTimeout: adminWriteTimeout, IdleTimeout: 60 * time.Second}
+}
+
 // buildHandler constructs every use case over its store and wires the result
 // into one Handler. A use case that is never set leaves its routes behind the
 // enabled-gate and unregistered, so this function is the whole answer to
@@ -184,9 +235,8 @@ func buildHandler(
 	jobPublisher kube.JobRunPublisher,
 	workflowPublisher kube.WorkflowRunPublisher,
 ) *adminhttp.Handler {
-	// Job definitions are read here; they are declared in Kubernetes. There is
-	// no create, update or delete use case any more: the declaration is the
-	// CR, and the API only reads the revisions projected from it.
+	// These use cases read immutable projected definitions. Live typed CR
+	// authoring is wired separately by wireDefinitionLogs under Apply grants.
 	jobRepo := adminpostgres.NewJobRepository(db)
 	listJobsUC := jobquery.NewListJobsUseCase(jobRepo)
 	getJobUC := jobquery.NewGetJobUseCase(jobRepo)
@@ -222,6 +272,9 @@ func buildHandler(
 	getCheckRunUC := checkrunquery.NewGetCheckRunUseCase(checkRunReadRepo)
 
 	handler := adminhttp.NewHandler(listJobsUC, getJobUC, triggerJobUC)
+	handler.SetTriggerLookupUseCase(jobcommand.NewTriggerLookup(runRepo))
+	handler.SetSourceControlService(appsourcecontrol.NewService(adminpostgres.NewSourceControlRepository(db)))
+	handler.SetEvidenceScopeReader(adminpostgres.NewEvidenceScopeRepository(db))
 	handler.SetListInstancesUseCase(listInstancesUC)
 	handler.SetGetInstanceUseCase(getInstanceUC)
 	handler.SetCancelRunUseCase(cancelRunUC)
@@ -275,6 +328,7 @@ func buildHandler(
 
 	// Tenant use cases.
 	tenantRepo := adminpostgres.NewTenantRepository(db)
+	handler.SetWorkspaceDirectoryLister(workspacequery.NewLister(tenantRepo))
 	createTenantUC := tenantcommand.NewCreator(tenantRepo)
 	listTenantsUC := tenantquery.NewLister(tenantRepo)
 	getTenantUC := tenantquery.NewGetter(tenantRepo)
@@ -308,6 +362,9 @@ func buildHandler(
 	handler.SetCreateAPIKeyUseCase(createAPIKeyUC)
 	handler.SetListAPIKeysUseCase(listAPIKeysUC)
 	handler.SetRevokeAPIKeyUseCase(revokeAPIKeyUC)
+	handler.SetAPIKeyOwnerReader(apiKeyRepo)
+	handler.SetAPIKeyMetadataReader(apiKeyRepo)
+	handler.SetRenameAPIKeyUseCase(apikeycommand.NewRenamer(apiKeyRepo))
 	handler.SetCreatePolicyUseCase(createPolicyUC)
 	handler.SetListPoliciesUseCase(listPoliciesUC)
 	handler.SetGetPolicyUseCase(getPolicyUC)
@@ -315,9 +372,8 @@ func buildHandler(
 	handler.SetCreateGroupUseCase(createGroupUC)
 	handler.SetListGroupsUseCase(listGroupsUC)
 
-	// Function use cases. The definitions are rows this API serves read-only
-	// plus invoke; the revisions the invoke path pins are the ones the
-	// operator's sync loop materializes from those rows.
+	// Function configuration writes are audited; execution revisions remain
+	// asynchronously materialized by the Operator.
 	functionRepo := corepostgres.NewFunctionRepository(db)
 	functionRunRepo := corepostgres.NewFunctionRunRepository(db)
 	revisions := corepostgres.NewControlPlaneRepository(db)
@@ -326,8 +382,10 @@ func buildHandler(
 		definitions: corepostgres.NewWorkflowDefinitionRepository(db),
 	}
 
-	handler.SetListFunctionsUseCase(adminhttp.NewListFunctionsUseCase(functionRepo))
-	handler.SetGetFunctionUseCase(adminhttp.NewGetFunctionUseCase(functionRepo))
+	functionRevisions := controlPlaneRevisions{revisions}
+	handler.SetFunctionManagementUseCase(functioncommand.NewManager(functionRepo), functionRepo, functionRevisions)
+	handler.SetListFunctionsUseCase(adminhttp.NewListFunctionsUseCase(functionRepo).WithReadiness(functionRevisions))
+	handler.SetGetFunctionUseCase(adminhttp.NewGetFunctionUseCase(functionRepo).WithReadiness(functionRevisions))
 	handler.SetInvokeFunctionUseCase(functioninvoke.New(
 		functionRepo,
 		controlPlaneRevisions{revisions},
@@ -342,9 +400,27 @@ func buildHandler(
 	handler.SetListWorkflowsUseCase(adminhttp.NewListWorkflowsUseCase(workflowDefinitions))
 	handler.SetGetWorkflowUseCase(adminhttp.NewGetWorkflowUseCase(workflowDefinitions))
 	handler.SetTriggerWorkflowUseCase(adminhttp.NewTriggerWorkflowUseCase(workflowDefinitions, workflowPublisher))
-	handler.SetListWorkflowRunsUseCase(adminhttp.NewListWorkflowRunsUseCase(workflowDefinitions, workflowRunRepo))
+	handler.SetListWorkflowRunsUseCase(adminhttp.NewListWorkflowRunsUseCase(workflowDefinitions, workflowRunRepo, workflowPublisher))
 	handler.SetGetWorkflowRunUseCase(adminhttp.NewGetWorkflowRunUseCase(workflowDefinitions, workflowRunRepo))
 	handler.SetCancelWorkflowRunUseCase(adminhttp.NewCancelWorkflowRunUseCase(workflowDefinitions, workflowRunRepo, workflowPublisher))
 
 	return handler
+}
+
+func cleanupAccountSessions(ctx context.Context, accounts *account.Service) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_, err := accounts.Cleanup(cleanupCtx, 500)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				slog.Warn("expired account credential cleanup failed")
+			}
+		}
+	}
 }

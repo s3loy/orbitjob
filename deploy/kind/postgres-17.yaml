@@ -23,7 +23,7 @@ spec:
   accessModes: [ReadWriteOnce]
   resources:
     requests:
-      storage: 1Gi
+      storage: 5Gi
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -49,11 +49,21 @@ spec:
           ports:
             - name: postgres
               containerPort: 5432
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1536Mi}
+          startupProbe:
+            exec:
+              command: [pg_isready, -U, postgres, -d, orbitjob]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
           readinessProbe:
             exec:
               command: [pg_isready, -U, postgres, -d, orbitjob]
-            initialDelaySeconds: 3
-            periodSeconds: 2
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data

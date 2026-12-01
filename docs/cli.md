@@ -1,118 +1,219 @@
 # The orbitjob CLI
 
-`orbitjob` is the developer CLI for an OrbitJob installation. It is a client
-only: it talks to the admin API over HTTP and to the cluster through kubectl.
-It never opens a database connection — the ledger stays write-only for the
-operator and SELECT-only for the admin API, and the CLI inherits that posture
-by being just another API client.
+`orbitjob` lets you list jobs, trigger a revision, view Run progress and inspect
+Checks through the Admin API. Installation diagnostics also use `kubectl`. Neither path requires database credentials. Use the Console or
+Admin API to edit definitions and manage access.
 
 ## Install
 
+For a packaged installation, [choose the CLI from its verified package](setup/installation.md#use-the-packaged-cli).
+`orbitjob version` prints the package version, source revision and source
+state recorded by the builder.
+
+For a source build, use Go 1.27.4 or later from a repository checkout. The
+following commands install the binary in the Go workspace's `bin` directory.
+
 ```sh
+mkdir -p "$(go env GOPATH)/bin"
 go build -o "$(go env GOPATH)/bin/orbitjob" ./cmd/orbitjob
 ```
 
+Add that directory to `PATH`, or invoke the binary by its absolute path.
+API commands require the installation's API address and a named key with the
+relevant grants. For job and Run commands, use a tenant-bound key. With a
+platform key, use the [HTTP API](tasks/call-api.md) so you can specify the
+target `tenant_id`. The CLI has no tenant selector.
+
+`status` and the cluster portion of `doctor` also need kubectl
+and a kubeconfig identity allowed to inspect that installation.
+
 ## Configuration
 
-Every command accepts `--api-url` and `--api-key`. When the flags are absent
-the environment supplies them:
+Connection flags belong to each leaf command. Place them after the subcommand,
+for example `orbitjob jobs list --api-url https://orbitjob.example.com`.
+There is no configuration file or global-flag prefix.
 
-| source | base URL | key |
-| --- | --- | --- |
-| flag (highest) | `--api-url` | `--api-key` |
-| environment | `ORBITJOB_API_URL`, then `ORBITJOB_API` | `ORBITJOB_API_KEY` |
-| default | `http://localhost:8080` | — (error; `doctor` also tries the secret) |
+| Setting | Precedence |
+|---|---|
+| API base URL | Nonempty `--api-url`, then trimmed `ORBITJOB_API_URL`, then trimmed `ORBITJOB_API`, then `http://localhost:8080` |
+| API key | Nonempty `--api-key`, then `ORBITJOB_API_KEY`; absent credentials fail API commands |
+| doctor key fallback | After its flag/environment lookup, read `bootstrap-api-key` in the release namespace |
 
-`make kind-env` prints the exports a kind install needs:
+The URL variables contain a base URL only; `ORBITJOB_API_KEY` contains the key.
+Use environment variables or your normal secret mechanism to keep key literals
+out of shared shell history.
 
-```sh
-source <(make kind-env)          # exports ORBITJOB_API_KEY and ORBITJOB_API
-kubectl -n orbitjob-system port-forward svc/orbitjob-admin-api 18080:8080 &
-orbitjob status
+Cluster diagnostics default to the current kubeconfig context, namespace
+`orbitjob-system`, release `orbitjob` and monitoring namespace `monitoring`.
+`status --context NAME` selects a context for the command and pins it across
+the checks. Omit the flag to pin the current context at startup. Select the
+release with `--namespace` and `--release`, and the monitoring installation with
+`--monitoring-namespace`. `status` uses the Kubernetes identity from kubeconfig
+for its checks. `doctor` uses the current context and can read the installation
+bootstrap credential. Run it only with installation authority or provide the intended dedicated key
+explicitly.
+
+The Operator Lease line in `doctor` checks the recorded renewal and expiry
+against the observation clock. For a shift handoff, use the
+[batch handoff checks](operations/monitoring.md#hand-off-an-installation-before-a-batch)
+to record cluster and workload evidence separately.
+
+For a source-development kind installation, open an interactive Bash terminal
+and enter the context and release namespace. This command forwards the Admin
+Service on loopback.
+
+```bash
+(
+  set -e
+  kubectl config get-contexts -o name || exit 1
+  printf '%s' 'Local kind Kubernetes context: ' >&2
+  IFS= read -r LOCAL_CONTEXT || exit 1
+  printf '%s' 'Local OrbitJob release namespace: ' >&2
+  IFS= read -r LOCAL_NAMESPACE || exit 1
+  [[ -n $LOCAL_CONTEXT && $LOCAL_NAMESPACE =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || exit 1
+  kubectl --context "$LOCAL_CONTEXT" -n "$LOCAL_NAMESPACE" \
+    port-forward svc/orbitjob-admin-api 18080:8080
+) </dev/tty
 ```
 
-Cluster inspection (`status`, `doctor`) uses the current kubeconfig context,
-like the repo's scripts. There are no config files.
+Keep the port-forward running. In another shell, set the API base URL to
+`http://localhost:18080` and supply the issued tenant-bound key through
+`ORBITJOB_API_KEY`. The CLI uses the key's tenant; you do not need a separate
+tenant selector. [Local deployment](local-deployment.md) describes the
+source-development installation and its prerequisites.
 
 ## Commands
 
-```text
-orbitjob status          install snapshot (kubectl only)
-orbitjob doctor          full diagnostic bundle (API + cluster)
-orbitjob runs list       list runs                GET  /api/v1/instances
-orbitjob runs get ID     one run + attempt trail  GET  /api/v1/instances/ID
-orbitjob runs cancel ID  request a stop           POST /api/v1/instances/ID/cancel
-orbitjob jobs list       list definitions         GET  /api/v1/jobs
-orbitjob jobs get ID     one active revision      GET  /api/v1/jobs/ID
-orbitjob jobs trigger ID publish a manual run    POST /api/v1/jobs/ID/trigger
-orbitjob checks list     list checks              GET  /api/v1/checks
-orbitjob checks get ID   one check                GET  /api/v1/checks/ID
+| Command | Operation |
+|---|---|
+| `status` | Inspect installation objects through kubectl |
+| `doctor` | Run installation checks plus API authentication, Lease and RBAC checks |
+| `account initial-password` | Read the generated `admin` credential from a fresh Helm installation and save it to a private file |
+| `account setup` | Find the Admin deployment and issue a manual setup link for an unclaimed account database |
+| `account recover` | Find the Admin deployment and create an installation-administrator recovery link |
+| `jobs list` | `GET /api/v1/jobs` |
+| `jobs get ID` | `GET /api/v1/jobs/{id}` |
+| `jobs trigger ID` | `POST /api/v1/jobs/{id}/trigger` |
+| `runs list` | `GET /api/v1/instances` |
+| `runs get ID` | `GET /api/v1/instances/{id}`, including Attempts |
+| `runs cancel ID` | `POST /api/v1/instances/{id}/cancel` |
+| `checks list` | `GET /api/v1/checks` |
+| `checks get ID` | `GET /api/v1/checks/{id}` |
+
+Account commands use the current kubeconfig context and discover the
+installation namespace from its Admin deployment. An explicit Console
+`--origin` can identify one of several installations. If Kubernetes denies
+cluster-wide listing, the CLI tries the namespace selected in that context.
+Use `--namespace` from the Helm output if discovery remains unavailable or is
+ambiguous. `initial-password` requires permission to read the named Secret.
+`setup` and `recover` require permission to execute commands in the Admin Pod.
+The CLI writes the result to a private file and prints its path. See
+[Console accounts](accounts.md#create-the-first-administrator) for the
+first sign-in and recovery procedures.
+
+Job IDs are active revision IDs. Run IDs are numeric ledger instance IDs.
+Check IDs identify stored Check definitions. Use IDs from the corresponding
+list response. A trigger returns a JobRun reference and occurrence key, without
+a ledger run ID; Operator admission creates that row asynchronously.
+
+List commands accept `--limit` and `--offset`; the API defaults to 50 items and
+permits 1–100. `runs list` also accepts `--phase`; `checks list` accepts
+`--status active|paused`. The CLI exposes fewer filters than the HTTP API.
+For example:
+
+```sh
+orbitjob jobs list --limit 20
+orbitjob runs list --phase Running --limit 20 --offset 0
+orbitjob checks list --status active
 ```
 
-List filters mirror the API contract: `runs list --phase Running --limit 20
---offset 0`, `jobs list --limit 10`, `checks list --status active`. IDs are
-the ledger's numeric ids as printed by the list commands. `jobs trigger` takes
-an optional `--idempotency-key`, which makes a retry return the same run
-instead of creating a second one.
+## Trigger and cancel
 
-Every command prints a fixed-width table (a detail view for single objects)
-designed to be read by eyes and grep alike. `--json` switches to the raw API
-response body, byte for byte, so scripting against the CLI is scripting
-against the documented API contract.
+Use [trigger and observe](tasks/trigger-and-observe.md#use-the-cli) to inspect
+the active revision before triggering and record a unique request key. Repeating
+the same retained target/request identity reconciles that occurrence. Requests
+without a key create independent identities. A lost response requires
+reconciliation with the original identity before requesting replacement work.
 
-### status
+Follow [cancel a run](tasks/cancel-a-run.md#job-run) to verify the ledger ID,
+request a stop and read the same execution. Only a confirmed `Canceled` phase
+establishes the requested stop. `CancelUnknown` and `ExecutionUnknown` remain
+nonterminal. The command reports the phase observed at request time.
 
-Reads the install through kubectl: the helm release (its state secret, with
-revision), the three deployments and their restart counts, the migration
-version shipped by the release (the keys of the `<release>-migrations`
-ConfigMap — the same files the pre-install Job applies), the Custom Resource
-definitions, and the monitoring release. The two workflow CRDs are reported as
-a WARN when absent, not a failure: an install that predates them is still
-valid.
+## Output and help
 
-```text
-$ orbitjob status
-[OK] helm release orbitjob revision 13 in namespace orbitjob-system
-[OK] deployment orbitjob-admin-api: 1/1 ready, 0 restarts
-...
-WARN crd workflowruns.workloads.orbitjob.io: not installed (workflow support)
-[OK] monitoring release kube-prometheus-stack present in namespace monitoring
+API commands print tables or detail fields. `--json` prints the API response
+body plus a final newline, without a byte-for-byte transport guarantee.
+`status` and `doctor` print diagnostic lines or JSON arrays of `{status, detail}`
+records. JSON does not change their failure exit code.
+
+Use help on a supported leaf command:
+
+```sh
+orbitjob status -h
+orbitjob doctor -h
+orbitjob runs list -h
+orbitjob jobs trigger -h
 ```
 
-### doctor
+Leaf `-h` prints flags and exits successfully without contacting the API.
+Top-level `orbitjob -h` and group-only `orbitjob jobs -h` are not supported help
+commands. ID commands accept the ID before or after their flags. List commands
+follow Go flag parsing, so place their flags before any unintended positional
+arguments.
 
-Everything status checks, plus the API auth path, the leader lease, and RBAC:
+## Interpret installation diagnostics
 
-- the API key, resolved from `--api-key`, then `ORBITJOB_API_KEY`, then the
-  `bootstrap-api-key` secret in the release namespace — the output names the
-  source, never the key;
-- `GET /api/v1/tenants` must answer 200;
-- the leader lease `orbitjob-operator-singleton` must have a holder;
-- per-namespace `kubectl auth can-i` for the JobRun custom resources, checked
-  in the namespaces passed via `--namespaces`; when omitted, `doctor` discovers
-  the keys of `OPERATOR_NAMESPACE_TENANTS` from the deployed operator. Workflow
-  resources are checked only once their CRDs are installed.
+`status` reads the highest visible Helm release Secret revision, the three
+Admin/Operator/scheduler deployments, observed Pod restart counts, shipped
+migration filenames from `<release>-migrations`, four CRDs and the
+`kube-prometheus-stack` release. The first `status --json` record keeps its
+`status` and `detail` values and adds a `target` object with `context`,
+`namespace`, `release` and `cluster_uid`. A `null` UID marks unavailable cluster
+identity evidence, even when the other checks succeed. The release line
+reports a visible Secret revision. Both `status` and `doctor` can report that line as `[OK]` for a failed upgrade whose previous
+Deployments are still healthy. Check the release's status with `helm status`
+for the same context, namespace and release. Require the expected revision
+and a deployed status. Verify hook outcomes and applied `schema_migrations`
+separately during upgrades.
 
-`orbitjob doctor` exits non-zero on any `[FAIL]` line; `WARN` never fails it.
-Run it first — it is the one command that answers "is this install healthy,
-and may I talk to it".
+Restart inspection requires a readable nonempty Pod list with valid container
+status counters. Missing or malformed evidence fails; it is not reported as
+zero restarts. Missing Workflow CRDs and monitoring are warnings in this CLI.
+The chart still ships all four CRDs; tolerated warnings do not establish a
+valid current installation.
 
-## Exit codes
+`doctor` includes those checks and:
 
-| code | meaning |
-| --- | --- |
-| 0 | success; for doctor, no `[FAIL]` lines |
-| 1 | usage error, connection refused (with a `[FAIL]` hint about the port-forward), 5xx, or any other untyped failure |
-| 3 | the requested object does not exist (API 404) |
-| 4 | the key may not do that (API 403, or 401) |
+- Reports the credential source, without printing the credential.
+- Requires `GET /api/v1/tenants` to return 200. A dedicated workload key can
+  fail this check if it lacks tenant-list permission while other tasks work.
+- Checks that `orbitjob-operator-singleton` has a holder, a renewal timestamp
+  and a positive lease duration. Missing, expired or future-dated renewal
+  evidence fails the check. A valid Lease does not establish execution progress.
+- Runs `kubectl auth can-i` as the current kubeconfig identity for JobRun and,
+  when installed, Workflow resources. `--namespaces` selects workload namespaces;
+  otherwise it reads the deployed Operator's namespace mapping. This does not
+  test the workload ServiceAccount's authority.
 
-Errors print the server's own code and message (for example
-`admin API returned 404 NOT_FOUND: resource not found`); there are no stack
-traces, and the API key never appears in output or errors.
+A passing diagnostic bundle describes visible configuration and access. It does
+not execute a workload, verify failure recovery or qualify an installation.
 
-## Scope
+## Exit codes and scope
 
-v1 deliberately does not do shell completion, watching or tailing, daemon
-work, direct database access, or any mutation besides cancel and trigger.
-Flags are accepted per command (`orbitjob runs list --api-key ...`); there are
-no global flags before the subcommand.
+| Code | Meaning |
+|---|---|
+| 0 | Successful command; diagnostics have no `[FAIL]` lines |
+| 1 | Usage, transport, server, decoding or other untyped error; diagnostic failure |
+| 3 | API 404 |
+| 4 | API 401 or 403 |
+
+API errors retain the server's error code/message. The client omits its
+Authorization header from error output. A connection-refused error includes a
+port-forward hint. Warnings alone do not fail `status` or `doctor`.
+
+The CLI provides no watching, log tailing, shell completion, daemon or direct
+SQL. Workload writes are limited to trigger and cancel; account setup and
+recovery use the installation commands described above. Use the API or Console for
+[logs](tasks/read-logs.md), [authoring](tasks/manage-jobs.md),
+[Functions and Workflows](tasks/functions-and-workflows.md) and access management.

@@ -3,6 +3,8 @@ package query
 import (
 	"context"
 	"time"
+
+	"orbitjob/internal/domain/queryfilter"
 )
 
 type checkRunLister interface {
@@ -10,11 +12,14 @@ type checkRunLister interface {
 }
 
 type ListCheckRunsInput struct {
-	TenantID string
-	CheckID  *int64
-	Status   *string
-	Limit    int
-	Offset   int
+	TenantID        string
+	ResourceGroupID string
+	CheckID         *int64
+	Status          *string
+	CreatedFrom     string
+	CreatedBefore   string
+	Limit           int
+	Offset          int
 }
 
 // ListItem represents a single check run in the list response.
@@ -42,6 +47,11 @@ func NewListCheckRunsUseCase(repo checkRunLister) *ListCheckRunsUseCase {
 }
 
 func (uc *ListCheckRunsUseCase) List(ctx context.Context, in ListCheckRunsInput) (ListCheckRunsResult, error) {
+	from, before, err := queryfilter.Range(in.CreatedFrom, in.CreatedBefore)
+	if err != nil {
+		return ListCheckRunsResult{}, err
+	}
+	in.CreatedFrom, in.CreatedBefore = from, before
 	items, total, err := uc.repo.List(ctx, in)
 	if err != nil {
 		return ListCheckRunsResult{}, err

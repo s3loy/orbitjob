@@ -2,11 +2,16 @@ package http
 
 import (
 	"context"
+	"errors"
 	stdhttp "net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"orbitjob/internal/core/app/functioninvoke"
 
+	"orbitjob/internal/admin/app/account"
 	apikeycommand "orbitjob/internal/admin/app/apikey/command"
 	apikeyquery "orbitjob/internal/admin/app/apikey/query"
 	checkcommand "orbitjob/internal/admin/app/check/command"
@@ -28,18 +33,21 @@ import (
 	slobudgetquery "orbitjob/internal/admin/app/slobudget/query"
 	tenantcommand "orbitjob/internal/admin/app/tenant/command"
 	tenantquery "orbitjob/internal/admin/app/tenant/query"
-	"orbitjob/internal/admin/bootstrap"
 	"orbitjob/internal/admin/http/apperror"
 	"orbitjob/internal/admin/http/middleware"
+	"orbitjob/internal/admin/logs"
+	"orbitjob/internal/core/domain/apikey"
 	domaincheck "orbitjob/internal/core/domain/check"
+	"orbitjob/internal/core/domain/jobrun"
+	"orbitjob/internal/core/domain/policy"
+	"orbitjob/internal/domain/jobschedule"
+	"orbitjob/internal/domain/resource"
 	"orbitjob/internal/domain/validation"
 	"orbitjob/internal/platform/metrics"
 )
 
-// A job definition is a ScheduledJob Custom Resource projected into an
-// immutable revision. The API server reads the revision; it neither creates nor
-// mutates the definition, so there is no create, update, pause, resume or delete
-// capability here. Declarations are applied as Custom Resources.
+// These job read use cases consume immutable projected revisions. The separate
+// typed definition backend reads/applies live CRs under independent Apply grants.
 type listJobsUseCase interface {
 	List(ctx context.Context, in jobquery.ListInput) ([]jobquery.ListItem, error)
 }
@@ -53,6 +61,10 @@ type getJobUseCase interface {
 // run row even by accident.
 type triggerJobUseCase interface {
 	Trigger(ctx context.Context, in jobcommand.TriggerInput) (jobcommand.TriggerResult, error)
+}
+
+type triggerLookupUseCase interface {
+	Get(ctx context.Context, in jobcommand.TriggerInput, sourceUID string) (jobcommand.TriggerLookupResult, error)
 }
 
 type listInstancesUseCase interface {
@@ -106,7 +118,7 @@ type listCheckRunsUseCase interface {
 }
 
 type getCheckRunUseCase interface {
-	Get(ctx context.Context, tenantID string, id int64) (checkrunquery.GetResult, error)
+	Get(ctx context.Context, tenantID, resourceGroupID string, id int64) (checkrunquery.GetResult, error)
 }
 
 type createSLIUseCase interface {
@@ -134,7 +146,7 @@ type listSLOsUseCase interface {
 }
 
 type getSLOUseCase interface {
-	Get(ctx context.Context, tenantID, resourceGroupID string, id int64) (sloquery.GetItem, error)
+	Get(ctx context.Context, tenantID, resourceGroupID string, id int64, includeBudget bool) (sloquery.GetItem, error)
 }
 
 type changeSLOStatusUseCase interface {
@@ -147,7 +159,7 @@ type deleteSLOUseCase interface {
 }
 
 type getBudgetUseCase interface {
-	Get(ctx context.Context, tenantID string, sloID int64) (slobudgetquery.GetItem, error)
+	Get(ctx context.Context, tenantID, resourceGroupID string, sloID int64) (slobudgetquery.GetItem, error)
 }
 
 type listBudgetHistoryUseCase interface {
@@ -155,7 +167,7 @@ type listBudgetHistoryUseCase interface {
 }
 
 type getAlertUseCase interface {
-	Get(ctx context.Context, tenantID string, id int64) (sloalertquery.GetItem, error)
+	Get(ctx context.Context, tenantID, resourceGroupID string, id int64) (sloalertquery.GetItem, error)
 }
 
 type listAlertsUseCase interface {
@@ -184,7 +196,11 @@ type listAPIKeysUseCase interface {
 
 type revokeAPIKeyUseCase interface {
 	Revoke(ctx context.Context, in apikeycommand.RevokeInput) error
-	RevokeAsAdmin(ctx context.Context, id string) error
+	Target(ctx context.Context, id string) (apikey.APIKey, error)
+}
+
+type renameAPIKeyUseCase interface {
+	Rename(context.Context, apikeycommand.RenameInput) (apikeycommand.APIKeyRenameResult, error)
 }
 
 type createPolicyUseCase interface {
@@ -212,7 +228,8 @@ type listResourceGroupsUseCase interface {
 }
 
 type checkListResponse struct {
-	Items []checkquery.ListItem `json:"items"`
+	Items           []checkquery.ListItem `json:"items"`
+	ResourceGroupID string                `json:"resource_group_id,omitempty"`
 }
 
 type checkRunListResponse struct {
@@ -265,57 +282,74 @@ type resourceGroupListResponse struct {
 
 // Handler wires HTTP endpoints to application use cases.
 type Handler struct {
-	listJobsUC          listJobsUseCase
-	getJobUC            getJobUseCase
-	triggerJobUC        triggerJobUseCase
-	listInstancesUC     listInstancesUseCase
-	getInstanceUC       getInstanceUseCase
-	cancelRunUC         cancelRunUseCase
-	listAttemptsUC      listAttemptsUseCase
-	createCheckUC       createCheckUseCase
-	listChecksUC        listChecksUseCase
-	getCheckUC          getCheckUseCase
-	pauseCheckUC        pauseCheckUseCase
-	resumeCheckUC       resumeCheckUseCase
-	deleteCheckUC       deleteCheckUseCase
-	listCheckRunsUC     listCheckRunsUseCase
-	getCheckRunUC       getCheckRunUseCase
-	createSLIUC         createSLIUseCase
-	listSLIsUC          listSLIsUseCase
-	getSLIUC            getSLIUseCase
-	deleteSLIUC         deleteSLIUseCase
-	createSLOUC         createSLOUseCase
-	listSLOsUC          listSLOsUseCase
-	getSLOUC            getSLOUseCase
-	statusSLOUC         changeSLOStatusUseCase
-	deleteSLOUC         deleteSLOUseCase
-	getBudgetUC         getBudgetUseCase
-	listBudgetHistoryUC listBudgetHistoryUseCase
-	getAlertUC          getAlertUseCase
-	listAlertsUC        listAlertsUseCase
-	createTenantUC      createTenantUseCase
-	listTenantsUC       listTenantsUseCase
-	getTenantUC         getTenantUseCase
-	createAPIKeyUC      createAPIKeyUseCase
-	listAPIKeysUC       listAPIKeysUseCase
-	revokeAPIKeyUC      revokeAPIKeyUseCase
-	createPolicyUC      createPolicyUseCase
-	listPoliciesUC      listPoliciesUseCase
-	getPolicyUC         getPolicyUseCase
-	deletePolicyUC      deletePolicyUseCase
-	createGroupUC       createResourceGroupUseCase
-	listGroupsUC        listResourceGroupsUseCase
-	listFunctionsUC     listFunctionsUseCase
-	getFunctionUC       getFunctionUseCase
-	invokeFunctionUC    invokeFunctionUseCase
-	listFunctionRunsUC  listFunctionRunsUseCase
-	getFunctionRunUC    getFunctionRunUseCase
-	listWorkflowsUC     listWorkflowsUseCase
-	getWorkflowUC       getWorkflowUseCase
-	triggerWorkflowUC   triggerWorkflowUseCase
-	listWorkflowRunsUC  listWorkflowRunsUseCase
-	getWorkflowRunUC    getWorkflowRunUseCase
-	cancelWorkflowRunUC cancelWorkflowRunUseCase
+	accounts                    *AccountHTTP
+	sourceControls              sourceControlService
+	evidenceScopes              evidenceScopeReader
+	workspaceDirectory          workspaceDirectoryLister
+	definitions                 definitionBackend
+	logLocators                 logs.Reader
+	workloadLogs                logBackend
+	archiveDirectory            archiveDirectory
+	archiveReader               archiveReader
+	listJobsUC                  listJobsUseCase
+	getJobUC                    getJobUseCase
+	triggerJobUC                triggerJobUseCase
+	triggerLookupUC             triggerLookupUseCase
+	listInstancesUC             listInstancesUseCase
+	getInstanceUC               getInstanceUseCase
+	cancelRunUC                 cancelRunUseCase
+	listAttemptsUC              listAttemptsUseCase
+	createCheckUC               createCheckUseCase
+	listChecksUC                listChecksUseCase
+	getCheckUC                  getCheckUseCase
+	pauseCheckUC                pauseCheckUseCase
+	resumeCheckUC               resumeCheckUseCase
+	deleteCheckUC               deleteCheckUseCase
+	listCheckRunsUC             listCheckRunsUseCase
+	getCheckRunUC               getCheckRunUseCase
+	createSLIUC                 createSLIUseCase
+	listSLIsUC                  listSLIsUseCase
+	getSLIUC                    getSLIUseCase
+	deleteSLIUC                 deleteSLIUseCase
+	createSLOUC                 createSLOUseCase
+	listSLOsUC                  listSLOsUseCase
+	getSLOUC                    getSLOUseCase
+	statusSLOUC                 changeSLOStatusUseCase
+	deleteSLOUC                 deleteSLOUseCase
+	getBudgetUC                 getBudgetUseCase
+	listBudgetHistoryUC         listBudgetHistoryUseCase
+	getAlertUC                  getAlertUseCase
+	listAlertsUC                listAlertsUseCase
+	createTenantUC              createTenantUseCase
+	listTenantsUC               listTenantsUseCase
+	getTenantUC                 getTenantUseCase
+	createAPIKeyUC              createAPIKeyUseCase
+	listAPIKeysUC               listAPIKeysUseCase
+	revokeAPIKeyUC              revokeAPIKeyUseCase
+	apiKeyOwnerReader           apiKeyOwnerReader
+	apiKeyMetadataReader        apiKeyMetadataReader
+	renameAPIKeyUC              renameAPIKeyUseCase
+	workloadNamespaceTenants    map[string]string
+	createPolicyUC              createPolicyUseCase
+	listPoliciesUC              listPoliciesUseCase
+	getPolicyUC                 getPolicyUseCase
+	deletePolicyUC              deletePolicyUseCase
+	createGroupUC               createResourceGroupUseCase
+	listGroupsUC                listResourceGroupsUseCase
+	listFunctionsUC             listFunctionsUseCase
+	getFunctionUC               getFunctionUseCase
+	invokeFunctionUC            invokeFunctionUseCase
+	listFunctionRunsUC          listFunctionRunsUseCase
+	getFunctionRunUC            getFunctionRunUseCase
+	functionManager             functionManager
+	functionManagementReader    functionReader
+	functionManagementReadiness functioninvoke.RevisionSource
+	listWorkflowsUC             listWorkflowsUseCase
+	getWorkflowUC               getWorkflowUseCase
+	triggerWorkflowUC           triggerWorkflowUseCase
+	listWorkflowRunsUC          listWorkflowRunsUseCase
+	getWorkflowRunUC            getWorkflowRunUseCase
+	cancelWorkflowRunUC         cancelWorkflowRunUseCase
 }
 
 func NewHandler(
@@ -384,7 +418,19 @@ func (h *Handler) Register(r gin.IRouter) {
 		}
 		// Routes that declare a permission are registered behind the
 		// authorization guard; the three public endpoints are not.
-		if guard := guardFor(route); guard != nil {
+		if route.path == "/api_keys/:id" && route.method == stdhttp.MethodPatch {
+			route.resource = h.updateKeyResource
+		}
+		if route.path == "/functions/:id/runs/:run_id/attempts/:attempt/logs" {
+			route.resource = h.functionLogResource
+		}
+		if h.functionManagementReader != nil && strings.HasPrefix(route.path, "/functions/:id") && !strings.HasSuffix(route.path, "/logs") {
+			route.resource = h.functionResource
+		}
+		if guard := guardFor(route, h); guard != nil {
+			if strings.HasSuffix(route.path, "/logs") {
+				guard = logDeadline(guard)
+			}
 			route.register(permissionRouter{IRouter: v1, guard: guard}, h)
 			continue
 		}
@@ -405,12 +451,10 @@ func (h *Handler) ListJobs(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := h.listJobsUC.List(c.Request.Context(), jobquery.ListInput{
-		TenantID:        tenantID,
-		ResourceGroupID: groupFrom(c),
-		Limit:           req.Limit,
-		Offset:          req.Offset,
-	})
+	input := req.ToListInput()
+	input.TenantID = tenantID
+	input.ResourceGroupID = groupFrom(c)
+	out, err := h.listJobsUC.List(c.Request.Context(), input)
 	if err != nil {
 		writeAPIError(c, err)
 		return
@@ -445,6 +489,10 @@ func (h *Handler) GetJob(c *gin.Context) {
 		return
 	}
 
+	if req.SchedulePreview {
+		out.SchedulePreview = jobschedule.PreviewDetails(out.Schedule, time.Now())
+		c.Header("Cache-Control", "no-store")
+	}
 	c.JSON(stdhttp.StatusOK, out)
 }
 
@@ -475,26 +523,16 @@ func writeAPIError(c *gin.Context, err error) {
 
 // requireTenantID resolves the tenant a tenant-scoped request acts on.
 //
-// The authenticated tenant wins. A request may name a different tenant only
-// when the caller is a platform principal: the authorization guard on a
-// tenant-scoped route resolves its ARN from the caller's own tenant, so a
-// tenant key that named another tenant would be authorized against its own
-// tenant and then read or write the other one. Refusing that here is what makes
-// the guard's answer mean what it says.
+// Both authorization and handler execution use the same effective target.
+// Platform credentials must choose a tenant explicitly; tenant credentials
+// cannot change their data scope with request parameters.
 func requireTenantID(c *gin.Context, fromRequest string) (string, bool) {
-	tenantID, err := middleware.ResolveTenantID(c, "")
+	tenantID, err := resolveRequestTenant(c, fromRequest)
 	if err != nil {
-		writeForbidden(c, "tenant required")
+		writeForbidden(c, err.Error())
 		return "", false
 	}
-	if fromRequest == "" || fromRequest == tenantID {
-		return tenantID, true
-	}
-	if p, ok := middleware.PrincipalFrom(c); ok && p.IsPlatform() {
-		return fromRequest, true
-	}
-	writeForbidden(c, "tenant mismatch")
-	return "", false
+	return tenantID, true
 }
 
 func writeForbidden(c *gin.Context, message string) {
@@ -526,14 +564,10 @@ func groupFrom(c *gin.Context) string {
 // with a hardcoded "must be an admin key" rule -- would create a second,
 // weaker answer to the same question.
 func requireTenantIDFor(c *gin.Context, fromRequest string) (string, bool) {
-	authenticated, ok := requireTenantID(c, "")
-	if !ok {
-		return "", false
+	if fromRequest != "" {
+		return fromRequest, true
 	}
-	if fromRequest == "" || fromRequest == authenticated {
-		return authenticated, true
-	}
-	return fromRequest, true
+	return requireTenantID(c, "")
 }
 
 // callerFrom assembles what the escalation guards need to know about the
@@ -547,6 +581,7 @@ func callerFrom(c *gin.Context) apikeycommand.Caller {
 	return apikeycommand.Caller{
 		TenantID:         p.TenantID,
 		KeyID:            p.KeyID,
+		ActorID:          p.ActorID(),
 		ResourceGroupID:  p.ResourceGroupID,
 		Documents:        docs,
 		IsPlatform:       p.IsPlatform(),
@@ -559,8 +594,8 @@ func callerFrom(c *gin.Context) apikeycommand.Caller {
 // A manual trigger publishes a JobRun custom resource, not a ledger row. The
 // operator owns the run table and writes the row in its own transaction, so the
 // run's actor travels on the resource and the API never gains INSERT on the
-// ledger. The actor is the authenticated key, not a client-supplied header:
-// "who triggered it" has to name the credential that actually called.
+// ledger. The actor is the authenticated human or key, never a client-supplied
+// header. Later control-plane writers preserve this initiating identity.
 func (h *Handler) TriggerJob(c *gin.Context) {
 	var pathReq jobIDURI
 	if err := c.ShouldBindUri(&pathReq); err != nil {
@@ -600,8 +635,49 @@ func (h *Handler) TriggerJob(c *gin.Context) {
 	c.JSON(stdhttp.StatusOK, out)
 }
 
+func (h *Handler) SetTriggerLookupUseCase(uc triggerLookupUseCase) {
+	h.triggerLookupUC = uc
+}
+
+// GetJobTrigger recovers the request identity from retained ledger evidence.
+func (h *Handler) GetJobTrigger(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	var path jobIDURI
+	var query jobTriggerLookupQuery
+	if err := c.ShouldBindUri(&path); err != nil {
+		apperror.Write(c, stdhttp.StatusBadRequest, toBindAPIError(err))
+		return
+	}
+	if err := c.ShouldBindQuery(&query); err != nil {
+		apperror.Write(c, stdhttp.StatusBadRequest, toBindAPIError(err))
+		return
+	}
+	tenantID, ok := requireTenantID(c, "")
+	if !ok {
+		return
+	}
+	key, err := parseIdempotencyKey(c)
+	if err != nil {
+		writeAPIError(c, err)
+		return
+	}
+	if key == nil {
+		writeAPIError(c, validation.New("idempotency_key", "the original request key is required"))
+		return
+	}
+	out, err := h.triggerLookupUC.Get(c.Request.Context(), jobcommand.TriggerInput{
+		JobID: path.ID, TenantID: tenantID, ActorID: actorID(c),
+		IdempotencyKey: *key, ResourceGroupID: groupFrom(c),
+	}, query.SourceUID)
+	if err != nil {
+		writeAPIError(c, err)
+		return
+	}
+	c.JSON(stdhttp.StatusOK, out)
+}
+
 // ListInstances lists runs from the ledger, newest first, optionally narrowed
-// to one phase.
+// to one phase, trigger, source UID or exact occurrence.
 func (h *Handler) ListInstances(c *gin.Context) {
 	var req ListInstancesRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
@@ -614,8 +690,12 @@ func (h *Handler) ListInstances(c *gin.Context) {
 		return
 	}
 	out, err := h.listInstancesUC.List(c.Request.Context(), runquery.ListInput{
+		CreatedFrom: req.CreatedFrom, CreatedBefore: req.CreatedBefore,
 		TenantID:        tenantID,
 		Phase:           req.Phase,
+		Trigger:         req.Trigger,
+		SourceUID:       req.SourceUID,
+		OccurrenceKey:   req.OccurrenceKey,
 		ResourceGroupID: groupFrom(c),
 		Limit:           req.Limit,
 		Offset:          req.Offset,
@@ -628,12 +708,27 @@ func (h *Handler) ListInstances(c *gin.Context) {
 	c.JSON(stdhttp.StatusOK, runListResponse{Items: out})
 }
 
+type RunGetItem struct {
+	runquery.GetItem
+	ParentWorkflow *runquery.WorkflowRunReference `json:"parent_workflow,omitempty"`
+	CheckResultID  *int64                         `json:"check_result_id,omitempty"`
+	RecordedJob    *jobquery.GetItem              `json:"recorded_job,omitempty"`
+}
+
+const readJobAction = "job:Get"
+const readInstanceAction = "instance:Get"
+
 // GetInstance reads one run by its ledger id, together with its attempt trail.
 // One call answers the ledger's question, so a client does not have to fetch the
 // run and then its attempts.
 func (h *Handler) GetInstance(c *gin.Context) {
 	var pathReq instanceRunIDURI
 	if err := c.ShouldBindUri(&pathReq); err != nil {
+		apperror.Write(c, stdhttp.StatusBadRequest, toBindAPIError(err))
+		return
+	}
+	var queryReq getInstanceQuery
+	if err := c.ShouldBindQuery(&queryReq); err != nil {
 		apperror.Write(c, stdhttp.StatusBadRequest, toBindAPIError(err))
 		return
 	}
@@ -653,7 +748,60 @@ func (h *Handler) GetInstance(c *gin.Context) {
 		return
 	}
 
-	c.JSON(stdhttp.StatusOK, out)
+	result := RunGetItem{GetItem: out}
+	if parent := out.ParentWorkflow; parent != nil && groupFrom(c) == "" {
+		arn, err := credentialResource(c, "workflow", strconv.FormatInt(parent.RevisionID, 10))
+		if docs, ok := middleware.Documents(c); ok && err == nil && policy.Evaluate(docs, policy.Request{
+			Action: readWorkflowAction, Resource: arn,
+		}) == policy.DecisionAllow {
+			result.ParentWorkflow = parent
+		}
+	}
+	if checkResult := out.CheckResult; checkResult != nil {
+		arn, err := evidenceARN(tenantID, groupFrom(c), "checkrun", checkResult.ID, checkResult.ResourceGroupID)
+		if docs, ok := middleware.Documents(c); ok && err == nil && policy.Evaluate(docs, policy.Request{
+			Action: readCheckResultAction, Resource: arn,
+		}) == policy.DecisionAllow {
+			result.CheckResultID = &checkResult.ID
+		}
+	}
+	if queryReq.RecordedJob {
+		recorded, err := h.recordedJobForRun(c, tenantID, out)
+		if err != nil {
+			writeAPIError(c, err)
+			return
+		}
+		result.RecordedJob = recorded
+		c.Header("Cache-Control", "no-store")
+	}
+	c.JSON(stdhttp.StatusOK, result)
+}
+
+func (h *Handler) recordedJobForRun(c *gin.Context, tenantID string, run runquery.GetItem) (*jobquery.GetItem, error) {
+	if h.getJobUC == nil || groupFrom(c) != "" || run.SourceUID == "" || run.RevisionID < 1 ||
+		run.Trigger == string(jobrun.Check) || run.Trigger == string(jobrun.Function) {
+		return nil, nil
+	}
+	arn, err := credentialResource(c, "job", strconv.FormatInt(run.RevisionID, 10))
+	docs, ok := middleware.Documents(c)
+	if !ok || err != nil || policy.Evaluate(docs, policy.Request{
+		Action: readJobAction, Resource: arn,
+	}) != policy.DecisionAllow {
+		return nil, nil
+	}
+	recorded, err := h.getJobUC.Get(c.Request.Context(), jobquery.GetInput{
+		ID:                run.RevisionID,
+		TenantID:          tenantID,
+		RecordedSourceUID: run.SourceUID,
+	})
+	var notFound *resource.NotFoundError
+	if errors.As(err, &notFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &recorded, nil
 }
 
 // CancelInstance requests a stop for one run. The request carries no body on
@@ -749,14 +897,23 @@ func (h *Handler) ListChecks(c *gin.Context) {
 	if !ok {
 		return
 	}
-	in.ResourceGroupID = groupFrom(c)
+	in.ResourceGroupID = evidenceQueryGroup(c)
+	if req.ResourceGroupID != "" {
+		scope, resolved := resolvedEvidenceScope(c)
+		if !resolved || scope.Tenant != in.TenantID || scope.Group != req.ResourceGroupID {
+			apperror.Write(c, stdhttp.StatusForbidden, apperror.APIError{
+				Code: apperror.CodeForbidden, Message: "resource is unavailable in the requested scope",
+			})
+			return
+		}
+	}
 	out, err := h.listChecksUC.List(c.Request.Context(), in)
 	if err != nil {
 		writeAPIError(c, err)
 		return
 	}
 
-	c.JSON(stdhttp.StatusOK, checkListResponse{Items: out.Items})
+	c.JSON(stdhttp.StatusOK, checkListResponse{Items: out.Items, ResourceGroupID: req.ResourceGroupID})
 }
 
 // GetCheck handles one check detail query.
@@ -775,7 +932,7 @@ func (h *Handler) GetCheck(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := h.getCheckUC.Get(c.Request.Context(), tenantID, groupFrom(c), req.ID)
+	out, err := h.getCheckUC.Get(c.Request.Context(), tenantID, evidenceQueryGroup(c), req.ID)
 	if err != nil {
 		writeAPIError(c, err)
 		return
@@ -801,19 +958,18 @@ func (h *Handler) changeCheckStatus(c *gin.Context, action string) {
 		return
 	}
 
-	req := ChangeCheckStatusRequest{
-		ID: pathReq.ID,
-	}
-	var ok bool
-	req.TenantID, ok = requireTenantID(c, "")
-	if !ok {
-		return
-	}
-	req.ResourceGroupID = groupFrom(c)
+	var req ChangeCheckStatusRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		apperror.Write(c, stdhttp.StatusBadRequest, toBindAPIError(err))
 		return
 	}
+	var ok bool
+	req.ID = pathReq.ID
+	req.TenantID, ok = requireTenantID(c, "")
+	if !ok {
+		return
+	}
+	req.ResourceGroupID = evidenceQueryGroup(c)
 
 	var out checkcommand.ChangeStatusResult
 	var err error
@@ -859,7 +1015,7 @@ func (h *Handler) DeleteCheck(c *gin.Context) {
 	err := h.deleteCheckUC.Delete(c.Request.Context(), checkcommand.DeleteInput{
 		ID:              pathReq.ID,
 		TenantID:        tenantID,
-		ResourceGroupID: groupFrom(c),
+		ResourceGroupID: evidenceQueryGroup(c),
 		Version:         body.Version,
 	})
 	if err != nil {
@@ -884,6 +1040,7 @@ func (h *Handler) ListCheckRuns(c *gin.Context) {
 	if !ok {
 		return
 	}
+	in.ResourceGroupID = groupFrom(c)
 	out, err := h.listCheckRunsUC.List(c.Request.Context(), in)
 	if err != nil {
 		writeAPIError(c, err)
@@ -905,12 +1062,21 @@ func (h *Handler) GetCheckRun(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := h.getCheckRunUC.Get(c.Request.Context(), tenantID, req.ID)
+	out, err := h.getCheckRunUC.Get(c.Request.Context(), tenantID, evidenceQueryGroup(c), req.ID)
 	if err != nil {
 		writeAPIError(c, err)
 		return
 	}
 
+	if id := out.ExecutionRunID; id != nil {
+		arn, arnErr := credentialResource(c, "instance", strconv.FormatInt(*id, 10))
+		docs, authorized := middleware.Documents(c)
+		if arnErr != nil || !authorized || groupFrom(c) != "" || policy.Evaluate(docs, policy.Request{
+			Action: readInstanceAction, Resource: arn,
+		}) != policy.DecisionAllow {
+			out.ExecutionRunID = nil
+		}
+	}
 	c.JSON(stdhttp.StatusOK, out)
 }
 
@@ -974,12 +1140,15 @@ func (h *Handler) GetSLI(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := h.getSLIUC.Get(c.Request.Context(), tenantID, groupFrom(c), req.ID)
+	out, err := h.getSLIUC.Get(c.Request.Context(), tenantID, evidenceQueryGroup(c), req.ID)
 	if err != nil {
 		writeAPIError(c, err)
 		return
 	}
 
+	scope, resolved := resolvedEvidenceScope(c)
+	docs, _ := middleware.Documents(c)
+	out.CanDelete = resolved && policy.Evaluate(docs, policy.Request{Action: "sli:Delete", Resource: scope}) == policy.DecisionAllow
 	c.JSON(stdhttp.StatusOK, out)
 }
 
@@ -1006,7 +1175,7 @@ func (h *Handler) DeleteSLI(c *gin.Context) {
 
 	err := h.deleteSLIUC.Delete(c.Request.Context(), slicommand.DeleteInput{
 		TenantID:        tenantID,
-		ResourceGroupID: groupFrom(c),
+		ResourceGroupID: evidenceQueryGroup(c),
 		ID:              pathReq.ID,
 		Version:         body.Version,
 	})
@@ -1082,7 +1251,16 @@ func (h *Handler) GetSLO(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := h.getSLOUC.Get(c.Request.Context(), tenantID, groupFrom(c), req.ID)
+	// The embedded budget keeps the same independent evidence permission as
+	// the dedicated route. Only ungrouped credentials can request this field.
+	includeBudget := false
+	if docs, ok := middleware.Documents(c); ok && groupFrom(c) == "" {
+		arn, resolved := resolvedEvidenceScope(c)
+		if resolved {
+			includeBudget = policy.Evaluate(docs, policy.Request{Action: "slo:GetBudget", Resource: arn}) == policy.DecisionAllow
+		}
+	}
+	out, err := h.getSLOUC.Get(c.Request.Context(), tenantID, evidenceQueryGroup(c), req.ID, includeBudget)
 	if err != nil {
 		writeAPIError(c, err)
 		return
@@ -1119,7 +1297,7 @@ func (h *Handler) changeSLOStatus(c *gin.Context, action string) {
 	in := slocommand.ChangeStatusInput{
 		ID:              pathReq.ID,
 		Version:         body.Version,
-		ResourceGroupID: groupFrom(c),
+		ResourceGroupID: evidenceQueryGroup(c),
 	}
 	tenantID, ok := requireTenantID(c, "")
 	if !ok {
@@ -1168,7 +1346,7 @@ func (h *Handler) DeleteSLO(c *gin.Context) {
 
 	err := h.deleteSLOUC.Delete(c.Request.Context(), slocommand.DeleteInput{
 		TenantID:        tenantID,
-		ResourceGroupID: groupFrom(c),
+		ResourceGroupID: evidenceQueryGroup(c),
 		ID:              pathReq.ID,
 		Version:         body.Version,
 	})
@@ -1192,7 +1370,7 @@ func (h *Handler) GetSLOBudget(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := h.getBudgetUC.Get(c.Request.Context(), tenantID, req.SLOID)
+	out, err := h.getBudgetUC.Get(c.Request.Context(), tenantID, evidenceQueryGroup(c), req.SLOID)
 	if err != nil {
 		writeAPIError(c, err)
 		return
@@ -1222,6 +1400,7 @@ func (h *Handler) ListSLOBudgets(c *gin.Context) {
 	if !ok {
 		return
 	}
+	in.ResourceGroupID = evidenceQueryGroup(c)
 	out, err := h.listBudgetHistoryUC.List(c.Request.Context(), in)
 	if err != nil {
 		writeAPIError(c, err)
@@ -1243,7 +1422,7 @@ func (h *Handler) GetSLOAlert(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := h.getAlertUC.Get(c.Request.Context(), tenantID, req.ID)
+	out, err := h.getAlertUC.Get(c.Request.Context(), tenantID, evidenceQueryGroup(c), req.ID)
 	if err != nil {
 		writeAPIError(c, err)
 		return
@@ -1266,6 +1445,7 @@ func (h *Handler) ListSLOAlerts(c *gin.Context) {
 	if !ok {
 		return
 	}
+	in.ResourceGroupID = groupFrom(c)
 	out, err := h.listAlertsUC.List(c.Request.Context(), in)
 	if err != nil {
 		writeAPIError(c, err)
@@ -1277,6 +1457,28 @@ func (h *Handler) ListSLOAlerts(c *gin.Context) {
 
 // CreateTenant handles tenant creation requests.
 func (h *Handler) CreateTenant(c *gin.Context) {
+	if p, ok := middleware.PrincipalFrom(c); ok && p.IsHuman() {
+		if h.accounts == nil || !p.InstallationAdmin {
+			writeForbidden(c, "installation administrator required")
+			return
+		}
+		var req CreateTenantRequest
+		if !decodeAccount(c, &req) {
+			return
+		}
+		if req.Status != "" && req.Status != "active" {
+			accountError(c, account.ErrInvalid)
+			return
+		}
+		out, err := h.accounts.Service.CreateWorkspace(c.Request.Context(), p.SessionID, req.Name, req.Slug)
+		if err != nil {
+			accountError(c, err)
+			return
+		}
+		c.JSON(stdhttp.StatusCreated, tenantcommand.TenantCreateResult{ID: out.ID, Name: out.Name, Slug: out.Slug, Status: "active"})
+		return
+	}
+
 	_, ok := requireTenantID(c, "")
 	if !ok {
 		return
@@ -1299,6 +1501,11 @@ func (h *Handler) CreateTenant(c *gin.Context) {
 
 // ListTenants handles tenant list queries.
 func (h *Handler) ListTenants(c *gin.Context) {
+	if p, ok := middleware.PrincipalFrom(c); ok && p.IsHuman() {
+		h.listHumanTenants(c, p)
+		return
+	}
+
 	var req ListTenantsRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
 		apperror.Write(c, stdhttp.StatusBadRequest, toBindAPIError(err))
@@ -1322,6 +1529,11 @@ func (h *Handler) ListTenants(c *gin.Context) {
 
 // GetTenant handles one tenant detail query.
 func (h *Handler) GetTenant(c *gin.Context) {
+	if p, ok := middleware.PrincipalFrom(c); ok && p.IsHuman() && p.InstallationAdmin {
+		h.getHumanTenant(c, p)
+		return
+	}
+
 	var req TenantURI
 	if err := c.ShouldBindUri(&req); err != nil {
 		apperror.Write(c, stdhttp.StatusBadRequest, toBindAPIError(err))
@@ -1387,7 +1599,10 @@ func (h *Handler) ListAPIKeys(c *gin.Context) {
 		return
 	}
 
-	out, err := h.listAPIKeysUC.List(c.Request.Context(), apikeyquery.ListInput{TenantID: tenantID})
+	out, err := h.listAPIKeysUC.List(c.Request.Context(), apikeyquery.ListInput{
+		TenantID:              tenantID,
+		ViewerResourceGroupID: groupFrom(c),
+	})
 	if err != nil {
 		writeAPIError(c, err)
 		return
@@ -1404,21 +1619,15 @@ func (h *Handler) RevokeAPIKey(c *gin.Context) {
 		return
 	}
 
-	tenantID, ok := requireTenantID(c, "")
-	if !ok {
+	target, ok := resolvedAPIKeyTarget(c)
+	if !ok || target.ID != pathReq.ID {
+		writeAPIError(c, errors.New("resolved API key scope missing"))
 		return
 	}
-
-	var err error
-	if tenantID == bootstrap.DefaultTenantID {
-		err = h.revokeAPIKeyUC.RevokeAsAdmin(c.Request.Context(), pathReq.ID)
-	} else {
-		err = h.revokeAPIKeyUC.Revoke(c.Request.Context(), apikeycommand.RevokeInput{
-			ID:       pathReq.ID,
-			TenantID: tenantID,
-			ActorID:  actorID(c),
-		})
-	}
+	tenantID := target.TenantID
+	err := h.revokeAPIKeyUC.Revoke(c.Request.Context(), apikeycommand.RevokeInput{
+		ID: pathReq.ID, TenantID: tenantID, ActorID: actorID(c),
+	})
 	if err != nil {
 		writeAPIError(c, err)
 		return

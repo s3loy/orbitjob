@@ -6,6 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+
+	"orbitjob/internal/platform/scan"
 )
 
 // Tenant scoping, observed on real rows in every tenant-owned relation. The
@@ -19,33 +21,32 @@ import (
 // what makes it able to seed both tenants. Every observation runs as
 // orbitjob_admin on its own connection with app.tenant_id set.
 
-const (
-	visAlphaID = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
-	visBetaID  = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
+var visAlphaID = scan.GenerateID()
+var visBetaID = scan.GenerateID()
 
-	// The preset key_policies binds to; the baseline seeds three platform
-	// policies with fixed CHAR(26) ids.
+const (
+	// The preset key_policies binds to has a fixed CHAR(26) id.
 	visAdminPolicyID = "00000000000000000000000010"
 )
 
 // seedVisibilityFixtures creates tenant alpha and tenant beta with one row in
 // every tenant-owned relation, through the owner connection, committed. Ids
-// are built from each tenant's letter so the two tenants never collide and
-// every table's row is attributable at a glance.
+// use the production generator; the letter only labels human-readable names.
 func seedVisibilityFixtures(t *testing.T, ctx context.Context, db *sql.DB, ch, tenantID string) {
 	t.Helper()
+	groupID, policyID, keyID := scan.GenerateID(), scan.GenerateID(), scan.GenerateID()
 	seed := `
 		INSERT INTO tenants(id, slug, name) VALUES ('` + tenantID + `', 'vis-` + ch + `', 'Tenant ` + ch + `');
 
 		INSERT INTO resource_groups(id, tenant_id, slug, name)
-		  VALUES (repeat('` + ch + `', 23)||'grp', '` + tenantID + `', 'grp-` + ch + `', 'Group ` + ch + `');
+		  VALUES ('` + groupID + `', '` + tenantID + `', 'grp-` + ch + `', 'Group ` + ch + `');
 
 		INSERT INTO policies(id, tenant_id, name, document)
-		  VALUES (repeat('` + ch + `', 23)||'pol', '` + tenantID + `', 'policy-` + ch + `', '{}');
+		  VALUES ('` + policyID + `', '` + tenantID + `', 'policy-` + ch + `', '{}');
 
 		WITH k AS (
 			INSERT INTO api_keys(id, tenant_id, kind, key_hash, key_prefix)
-			  VALUES (repeat('` + ch + `', 23)||'key', '` + tenantID + `', 'tenant',
+			  VALUES ('` + keyID + `', '` + tenantID + `', 'tenant',
 			          'hash-` + ch + `', '` + ch + `pref')
 			  RETURNING id
 		)
@@ -109,7 +110,7 @@ func seedVisibilityFixtures(t *testing.T, ctx context.Context, db *sql.DB, ch, t
 // TestEveryTenantTableFiltersCrossTenantReads seeds both tenants, then, as
 // alpha: every table shows exactly alpha's rows, zero of beta's, and -- after
 // the tenant context is reset -- nothing at all, with one exception the
-// baseline intends: the three platform policy presets stay readable without a
+// schema intends: the platform policy presets stay readable without a
 // tenant. audit_events is checked through the partition name as well, because
 // a partition does not inherit its parent's policy.
 func TestEveryTenantTableFiltersCrossTenantReads(t *testing.T) {
@@ -134,7 +135,7 @@ func TestEveryTenantTableFiltersCrossTenantReads(t *testing.T) {
 	}{
 		{"tenants", "id = '" + visAlphaID + "'", 1, 1},
 		{"resource_groups", "tenant_id = '" + visAlphaID + "'", 1, 1},
-		{"policies", "tenant_id = '" + visAlphaID + "'", 1, 4},
+		{"policies", "tenant_id = '" + visAlphaID + "'", 1, seededPlatformPresetCount + 1},
 		{"api_keys", "tenant_id = '" + visAlphaID + "'", 1, 1},
 		{"key_policies", "", 0, 1},
 		{"audit_events", "tenant_id = '" + visAlphaID + "'", 2, 2},
@@ -179,7 +180,7 @@ func TestEveryTenantTableFiltersCrossTenantReads(t *testing.T) {
 		for _, r := range rows {
 			want := 0
 			if r.table == "policies" {
-				want = 3
+				want = seededPlatformPresetCount
 			}
 			if n := countAs(t, ctx, conn, `SELECT count(*) FROM `+r.table); n != want {
 				t.Errorf("no tenant context sees %d row(s) in %s, want %d; RLS did not fail closed", n, r.table, want)

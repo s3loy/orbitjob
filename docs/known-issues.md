@@ -1,157 +1,276 @@
-# Known issues
+# Known issues and verification gaps
 
-Things that are wrong, misleading, or unverified today, with what was actually
-checked and how. Nothing here is a plan; it is a record so the same ground does
-not have to be walked twice.
+Check these limits when planning an installation, interpreting a Run with an
+unknown outcome or deciding which recovery scenarios to test. For results from
+a particular build or cluster, read the [verification record](verification.md).
+The [project status](status.md) describes the capabilities available in source.
 
-"Verified" means a command was run or a file was read and the answer is quoted
-below it; "unverified" means exactly that. An entry leaves the open list when
-it is fixed, or when a test would now fail without it; fixed entries move to
-the resolved list at the bottom with a one-line receipt pointing at the fix.
+## Current implementation gaps
 
-## Open
+### Admin registry policy has no Helm configuration values
 
-### The long and standard profiles have no recorded completed result
+The Admin process accepts `IMAGE_APPROVED_REGISTRIES` and
+`IMAGE_PRIVATE_REGISTRIES`, but the current chart exposes neither dedicated
+values for them nor a general environment override. Helm `--set` alone cannot
+configure these process options. If your workload registry needs a policy
+extension, maintain a reviewed Deployment customization and verify Admin's
+registry access separately from node image pulls. A node mirror does not
+configure the Admin resolver. See [registry mirrors](operations/registry-mirrors.md).
 
-`standard` is four hours of schedule and `long` is eight. Neither has a
-completed result recorded in this repository. `long` cannot run on a hosted
-GitHub Actions job, which is capped at six hours.
+### Check results can lack observed response data
 
-**In progress.** `.github/workflows/loadtest.yml` runs `smoke` and `standard`
-only by manual dispatch — `timeout-minutes: 350` for `standard`, 90 otherwise —
-with `scripts/loadtest-ci.sh` doing the sequence the guide walks a human
-through. These profiles are advisory operator evidence, not merge gates; an
-operator decides when a fresh run is useful and records its artifact outside
-the repository.
+The stored configuration and final Run phase can outlast probe output. Use
+the execution link on a Check result when the matching Run is retained and
+accessible. Probe error output can help identify transport failures. An
+empty result payload or an absent log cannot establish the HTTP status the
+endpoint returned. See [Create and observe a Check](tasks/checks-and-slos.md#create-and-observe-a-check).
 
-### Rotating the database password silently breaks every workload
+### Fault qualification requires complete installed recovery evidence
 
-**Verified the hard way.** `configure setup` generates the migrator, admin and
-runtime passwords and writes them into the installation Secret; the `owner-init`
-hook sets them on the roles. Regenerate the Secret without re-running the hook
-and the two diverge. Nothing notices until a pod restarts: running pods keep the
-environment they started with, so the install looks healthy while every restart
-is a crash-loop — `password authentication failed for user "orbitjob_runtime"`.
-`helm upgrade` re-runs `owner-init` and repairs it.
+The load harness prepares separate recovery canaries for Operator, Admin API,
+PostgreSQL and Scheduler faults. Verification cross-checks tenant-scoped ledger
+facts, Kubernetes ownership, a continuous fixture journal and Scheduler budget
+evaluation. Ready replicas or a manually supplied recovery claim cannot establish
+recovery. Missing preparation, source observations or journal continuity remain
+`INCONCLUSIVE`. The fixture keeps its journal in memory; a restart invalidates the
+current run's continuity even if later effects are available.
 
-Two things made this harder to see than it should have been, both worth
-remembering:
+These checks require installed fault scenarios for the actual candidate before
+they support qualification. They do not establish arbitrary network-partition or
+Lease-loss recovery. See [load testing](loadtest-guide.md) and the scoped
+[verification record](verification.md).
 
-- The bundled PostgreSQL runs the stock `postgres:17-alpine` image
-  (`deploy/kind/postgres-17.yaml:44`) and mounts no custom pg_hba, so its
-  built-in `pg_hba.conf` keeps `host all all 127.0.0.1/32 trust` ahead of the
-  catch-all `host all all all scram-sha-256` line. `kubectl port-forward`
-  arrives on the pod's loopback, so a connection from the host matches the
-  `trust` rule and **verifies no password at all**. A
-  from-the-host check reports the credentials as fine while every in-cluster
-  connection fails. Test credentials from inside the cluster, or expect the
-  answer to be meaningless.
-- The failure only shows on restart, so it can sit for hours.
+### Clean-machine onboarding remains unverified
 
-### The integration suite ran against the cluster database and rotated its passwords
+The quick start has no measured clean-machine completion-time guarantee.
+Installation duration depends on downloads, image builds and host resources.
+See [verification](verification.md) for installation checks and
+[product requirements](prd.md) for onboarding scope.
 
-**Verified the hard way (2026-09-18 ~13:07Z).** A test run pointed at the
-cluster's PostgreSQL instead of the dedicated `ojtest-pg` instance. The
-cluster database gained two scratch databases (`baseline_check`,
-`orbitjob_test`), and the run's role provisioning flipped `orbitjob_runtime`
-— and the `postgres` monitor user the exporter uses — to test values. Every
-database touch from the operator and the scheduler failed with
-`password authentication failed` (28P01) from 13:07:44Z until the roles were
-realigned from the `orbitjob-database` secret and the scratch databases were
-dropped. The health gate worked as designed: the operator pod went 0/1 within
-one readiness interval, which is what surfaced it.
+### Viewers confirm workspace access in the Console
 
-The red line is unchanged: integration suites run ONLY against `ojtest-pg`
-at `127.0.0.1:55432`; the cluster database is install state. The same loopback
-`trust` trap as the entry above applies when verifying credentials from the
-host — a port-forwarded check proves nothing.
+The Console displays the assigned workspace and role for a signed-in Viewer.
+Deployment identity, including the Helm release, Chart version and cluster,
+is available through the installation maintainer's gateway and release checks.
+See [Confirm a team Console handoff](setup/installation.md#confirm-a-team-console-handoff)
+for the recipient and maintainer steps.
 
-### Schedule adherence has its input but no derivation
+### Workspaces without an active administrator
 
-**Verified.** `job_run_control_plane.scheduled_for` exists so that "did the
-03:00 job run" is answerable without re-deriving occurrence keys
-(`db/migrations/0002_checks_to_kubernetes_jobs.up.sql:39`). Nothing derives an
-SLI from it: the SLI type vocabulary is `availability`, `latency`, `quality`,
-`custom` (`internal/core/domain/sli/create_input.go:5-8`) and the only source
-type is `job_run` (`:18`). No owner.
+Installation-wide account disablement revokes that account's sessions and keeps
+its membership records. If the disabled account was the only administrator of
+an active workspace, an installation administrator can still see workspace
+metadata. Managing its members requires an active administrator membership in
+that workspace. Re-enabling the disabled account restores its existing
+membership when the account holder signs in again.
 
-## Resolved
+For a workspace that already lost its last administrator through a membership
+change on an earlier version, the current Console has no membership recovery
+action. Use the [workspace handoff](tasks/manage-access.md#hand-off-workspace-administration)
+before regular account offboarding.
 
-**Resolved 2026-09-21:** `generate` accepts the same explicit profile as the
-other load-test stages and rejects a config/profile mismatch before writing a
-manifest (`scripts/loadtest/main.go`, `Makefile`).
+### Group-filtered browse links cover Checks
 
-- **Operator cadence units are explicit.** Resolved 2026-09-18 by distinct
-  `OPERATOR_SCHEDULE_INTERVAL_SEC` and `OPERATOR_RETENTION_INTERVAL_MIN` names.
-- **The integration harness replays the baseline seed.** Resolved by deriving
-  the preset statement from `0001_baseline.up.sql`; no parallel schema remains.
-- **Orphan labeled Jobs no longer retry forever.** `ReconcileJob` treats
-  `ErrNoAttempt` as a safe skip while preserving the store's anti-adoption gate.
+The Console can open a group's Checks list from **Administration → Resource
+groups**. The other monitoring lists and the Functions list continue to use
+their existing workspace or credential scope. A policy limited to a group
+can therefore allow an individual record while the ordinary workspace list
+is denied. See [the group Check handoff](tasks/manage-access.md#hand-off-a-resource-groups-checks).
 
-- **The hosted loadtest harness could not complete a profile.** Resolved on
-  2026-09-19 in run 35387532919: prepare cleared, manual triggers were admitted
-  500/500, and evidence reads used the SELECT-only admin DSN. Load testing is
-  intentionally advisory. A green workflow means the harness completed and
-  uploaded evidence; the product result remains the independent verdict in
-  `result.json`, which an operator reviews rather than using as a merge gate.
+### Job creation access depends on the target definition
 
-- **The operator went deaf 15–20 minutes after start, and its workers hung
-  behind the dead watches.** Three stacked defects produced one symptom (runs
-  materializing but never reaching a terminal phase, 893 in flight on the
-  2026-09-18 smoke). First, a watch riding a connection the network had gone
-  silent on hung forever: TCP idle, no HTTP/2 pings, no error, no delivery —
-  only the startup LIST and the 10-minute resync still arrived. Second, every
-  reconcile paid an apiserver GET per dequeued key, throttled by client-go's
-  silent 5 QPS default, so a burst drained far slower than it filled. Third,
-  those GETs carried no deadline, so when the connection died the GETs hung
-  and the two workers stopped taking work at all — not even resync
-  re-deliveries were processed. Fixed in `internal/operator/factory.go` (the
-  shared apiserver client now carries TCP keepalive plus HTTP/2
-  send-ping/ping-timeout health checks, and an explicit 50 QPS / 150 burst),
-  `internal/operator/controller.go` (the reconcile reads its object from the
-  informer store, falls back to one read when the key is gone, and every pass
-  runs under a 60-second budget that turns a wedge into a retried failure),
-  and `cmd/operator/main.go` (four workers). Live receipts 2026-09-18:
-  `prepare` declared 1200 definitions without the revision-wait timeout that
-  used to fire, the smoke test passed 65/65/0, and the loadtest smoke profile
-  ended with the verdict below.
+In a workspace with an execution namespace, the Jobs page offers a draft
+editor before the author chooses a namespace and name. The cluster check
+evaluates `job:Apply` for the chosen definition. A workspace-wide capability
+probe cannot establish access to a particular definition because a policy
+can grant access to that definition alone. See
+[Job authoring grants](accounts.md#grant-job-authoring-access).
 
-- **The "jobs informer blackout" reported by the 2026-09-18 upgrade smoke did
-  not reproduce.** On the same build that had reported zero job reconciles, a
-  labeled probe Job was delivered by both the startup LIST and the running
-  watch in under a second, and a 33-Job burst was fully processed (reconcile
-  counter 4 → 198). The 893 non-terminal runs that smoke reported are better
-  attributed to its 60-second restart watchdog starving the workers behind a
-  ~1300-key startup LIST than to a broken informer; no informer defect is
-  known to exist.
+### Job detail links can expire after an update
 
-- **Kubernetes mode had no load-test path.** The tool now drives the CR path end
-  to end: `prepare` declares one `ScheduledJob` per generated definition
-  (`scripts/loadtest/prepare.go:110`) and `verify` checks the ledger and the
-  JobRun CRs (`scripts/loadtest/verify.go:452`). The dispatcher gate and the
-  `job_instances` route the entry warned about were deleted with the legacy path.
-- **The load tool sent `X-OrbitJob-Tenant`, which the server ignored.** The
-  header is gone; `scripts/loadtest/api.go:289-294` sets only `Authorization`,
-  `X-OrbitJob-Idempotency-Key` and `Content-Type`.
-- **`reset` left run state behind.** Rewritten: the control-plane tables
-  truncate first, the four RESTRICT-family tables delete before their tenants,
-  and namespace cleanup is label-scoped to what the tool created
-  (`scripts/loadtest/reset.go:43` and the steps that follow it). The legacy
-  tables it used to miss no longer exist.
-- **The tool's correctness checks could not see the runs that matter.** verify's
-  checks read the run ledger, its attempts and CR reads
-  (`scripts/loadtest/verify.go:181-238`); the `job_instances` reads they used to
-  pass without looking through are gone.
-- **Scenario family names overstated what the workloads do.** One family per
-  body, enforced at build time by `TestCurlFamiliesReachTheirOwnEndpoint` and
-  `TestNonCurlFamiliesMatchTheirBody` (`scripts/loadtest/generate_test.go:438`,
-  `:503`).
-- **What `preflight` does about images was unestablished.** Established:
-  preflight validates the image lock — allowed repositories, index and
-  per-platform digests, exactly six entries (`scripts/loadtest/images.go:41-72`)
-  — and does not pull or probe the registry; the guide now describes exactly
-  that.
-- **Documentation drift in the load-test guide.** The `long`-as-qualification
-  listing, the `expected-terminal-state` false-failure note and the stale family
-  table are gone. The guide no longer hard-codes run history; workflow artifacts
-  and local run directories are the evidence source for individual results.
+A Job detail URL identifies the active revision's numeric ID. After a new
+revision becomes active, an earlier URL can return HTTP 404 for a Job that
+still exists in the workspace. Open **Jobs** in the same workspace, search
+for the original Job name, verify the namespace and inspect **Definition →
+Definition identity** for the active revision. See [the browser verification](verification.md#reviewing-a-shared-job-update-2026-11-27).
+
+### Execution evidence can remain irrecoverable
+
+When a bound Job disappears without trustworthy stop evidence, the Run can
+enter `ExecutionUnknown`. An empty Pod list, a lost node or forced deletion
+can leave the original process unaccounted for. Runs in `ExecutionUnknown` or
+`CancelUnknown` remain nonterminal, hold their Forbid slot and stay outside
+normal history pruning. There is no force-release API; prolonged uncertainty
+may require manual isolation and a separately reviewed recovery procedure.
+
+New workload Pods retain container exit evidence until the Operator commits it.
+An Operator or database outage can therefore leave exited Pods and their Jobs
+present. Restore the compatible Operator and database before removing the
+installation; follow [the upgrade checks](operations/upgrading.md).
+Historical workloads without this protection do not gain missing evidence
+during upgrade.
+
+A terminal Pod without trustworthy container exit status remains unknown even
+when Kubernetes reports a Job failure. This includes an unscheduled Pod marked
+Failed during cleanup. Its evidence hold remains until a separately reviewed
+recovery establishes what can safely be removed. See the
+[installed scheduling and deadline check](verification.md#investigating-a-pod-that-could-not-be-scheduled-2026-11-27).
+
+### Schedule adherence has no dedicated SLI derivation
+
+The ledger records `scheduled_for`, but the supported SLI types and run-outcome
+criteria do not derive a dedicated schedule-adherence
+indicator. Existing status/duration SLIs do not fully measure schedule adherence.
+The vocabulary is defined in `internal/core/domain/sli/create_input.go` and
+`criteria.go`; `scheduled_for` is not itself an adherence evaluation.
+
+### An absent Job Run has no per-occurrence scheduling decision
+
+The Run history exposes planned times recorded on admitted occurrences.
+If an expected time has no Run, the current pause and missed-start policy
+offer context for investigation. They do not establish a past skip, pause
+or a missed scheduling window. Follow the
+[scheduled delivery investigation](tasks/manage-jobs.md#investigate-a-missing-scheduled-delivery)
+before starting substitute work.
+
+### Historical Job reproduction requires its reviewed inputs
+
+A manual Job trigger uses an active revision selected in the confirmation.
+Run history retains the revision and available execution evidence of earlier
+work. To reproduce an old delivery, reconcile the required configuration and
+input version through the authoring workflow. See
+[the failed delivery procedure](tasks/manage-jobs.md#review-a-new-run-after-a-failed-delivery).
+
+### Job resource requests cover CPU, memory and temporary storage
+
+ScheduledJob definitions accept those three resource types. The form exposes
+their requests and limits. YAML import and the workload API reject GPU and
+other Kubernetes extended resource requests before an Attempt is created.
+Kubernetes checks node capacity during scheduling. See
+[configure execution behavior](tasks/manage-jobs.md#configure-execution-behavior).
+
+### Workflow cancellation starts at the ledger
+
+An accepted WorkflowRun can remain pending before the Operator records its
+parent run, for example while a referenced Job has no eligible revision. The
+receipt can show the Operator's blocking reason before a ledger run exists.
+A missing or unavailable observation leaves the outcome unconfirmed.
+Console cancellation requires a parent run ID. Use the
+[pending Workflow procedure](tasks/functions-and-workflows.md#observe-a-pending-workflow)
+to inspect the original request before considering replacement work.
+
+### Function receipt linkage requires retained ledger evidence
+
+The terminal Function invocation lookup requires a retained history row
+and a unique ledger association under the same Function. If that association
+is missing or ambiguous, the receipt cannot identify a terminal detail or
+logs page. On older servers without the exact filter, the Console checks up
+to 50 pages of 20 terminal records per observation. See
+[Find the invocation](tasks/functions-and-workflows.md#manage-and-invoke-a-function)
+for the separate live and terminal reads.
+
+### SLI retirement preserves unresolved history
+
+The Operator retires replay details in bounded pages after the original Run is
+gone, all plan members have matching facts, and the plan and latest fact have
+passed the minimum 30-day replay horizon. Queryable `unavailable` facts remain
+for the longest supported SLO window, currently 8760 hours. A missing event time,
+incomplete projection or retained Run prevents automatic retirement. Aggregate
+snapshots and observation state remain.
+
+Source and event-run locks serialize plan creation, fact recording and retirement;
+retired plans cannot authorize another counter increment. Maintenance includes
+inactive sources and suspended tenants still in the Operator namespace mapping.
+Removing a tenant from that mapping also removes it from automatic maintenance.
+Preserve its data for explicit review. See
+[outcome recovery](database-setup.md#writer-cutover).
+
+## Operational and compatibility constraints
+
+- **Long definition identities require migration 0028.** Older schemas restrict
+  the audit `resource_id` to 64 characters and can reject an otherwise valid
+  `namespace/name` during checked saves. The current migration widens that
+  column across existing partitions without truncating audit identities.
+  Follow the [database migration procedure](database-setup.md#migration-execution-and-compatibility)
+  before deploying the matching application.
+
+- **Account rollout requires an installation check.** Personal accounts require
+  migration 0027, the correct Console origin and the out-of-band setup and
+  recovery tool. Direct account provisioning and member assignment require
+  migration 0030 and its matching Admin image. Preserve the original API-key
+  and migration input channels, stop old writers and verify human sessions,
+  existing automation and retained history after the coordinated cutover.
+- **Existing installations require their own maintenance verification.** Native
+  kind network-policy enforcement and a bounded collector filesystem were
+  exercised in a disposable cluster. An installation's verified flags
+  must remain unset until its own traffic, mount, capacity and restart checks
+  pass. On Docker Desktop, the host backing filesystem also needs 40 GiB free. Follow
+  [local maintenance](local-maintenance.md) before scheduling the change.
+
+- **Settling observes the projected JobRun ledger.** The hosted runner now uses
+  `loadtest settle`, with transaction-local tenant context and this run's recorded
+  revision IDs. Missing observations or query errors remain unknown. A zero count
+  does not prove that unprojected CRs have completed, stop active cron definitions,
+  or establish fault recovery; the independent verifier remains authoritative.
+- **Historical projection cutover.** Migration 0012 preserves old aggregates
+  and acknowledges already-terminal rows. It cannot distinguish a previously
+  counted historical event from a missed projection. Automatic recovery covers
+  later terminal transitions; missing older projections need offline review.
+  Stop old operators before applying this migration and start the new version
+  afterwards; overlapping old and new writers can invalidate deduplication.
+- **Migration checksum channels differ.** The existing Helm ConfigMap `|-`
+  projection removes trailing LF bytes; the migrator hashes its actual input.
+  Raw-directory and Helm-mounted SQL therefore are not interchangeable checksum
+  channels for an existing ledger. Keep its original input channel and preserve
+  both source/projected manifests; never rewrite recorded checksums. See
+  [database setup](database-setup.md#writer-cutover).
+- **Credential rotation is coordinated work.** Changing an installation Secret
+  alone does not change PostgreSQL role passwords or the environment of running
+  Pods. Follow the owner-init/upgrade workflow in [database setup](database-setup.md)
+  and verify both new connections and restarted workloads. A loopback/port-forward
+  connection using a trust rule does not prove that the supplied password works.
+- **Integration tests require a disposable database.** They can rebuild schema,
+  provision roles and change data. A dedicated `TEST_DATABASE_DSN` must never
+  point at installation state. The supported command and serialization are in
+  [CONTRIBUTING.md](../CONTRIBUTING.md) and the Makefile; there is no mandatory
+  machine-specific test port or container name.
+- **Namespace onboarding is explicit.** Workload namespaces must be in
+  `operator.namespaceTenants` and receive the matching RBAC. A new tenant row
+  alone does not provision a namespace or expand operator authority.
+- **A deployed image may be available only on its source node.** A bare
+  runtime image ID can identify a local image object without a pullable
+  repository digest. Verify each image against a registry reference or a
+  transferable archive before claiming an installation is reproducible. See
+  [deployed image evidence](operations/troubleshooting.md#record-deployed-image-identities).
+- **External work can repeat.** Job backoff and platform retries can execute
+  workload code again and repeat external effects. Workloads must make repeated
+  effects safe through idempotency where needed. Work can also fail before
+  application code executes, so retries do not guarantee that a business effect
+  occurs. A successful trigger response acknowledges a run resource, not a
+  completed workload or a ledger row already visible to queries.
+
+## Live evidence still required
+
+Controlled recovery scenarios do not establish arbitrary network-partition
+recovery, production resilience or general Job/Pod garbage-collection timing.
+Upgrade, rollback and backup recovery must be verified for the actual source,
+database history and deployment configuration involved. See
+[verification](verification.md) for completed checks and outstanding scenarios.
+
+The 2026-11-30 local v0.3.0 candidate checks did not start the installation
+lifecycle, complete installed Console suite or upgrade from the published
+v0.2.1 release because the local host did not meet the documented Docker
+resource requirements. These results are still unverified, rather than failed
+installation results. See the
+[local verification record](verification.md#local-v030-candidate-repair-and-qualification-2026-11-30).
+
+In one local kind Function run, the task container exited 0 before its Job's
+configured deadline. The Job later reported `DeadlineExceeded`, and the
+invocation recorded the Job's failed outcome. The cause of the delayed Job
+condition remains unverified. See the
+[Function pause handoff evidence](verification.md#checking-a-function-paused-during-an-invocation-handoff-2026-11-27).
+
+Load profile durations and hosted choices are defined in
+[test/load/config/](../test/load/config/) and the
+[load workflow](../.github/workflows/loadtest.yml). Read the product verdict in
+`result.json`; successful harness completion alone is not qualification.

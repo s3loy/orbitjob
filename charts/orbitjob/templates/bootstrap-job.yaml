@@ -35,6 +35,12 @@ spec:
                   key: {{ .Values.database.keys.bootstrapAPIKey }}
             - name: ADMIN_BOOTSTRAP_SECRET_BACKEND
               value: kubernetes
+            {{- if .Release.IsInstall }}
+            - name: ORBITJOB_INITIAL_ADMIN_JOB_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['batch.kubernetes.io/controller-uid']
+            {{- end }}
             - name: ADMIN_BOOTSTRAP_NAMESPACE
               valueFrom:
                 fieldRef:

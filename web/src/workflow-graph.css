@@ -1,0 +1,286 @@
+.workflow-tasks-tab[data-state='inactive'] {
+  display: none;
+}
+.workflow-tasks-editor {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.workflow-tasks-heading {
+  margin-bottom: 16px;
+}
+.definition-editor .workflow-tasks-editor {
+  margin-top: 24px;
+  scroll-margin-top: 24px;
+}
+.workflow-tasks-layout {
+  display: grid;
+  min-width: 0;
+  gap: 24px;
+}
+.workflow-task-form {
+  min-width: 0;
+}
+.workflow-task-form .manifest-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.workflow-task-form .manifest-rule {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 12px;
+  border: 1px solid var(--console-line);
+  border-radius: 8px;
+}
+.workflow-rule-incomplete {
+  margin: 0 0 12px;
+  color: var(--console-warn);
+}
+.workflow-dependency-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.workflow-graph {
+  display: none;
+  align-self: start;
+  min-width: 0;
+  border: 1px solid var(--console-line);
+  border-radius: 10px;
+}
+.workflow-graph-toolbar {
+  display: flex;
+  min-height: 44px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--console-line);
+  font-size: 13px;
+}
+.workflow-graph-toolbar > span {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.workflow-graph-toolbar svg {
+  color: var(--console-muted);
+}
+.workflow-graph-scroll {
+  max-height: 560px;
+  overflow: auto;
+  background-color: var(--console-soft);
+}
+.workflow-graph-plane {
+  position: relative;
+  background-image: radial-gradient(var(--console-line) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+.workflow-graph-lines {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--console-muted);
+  stroke-width: 1.5px;
+}
+.workflow-graph-lines path[data-selected='true'],
+.workflow-graph-lines .workflow-graph-pending {
+  stroke: var(--console-link);
+  stroke-width: 2px;
+}
+.workflow-graph-pending {
+  stroke-dasharray: 4 4;
+}
+.workflow-graph-node {
+  position: absolute;
+}
+.workflow-graph-task,
+.workflow-graph-port {
+  font: inherit;
+  touch-action: none;
+}
+.workflow-graph-task {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--console-line);
+  border-radius: 8px;
+  background: var(--console-paper);
+  color: var(--console-ink);
+  text-align: start;
+  cursor: grab;
+}
+.workflow-graph-task:active {
+  cursor: grabbing;
+}
+.workflow-graph-task[aria-pressed='true'] {
+  border-color: var(--console-link);
+  background: var(--console-selected);
+}
+.workflow-graph-task span,
+.workflow-graph-task code {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workflow-graph-task span {
+  font-size: 14px;
+  font-weight: 500;
+}
+.workflow-graph-task code {
+  color: var(--console-muted);
+  font-size: 11px;
+}
+.workflow-graph-port {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 50%;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 1px solid var(--console-muted);
+  border-radius: 50%;
+  background: var(--console-paper);
+  cursor: crosshair;
+}
+.workflow-graph-port[aria-pressed='true'],
+.workflow-graph-port[data-armed='true'],
+.workflow-graph-port:hover:not(:disabled) {
+  border: 2px solid var(--console-link);
+  background: var(--console-selected);
+}
+.workflow-graph-port:disabled {
+  cursor: inherit;
+}
+.workflow-graph-input {
+  inset-inline-start: -8px;
+}
+.workflow-graph-output {
+  inset-inline-end: -8px;
+}
+.workflow-graph-hint {
+  min-height: 36px;
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--console-line);
+}
+.workflow-graph-empty {
+  margin: 0;
+  padding: 24px;
+}
+.workflow-view {
+  min-width: 0;
+}
+.workflow-view-graph {
+  display: none;
+  overflow: hidden;
+  border: 1px solid var(--console-line);
+  border-radius: 8px;
+}
+.workflow-view-graph output {
+  min-width: 40px;
+  color: var(--console-muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.workflow-view-scroll {
+  scrollbar-width: thin;
+}
+.workflow-view-scaled {
+  position: relative;
+  margin-inline: auto;
+  overflow: hidden;
+}
+.workflow-view .workflow-graph-plane {
+  position: absolute;
+  transform-origin: top left;
+}
+.workflow-view .workflow-graph-task {
+  gap: 2px;
+  padding: 4px 8px;
+  cursor: pointer;
+  touch-action: auto;
+}
+.workflow-view .workflow-graph-task:hover {
+  border-color: var(--console-link);
+}
+.workflow-view .workflow-graph-task .m4-task-outcome,
+.workflow-view .workflow-graph-task .m4-task-outcome .phase-label {
+  width: auto;
+  font-size: 11px;
+}
+.workflow-view .workflow-graph-task .m4-task-outcome .status-dot {
+  width: 6px;
+}
+.workflow-view .workflow-graph-task .m4-task-outcome {
+  color: var(--console-muted);
+}
+.workflow-view .workflow-graph-task > .sr-only {
+  width: 1px;
+}
+@media (min-width: 901px) {
+  .workflow-graph {
+    display: block;
+  }
+  .workflow-task-list {
+    display: none;
+  }
+  .workflow-view-graph {
+    display: block;
+  }
+  .workflow-view .workflow-view-list {
+    display: none;
+  }
+}
+@media (min-width: 1280px) {
+  .workflow-tasks-layout {
+    grid-template-columns: minmax(0, 1fr) 320px;
+    align-items: start;
+  }
+  .workflow-graph {
+    position: sticky;
+    top: 24px;
+  }
+}
+.workflow-task-job-actions {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+
+.workflow-task-job-fields {
+  display: grid;
+  gap: 16px;
+  margin-block-start: 16px;
+}
+
+.workflow-task-job-dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-block-size: calc(100vh - max(80px, 10vh));
+  overflow: hidden;
+}
+
+.workflow-task-job-scroll {
+  overflow-y: auto;
+  padding: 0 4px 12px;
+  margin-inline: -4px;
+}
+
+.workflow-task-job-footer {
+  border-block-start: 1px solid var(--gray-a5);
+  padding-block-start: 16px;
+}
+
+.workflow-task-job-dialog .definition-editor {
+  margin-block-start: 16px;
+}

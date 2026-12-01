@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ func healthyFakeKube() *fakeKube {
 	f.commands["get configmap orbitjob-migrations -n orbitjob-system"] = migrationsJSON()
 	f.commands["get crd jobruns.workloads.orbitjob.io"] = "customresourcedefinition.apiextensions.k8s.io/jobruns.workloads.orbitjob.io\n"
 	f.commands["get crd scheduledjobs.workloads.orbitjob.io"] = "customresourcedefinition.apiextensions.k8s.io/scheduledjobs.workloads.orbitjob.io\n"
-	f.commands["get secrets -n monitoring -l owner=helm,name=kube-prometheus-stack"] = helmSecrets(2)
+	f.commands["get secrets -n monitoring -l owner=helm,name=kube-prometheus-stack"] = "secret/sh.helm.release.v1.kube-prometheus-stack.v2\n"
 	return f
 }
 
@@ -94,6 +95,19 @@ func TestStatusHappyPath(t *testing.T) {
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("status missing %q in:\n%s", want, joined)
+		}
+	}
+}
+
+func TestStatusWarnsWhenMonitoringReleaseListIsEmpty(t *testing.T) {
+	for _, stdout := range []string{"", " \n"} {
+		kube := healthyFakeKube()
+		kube.commands["get secrets -n monitoring -l owner=helm,name=kube-prometheus-stack"] = stdout
+		flags := statusFlags{namespace: "orbitjob-system", release: "orbitjob", monitoringNS: "monitoring"}
+		lines, failed := inspectInstall(context.Background(), kube, flags)
+		want := CheckLine{Status: "WARN", Detail: "monitoring release kube-prometheus-stack not found in namespace monitoring"}
+		if got := lines[len(lines)-1]; failed || got != want {
+			t.Fatalf("with kubectl stdout %q, monitoring check = %+v, install failed = %t; want %+v and no failure", stdout, got, failed, want)
 		}
 	}
 }
@@ -152,7 +166,12 @@ func TestStatusFailuresAndWarnings(t *testing.T) {
 }
 
 func TestStatusCommandJSONAndExit(t *testing.T) {
-	withFakeKube(t, func() kubeRunner { return healthyFakeKube() })
+	kube := newFakeKube()
+	kube.commands["config current-context"] = "selected-context\n"
+	for command, response := range healthyFakeKube().commands {
+		kube.commands["--context selected-context "+command] = response
+	}
+	withFakeKube(t, func() kubeRunner { return kube })
 
 	out := captureStdout(t, func() {
 		if err := statusCommand(context.Background(), nil); err != nil {
@@ -161,6 +180,58 @@ func TestStatusCommandJSONAndExit(t *testing.T) {
 	})
 	if !strings.Contains(out, "[OK] helm release orbitjob revision 13") {
 		t.Fatalf("status command output wrong:\n%s", out)
+	}
+	if !strings.Contains(out, "context \"selected-context\", cluster UID unverified") {
+		t.Fatalf("status did not disclose the selected context and unavailable UID:\n%s", out)
+	}
+}
+
+func TestStatusCommandPinsExplicitContextInJSON(t *testing.T) {
+	kube := newFakeKube()
+	kube.commands["config current-context"] = "other-context\n"
+	kube.commands["config get-contexts selected-context -o name"] = "selected-context\n"
+	kube.commands["--context selected-context get namespace kube-system -o json"] = `{"metadata":{"uid":"selected-cluster-uid"}}`
+	for command, response := range healthyFakeKube().commands {
+		kube.commands["--context selected-context "+command] = response
+	}
+	withFakeKube(t, func() kubeRunner { return kube })
+
+	out := captureStdout(t, func() {
+		if err := statusCommand(context.Background(), []string{"--context", "selected-context", "--json"}); err != nil {
+			t.Fatalf("status: %v", err)
+		}
+	})
+	var lines []CheckLine
+	if err := json.Unmarshal([]byte(out), &lines); err != nil || len(lines) == 0 {
+		t.Fatalf("unexpected status JSON: %q, %v", out, err)
+	}
+	line := lines[0]
+	if line.Status != "[OK]" || line.Detail != "helm release orbitjob revision 13 in namespace orbitjob-system" {
+		t.Fatalf("original release result was lost: %+v", line)
+	}
+	target := line.Target
+	if target == nil || target.Context != "selected-context" || target.Namespace != "orbitjob-system" ||
+		target.Release != "orbitjob" || target.ClusterUID == nil || *target.ClusterUID != "selected-cluster-uid" {
+		t.Fatalf("incorrect status target: %+v", target)
+	}
+}
+
+func TestStatusCommandRejectsUnknownContextAsJSON(t *testing.T) {
+	withFakeKube(t, func() kubeRunner { return newFakeKube() })
+	out := captureStdout(t, func() {
+		err := statusCommand(context.Background(), []string{"--context", "missing-context", "--json"})
+		if got := exitCodeOfErr(t, err); got != exitGeneral {
+			t.Fatalf("missing context exit = %d, want %d", got, exitGeneral)
+		}
+	})
+	var lines []CheckLine
+	if err := json.Unmarshal([]byte(out), &lines); err != nil || len(lines) != 1 {
+		t.Fatalf("expected a machine-readable context failure: %q, %v", out, err)
+	}
+	line := lines[0]
+	if line.Status != "[FAIL]" || !strings.Contains(line.Detail, "context selection failed") ||
+		line.Target == nil || line.Target.Context != "missing-context" || line.Target.ClusterUID != nil {
+		t.Fatalf("incorrect context failure: %+v", line)
 	}
 }
 

@@ -7,6 +7,7 @@
 *.dll
 *.so
 *.dylib
+*.o
 
 # Test binary, built with `go test -c`
 *.test
@@ -16,6 +17,14 @@
 coverage.*
 *.coverprofile
 profile.cov
+/test-results/
+/playwright-report/
+
+# Local dependencies and interpreter caches
+node_modules/
+__pycache__/
+*.py[cod]
+.DS_Store
 
 # Dependency directories (remove the comment below to include it)
 # vendor/
@@ -40,6 +49,9 @@ go.work.sum
 .worktrees/
 .rtk/
 
+# Local experiments are maintained outside the production source tree.
+/experiments/
+
 bin/
 docs/superpowers/
 
@@ -50,7 +62,16 @@ bench.txt
 bench-*.txt
 bench-*.err
 # Stray build binaries (go build in repo root)
+/admin-api
+/admission
+/bootstrap
+/configure
 /dispatcher
+/healthcheck
+/log-archive
+/migrate
+/openapi-gen
+/orbitjob-identity
 /scheduler
 /worker
 /devserver
@@ -66,5 +87,20 @@ bench-*.err
 /orbitjob
 /smoke-test-results.md
 
+# Console build and test output.
+/web/dist/
+/web/dist-pages/
+/web/coverage/
+/web/test-results/
+/web/test-results-*/
+/web/installed-test-results/
+/web/playwright-report/
+/web/*.tsbuildinfo
+
 # Load fixture TLS secret: generated at apply time by deploy/load/make-tls-cert.sh
 /deploy/load/fixture-tls-secret.yaml
+
+/web/installed-product-results/
+
+# Added by ggshield
+.cache_ggshield

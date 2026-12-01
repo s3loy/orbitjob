@@ -30,22 +30,27 @@ type command func(ctx context.Context, args []string) error
 
 // commands is the dispatch table. Keep it in alphabetical order in usage.
 var commands = map[string]command{
-	"checks": checksCommand,
-	"doctor": doctorCommand,
-	"jobs":   jobsCommand,
-	"runs":   runsCommand,
-	"status": statusCommand,
+	"account": accountCommand,
+	"checks":  checksCommand,
+	"doctor":  doctorCommand,
+	"jobs":    jobsCommand,
+	"runs":    runsCommand,
+	"status":  statusCommand,
+	"version": versionCommand,
 }
 
 const usageText = `usage: orbitjob <command> [options]
 
-Developer CLI for an OrbitJob installation. A client only: it talks to the
-admin API over HTTP and to the cluster through kubectl; it never touches the
-database.
+Developer CLI for an OrbitJob installation. Commands talk to the admin API
+over HTTP and to the cluster through kubectl; the CLI never touches the database.
 
 Commands:
+  account initial-password retrieve the generated first-sign-in password
+  account setup            create a first-administrator setup link
+  account recover          create an installation-administrator recovery link
   status          install snapshot from the cluster (helm release, pods,
-                  schema version, CRDs, monitoring)
+                  schema version, CRDs, monitoring); accepts --context NAME
+  version         source version and revision of the local executable
   doctor          full diagnostic bundle: API auth path, cluster RBAC, lease,
                   restart counts; exits non-zero on any [FAIL]
   runs list       list runs (GET /api/v1/instances)
@@ -57,16 +62,16 @@ Commands:
   checks list     list checks (GET /api/v1/checks)
   checks get ID   one check
 
-Connection flags (accepted by every command):
+Connection flags:
   --api-url URL   admin API base URL (default http://localhost:8080)
   --api-key KEY   bearer key for the admin API
   --json          print the raw API response instead of a table
 
 Environment:
-  ORBITJOB_API_URL, ORBITJOB_API   admin API base URL and key, used when the
-                                   flags are absent (make kind-env exports
-                                   both); "doctor" also reads the key from the
-                                   bootstrap-api-key secret as a last resort
+  ORBITJOB_API_URL, ORBITJOB_API   admin API URL, in that order, when --api-url
+                                   is absent
+  ORBITJOB_API_KEY                bearer key when --api-key is absent; doctor
+                                   can also read bootstrap-api-key as a fallback
 
 Exit codes:
   0  success (doctor: no [FAIL] lines; WARN is tolerated)

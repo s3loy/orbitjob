@@ -13,12 +13,19 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: orbitjob-{{ $name }}}
+      {{- if and (eq $name "admin-api") $.Values.logs.enabled $.Values.operator.enabled }}
+      annotations:
+        orbitjob.io/log-tls-generation: {{ include "orbitjob.logTLSGeneration" $ | quote }}
+      {{- end }}
     spec:
       {{- if eq $name "admin-api" }}
       serviceAccountName: orbitjob-admin-api
       {{- end }}
       securityContext:
 {{ include "orbitjob.podSecurityContext" $ | indent 8 }}
+        {{- if and (eq $name "admin-api") $.Values.logs.enabled $.Values.operator.enabled }}
+        fsGroup: 65534
+        {{- end }}
       containers:
         - name: {{ $name }}
           image: {{ include "orbitjob.image" (dict "root" $ "image" $image) | quote }}
@@ -32,8 +39,24 @@ spec:
                   name: {{ $.Values.database.secretName }}
                   key: {{ if eq $name "admin-api" }}{{ $.Values.database.keys.admin }}{{ else }}{{ $.Values.database.keys.runtime }}{{ end }}
           {{- if eq $name "admin-api" }}
+            - name: CONSOLE_PUBLIC_ORIGIN
+              value: {{ $.Values.adminapi.console.publicOrigin | quote }}
+            - name: CONSOLE_ALLOW_INSECURE_LOCALHOST
+              value: {{ $.Values.adminapi.console.allowInsecureLocalhost | quote }}
+            {{- if $.Values.adminapi.console.recoveryContact }}
+            - name: CONSOLE_RECOVERY_CONTACT
+              value: {{ $.Values.adminapi.console.recoveryContact | quote }}
+            {{- end }}
+            {{- if $.Values.operator.enabled }}
+            - name: OPERATOR_NAMESPACE_TENANTS
+              value: {{ include "orbitjob.operatorNamespaceTenants" $ | quote }}
+            {{- end }}
             - name: RATELIMIT_READ_RPS
               value: {{ $.Values.adminapi.rateLimits.readRPS | quote }}
+            {{- if and $.Values.logs.enabled $.Values.operator.enabled }}
+            - name: LOG_ARCHIVE_URL
+              value: {{ printf "https://orbitjob-log-archive.%s.svc:8443" $.Release.Namespace | quote }}
+            {{- end }}
             - name: RATELIMIT_WRITE_RPS
               value: {{ $.Values.adminapi.rateLimits.writeRPS | quote }}
             - name: RATELIMIT_TRIGGER_RPS
@@ -46,15 +69,15 @@ spec:
             - name: health
               containerPort: {{ if eq $name "admin-api" }}8080{{ else }}6060{{ end }}
           readinessProbe:
-            httpGet: {path: /healthz, port: health}
+            httpGet: {path: {{ if eq $name "scheduler" }}/readyz{{ else }}/healthz{{ end }}, port: health}
             initialDelaySeconds: 5
-            periodSeconds: 5
-            timeoutSeconds: 5
-            failureThreshold: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 5
           livenessProbe:
             httpGet: {path: /healthz, port: health}
             initialDelaySeconds: 10
-            periodSeconds: 10
+            periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 3
           startupProbe:
@@ -62,11 +85,18 @@ spec:
             initialDelaySeconds: 3
             periodSeconds: 5
             timeoutSeconds: 5
-            failureThreshold: 12
+            failureThreshold: 30
           resources:
 {{ toYaml $.Values.runtimeResources | indent 12 }}
           securityContext:
 {{ include "orbitjob.securityContext" $ | indent 12 }}
+          {{- if and (eq $name "admin-api") $.Values.logs.enabled $.Values.operator.enabled }}
+          volumeMounts:
+            - {name: log-tls, mountPath: /log-tls, readOnly: true}
+      volumes:
+        - name: log-tls
+          secret: {secretName: orbitjob-log-reader-tls, defaultMode: 0440}
+          {{- end }}
 ---
 {{- end }}
 apiVersion: v1
@@ -74,9 +104,17 @@ kind: Service
 metadata:
   name: orbitjob-admin-api
   namespace: {{ .Release.Namespace }}
+  {{- with .Values.adminapi.service.annotations }}
+  annotations:
+{{ toYaml . | indent 4 }}
+  {{- end }}
 spec:
+  type: {{ .Values.adminapi.service.type }}
   selector: {app.kubernetes.io/name: orbitjob-admin-api}
   ports:
     - name: http
-      port: 8080
+      port: {{ .Values.adminapi.service.port }}
       targetPort: health
+      {{- with .Values.adminapi.service.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}

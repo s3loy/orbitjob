@@ -8,14 +8,9 @@
 # kind load. This workflow gives a branch the same artifact the release
 # produces, under an unmistakably non-release tag.
 #
-# The tag is `rc-<run number>-<short sha>` and NEVER moves to another commit
-# except as an extra `rc` alias on the newest run: an install pinned to
-# rc-7-9a4f21c keeps building that exact commit, while `rc` tracks the latest
-# for convenience in a dev cluster. Version tags (v*) stay reserved for
-# release.yml; a release must be exactly what the default branch tagged.
-#
-# Dispatch it from any branch with an optional Helm values override string;
-# the run page prints the install command using it.
+# Each attempt publishes rc-<run number>-<attempt>-<short sha>. The
+# installation summary is emitted only when all component digest receipts exist
+# for that attempt. Dispatch from any branch to build an isolated candidate.
 
 name: Pre-release Images
 
@@ -39,30 +34,9 @@ env:
 jobs:
   verify:
     name: Verify
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
-
-      - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      # Published images must be verified, so the quality gate is not skipped
-      # here either: an rc tag is something another machine will install.
-      # golangci-lint is not preinstalled on the runner; the action installs
-      # the binary into PATH before make check reaches the lint target.
-      - name: Install golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.13.1
-          # Lint runs here as part of make check; skip the action's own run.
-          install-only: true
-
-      - name: Run quality gate
-        run: make check
+    uses: ./.github/workflows/verification.yml
+    permissions:
+      contents: read
 
   images:
     name: ${{ matrix.component }}
@@ -77,26 +51,30 @@ jobs:
           - { component: operator,   target: operator }
           - { component: migrate,    target: migrate }
           - { component: bootstrap,  target: bootstrap }
-    outputs:
-      version: ${{ steps.tag.outputs.version }}
+          - { component: log-archive, target: log-archive }
+          - { component: admission, target: admission }
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Resolve rc tag
         id: tag
         env:
           RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
-          sha="$(git rev-parse --short=7 HEAD)"
-          echo "version=rc-${RUN_NUMBER}-${sha}" >> "$GITHUB_OUTPUT"
-          echo "tagging as rc-${RUN_NUMBER}-${sha}"
+          sha="$(git rev-parse HEAD)"
+          test "$sha" = "$GITHUB_SHA" || exit 1
+          version="rc-${RUN_NUMBER}-${RUN_ATTEMPT}-${sha:0:7}"
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "owner=$owner" >> "$GITHUB_OUTPUT"
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -105,68 +83,96 @@ jobs:
       # Build stages stay on the runner architecture and cross-compile via Go,
       # so no QEMU is needed — same contract as release.yml.
       - name: Build and push
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ github.repository_owner }}/orbitjob-${{ matrix.component }}:${{ steps.tag.outputs.version }}
+            ${{ env.REGISTRY }}/${{ steps.tag.outputs.owner }}/orbitjob-${{ matrix.component }}:${{ steps.tag.outputs.version }}
           cache-from: type=gha,scope=rc-${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=rc-${{ matrix.component }}
 
+      - name: Record pushed image
+        env:
+          COMPONENT: ${{ matrix.component }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -eu
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid digest for $COMPONENT"
+            exit 1
+          fi
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/$COMPONENT.digest"
+
+      - name: Retain component digest
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.0
+        with:
+          name: prerelease-${{ github.run_attempt }}-${{ matrix.component }}
+          path: ${{ runner.temp }}/${{ matrix.component }}.digest
+          if-no-files-found: error
+
   publish:
-    name: Move rc alias and print install command
+    name: Publish candidate manifest
     needs: [images]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
-
-      - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          pattern: prerelease-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/prerelease-digests
+          merge-multiple: true
 
-      # `rc` is a moving alias for "newest pre-release build". It is retagged
-      # with a manifest list copy — the image contents are identical — after
-      # every component push succeeded, so an alias move can never point at a
-      # partial build.
-      - name: Move rc alias
+      - name: Verify complete attempt and write manifest
         env:
-          VERSION: ${{ needs.images.outputs.version }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
-          set -e
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          # shellcheck disable=SC2153 # VERSION is injected through the step env above.
-          version="$VERSION"
-          for component in admin-api scheduler operator migrate bootstrap; do
-            image="${REGISTRY}/${owner}/orbitjob-${component}"
-            docker buildx imagetools create \
-              -t "${image}:rc" "${image}:${version}"
-            echo "[OK] ${image}:rc -> ${version}"
+          set -euo pipefail
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          version="rc-${GITHUB_RUN_NUMBER}-${RUN_ATTEMPT}-${GITHUB_SHA:0:7}"
+          source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}"
+          manifest="$RUNNER_TEMP/prerelease-manifest.txt"
+          : > "$manifest"
+          for component in admin-api scheduler operator migrate bootstrap log-archive admission; do
+            receipt="$RUNNER_TEMP/prerelease-digests/$component.digest"
+            if [[ ! -f "$receipt" ]]; then
+              echo "::error::Missing $component for this attempt. Use Re-run all jobs to publish a complete candidate."
+              exit 1
+            fi
+            digest="$(cat "$receipt")"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid digest receipt for $component"
+              exit 1
+            fi
+            printf '%s/%s/orbitjob-%s:%s@%s\n' "$REGISTRY" "$owner" "$component" "$version" "$digest" >> "$manifest"
           done
 
-      - name: Print install command
-        env:
-          VERSION: ${{ needs.images.outputs.version }}
-        run: |
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          # shellcheck disable=SC2153 # VERSION is injected through the step env above.
-          cat <<EOF
+          cat <<EOF >> "$GITHUB_STEP_SUMMARY"
+          Source revision: ${GITHUB_SHA}
+          Candidate image tag: ${version}
 
-          Images pushed: ghcr.io/${owner}/orbitjob-*:${VERSION} (alias :rc)
+          Follow the [installation guide](${source_url}/docs/setup/installation.md) or the
+          [upgrade guide](${source_url}/docs/operations/upgrading.md) at this revision.
+          Preserve the guide's explicit Kubernetes context, release name, namespace, and
+          reviewed values files, including Console values when the guide uses them.
 
-          Install on any cluster:
-            helm upgrade --install orbitjob charts/orbitjob \\
-              --set global.imageTag=${VERSION}
+          In the reviewed image values, set \`global.imageRegistry\` to
+          \`ghcr.io/${owner}\` and \`global.imageTag\` to \`${version}\`. Clear
+          component repository and tag overrides or set them to the published values.
+          Compare the seven rendered tags and their registry digests with this manifest.
 
-          Or track the latest pre-release:
-            helm upgrade --install orbitjob charts/orbitjob \\
-              --set global.imageTag=rc
-
+          \`\`\`text
+          $(cat "$manifest")
+          \`\`\`
           EOF
+
+      - name: Retain candidate manifest
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.0
+        with:
+          name: prerelease-manifest-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/prerelease-manifest.txt
+          if-no-files-found: error

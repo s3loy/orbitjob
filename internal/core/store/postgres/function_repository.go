@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"orbitjob/internal/core/domain/function"
+	"orbitjob/internal/domain/executionpolicy"
+	"orbitjob/internal/domain/queryfilter"
 	"orbitjob/internal/domain/resource"
 )
 
@@ -28,7 +31,7 @@ func NewFunctionRepository(db *sql.DB) *FunctionRepository {
 // functionColumns is the projection every definition read uses, in scan order.
 const functionColumns = `id, name, description, tenant_id, resource_group_id, status,
 	image, command, args, timeout_seconds, retry_limit, history_success, history_failed,
-	labels, version, created_at, updated_at`
+	labels, version, created_at, updated_at, execution_policy_version, retry_safe, resources`
 
 // functionJSON normalizes the jsonb columns' Go shapes before marshal: a nil
 // slice or map would encode as SQL null and violate the array/object CHECKs
@@ -87,29 +90,31 @@ func (r *FunctionRepository) CreateForTenant(ctx context.Context, tenantID strin
 	}
 
 	var snap function.Definition
-	var commandRaw, argsRaw, labelsRaw []byte
+	var commandRaw, argsRaw, labelsRaw, resourcesRaw []byte
 	var description sql.NullString
 	var resourceGroup sql.NullString
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO functions (
 			name, description, tenant_id, resource_group_id, status, image, command, args,
-			timeout_seconds, retry_limit, history_success, history_failed, labels, version
-		) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13::jsonb, $14)
+			timeout_seconds, retry_limit, history_success, history_failed, labels, version, execution_policy_version, retry_safe, resources
+		) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17::jsonb)
 		RETURNING `+functionColumns,
 		def.Name, nullableText(def.Description), tenantID, nullableGroup(def.ResourceGroupID),
 		status, def.Image, commandBytes, argsBytes,
 		def.TimeoutSeconds, def.RetryLimit, def.HistorySuccess, def.HistoryFailed,
-		labelsBytes, version,
+		labelsBytes, version, def.ExecutionPolicyVersion, def.RetrySafe, nullableResourceJSON(def.Resources),
 	).Scan(
 		&snap.ID, &snap.Name, &description, &snap.TenantID, &resourceGroup, &snap.Status,
 		&snap.Image, &commandRaw, &argsRaw, &snap.TimeoutSeconds, &snap.RetryLimit,
 		&snap.HistorySuccess, &snap.HistoryFailed, &labelsRaw, &snap.Version,
-		&snap.CreatedAt, &snap.UpdatedAt,
+		&snap.CreatedAt, &snap.UpdatedAt, &snap.ExecutionPolicyVersion, &snap.RetrySafe, &resourcesRaw,
 	)
 	if err != nil {
 		return function.Definition{}, fmt.Errorf("insert function: %w", err)
 	}
-	unmarshalFunctionScan(&snap, description, resourceGroup, commandRaw, argsRaw, labelsRaw)
+	if err := unmarshalFunctionScan(&snap, description, resourceGroup, commandRaw, argsRaw, labelsRaw, resourcesRaw); err != nil {
+		return function.Definition{}, err
+	}
 
 	if err = tx.Commit(); err != nil {
 		return function.Definition{}, fmt.Errorf("commit function create: %w", err)
@@ -144,24 +149,25 @@ func (r *FunctionRepository) UpdateForTenant(ctx context.Context, tenantID strin
 	}
 
 	var snap function.Definition
-	var commandRaw, argsRaw, labelsRaw []byte
+	var commandRaw, argsRaw, labelsRaw, resourcesRaw []byte
 	var description sql.NullString
 	var resourceGroup sql.NullString
 	err = tx.QueryRowContext(ctx, `
 		UPDATE functions SET
 			name = $3, description = $4, status = $5, image = $6, command = $7::jsonb, args = $8::jsonb,
 			timeout_seconds = $9, retry_limit = $10, history_success = $11, history_failed = $12,
-			labels = $13::jsonb, version = version + 1, updated_at = now()
+			labels = $13::jsonb, version = version + 1, updated_at = now(),
+            execution_policy_version=$15, retry_safe=$16, resources=$17::jsonb
 		WHERE tenant_id = $1 AND id = $2 AND version = $14 AND deleted_at IS NULL
 		RETURNING `+functionColumns,
 		tenantID, def.ID, def.Name, nullableText(def.Description), def.Status, def.Image,
 		commandBytes, argsBytes, def.TimeoutSeconds, def.RetryLimit,
-		def.HistorySuccess, def.HistoryFailed, labelsBytes, def.Version,
+		def.HistorySuccess, def.HistoryFailed, labelsBytes, def.Version, def.ExecutionPolicyVersion, def.RetrySafe, nullableResourceJSON(def.Resources),
 	).Scan(
 		&snap.ID, &snap.Name, &description, &snap.TenantID, &resourceGroup, &snap.Status,
 		&snap.Image, &commandRaw, &argsRaw, &snap.TimeoutSeconds, &snap.RetryLimit,
 		&snap.HistorySuccess, &snap.HistoryFailed, &labelsRaw, &snap.Version,
-		&snap.CreatedAt, &snap.UpdatedAt,
+		&snap.CreatedAt, &snap.UpdatedAt, &snap.ExecutionPolicyVersion, &snap.RetrySafe, &resourcesRaw,
 	)
 	if err == sql.ErrNoRows {
 		// A zero-row update is either a stale Version or a definition that is
@@ -180,7 +186,9 @@ func (r *FunctionRepository) UpdateForTenant(ctx context.Context, tenantID strin
 	if err != nil {
 		return function.Definition{}, fmt.Errorf("update function: %w", err)
 	}
-	unmarshalFunctionScan(&snap, description, resourceGroup, commandRaw, argsRaw, labelsRaw)
+	if err := unmarshalFunctionScan(&snap, description, resourceGroup, commandRaw, argsRaw, labelsRaw, resourcesRaw); err != nil {
+		return function.Definition{}, err
+	}
 
 	if err = tx.Commit(); err != nil {
 		return function.Definition{}, fmt.Errorf("commit function update: %w", err)
@@ -203,7 +211,7 @@ func (r *FunctionRepository) GetForTenant(ctx context.Context, tenantID string, 
 	}
 
 	var snap function.Definition
-	var commandRaw, argsRaw, labelsRaw []byte
+	var commandRaw, argsRaw, labelsRaw, resourcesRaw []byte
 	var description sql.NullString
 	var resourceGroup sql.NullString
 	scanErr := tx.QueryRowContext(ctx, `
@@ -214,7 +222,7 @@ func (r *FunctionRepository) GetForTenant(ctx context.Context, tenantID string, 
 		&snap.ID, &snap.Name, &description, &snap.TenantID, &resourceGroup, &snap.Status,
 		&snap.Image, &commandRaw, &argsRaw, &snap.TimeoutSeconds, &snap.RetryLimit,
 		&snap.HistorySuccess, &snap.HistoryFailed, &labelsRaw, &snap.Version,
-		&snap.CreatedAt, &snap.UpdatedAt,
+		&snap.CreatedAt, &snap.UpdatedAt, &snap.ExecutionPolicyVersion, &snap.RetrySafe, &resourcesRaw,
 	)
 	if scanErr == sql.ErrNoRows {
 		// Deleted and other-tenant rows are alike not found: RLS hides the
@@ -224,7 +232,9 @@ func (r *FunctionRepository) GetForTenant(ctx context.Context, tenantID string, 
 	if scanErr != nil {
 		return function.Definition{}, false, fmt.Errorf("get function: %w", scanErr)
 	}
-	unmarshalFunctionScan(&snap, description, resourceGroup, commandRaw, argsRaw, labelsRaw)
+	if err := unmarshalFunctionScan(&snap, description, resourceGroup, commandRaw, argsRaw, labelsRaw, resourcesRaw); err != nil {
+		return function.Definition{}, false, err
+	}
 
 	if err = tx.Commit(); err != nil {
 		return function.Definition{}, false, fmt.Errorf("commit function get: %w", err)
@@ -263,8 +273,10 @@ func (r *FunctionRepository) listScoped(ctx context.Context, tenantID string, ac
 		WHERE tenant_id = $1 AND deleted_at IS NULL`
 	if activeOnly {
 		query += ` AND status = '` + function.StatusActive + `'`
+		query += ` ORDER BY id ASC`
+	} else {
+		query += ` ORDER BY created_at DESC, id DESC`
 	}
-	query += ` ORDER BY id ASC`
 
 	rows, err := tx.QueryContext(ctx, query, tenantID)
 	if err != nil {
@@ -275,19 +287,21 @@ func (r *FunctionRepository) listScoped(ctx context.Context, tenantID string, ac
 	var defs []function.Definition
 	for rows.Next() {
 		var snap function.Definition
-		var commandRaw, argsRaw, labelsRaw []byte
+		var commandRaw, argsRaw, labelsRaw, resourcesRaw []byte
 		var description sql.NullString
 		var resourceGroup sql.NullString
 		err := rows.Scan(
 			&snap.ID, &snap.Name, &description, &snap.TenantID, &resourceGroup, &snap.Status,
 			&snap.Image, &commandRaw, &argsRaw, &snap.TimeoutSeconds, &snap.RetryLimit,
 			&snap.HistorySuccess, &snap.HistoryFailed, &labelsRaw, &snap.Version,
-			&snap.CreatedAt, &snap.UpdatedAt,
+			&snap.CreatedAt, &snap.UpdatedAt, &snap.ExecutionPolicyVersion, &snap.RetrySafe, &resourcesRaw,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan function: %w", err)
 		}
-		unmarshalFunctionScan(&snap, description, resourceGroup, commandRaw, argsRaw, labelsRaw)
+		if err := unmarshalFunctionScan(&snap, description, resourceGroup, commandRaw, argsRaw, labelsRaw, resourcesRaw); err != nil {
+			return nil, err
+		}
 		defs = append(defs, snap)
 	}
 	if err := rows.Err(); err != nil {
@@ -346,9 +360,9 @@ func nullableText(s string) any {
 // functions-row scan into the domain struct. Decode failures of jsonb the
 // database itself validated (array/object CHECKs) are not survivable
 // misencodings, but losing the row to one would hide a live definition, so
-// the values are surfaced as zero values instead of an error, matching the
-// check repository's read path.
-func unmarshalFunctionScan(snap *function.Definition, description, resourceGroup sql.NullString, commandRaw, argsRaw, labelsRaw []byte) {
+// legacy arrays retain their existing decoding behavior. New execution resources
+// fail closed on malformed typed content instead of silently selecting defaults.
+func unmarshalFunctionScan(snap *function.Definition, description, resourceGroup sql.NullString, commandRaw, argsRaw, labelsRaw, resourcesRaw []byte) error {
 	snap.Description = description.String
 	snap.ResourceGroupID = resourceGroup.String
 	if len(commandRaw) > 0 {
@@ -360,6 +374,12 @@ func unmarshalFunctionScan(snap *function.Definition, description, resourceGroup
 	if len(labelsRaw) > 0 {
 		_ = json.Unmarshal(labelsRaw, &snap.Labels)
 	}
+	if len(resourcesRaw) > 0 {
+		if err := json.Unmarshal(resourcesRaw, &snap.Resources); err != nil {
+			return fmt.Errorf("decode function resources: %w", err)
+		}
+	}
+	return nil
 }
 
 // FunctionRunRepository implements FunctionRunStore against the function_runs
@@ -381,6 +401,22 @@ func NewFunctionRunRepository(db *sql.DB) *FunctionRunRepository {
 // name one, matching the admin list surfaces' default.
 const defaultRunPage = 50
 
+// The projection UUID identifies a terminal row, not its ledger occurrence.
+// Resolve the real key under the same tenant and Function parent. A retained
+// orphan or ambiguous digest prefix returns NULL instead of inventing a link.
+const functionRunColumns = `fr.id, fr.run_id, fr.tenant_id, fr.function_id, fr.status,
+	fr.triggered_at, fr.started_at, fr.finished_at, fr.duration_ms, fr.version, fr.created_at`
+
+const functionRunLedgerMatch = `FROM job_run_control_plane r JOIN job_definition_revisions d
+	 ON d.id=r.revision_id AND d.tenant_id=r.tenant_id
+	 WHERE r.tenant_id=fr.tenant_id AND r.source_uid='function-' || fr.function_id::text
+	 AND d.source_mode='function' AND d.source_uid=r.source_uid
+	 AND replace(fr.run_id::text,'-','')=substr(CASE WHEN length(rtrim(r.occurrence_key))=64
+	 THEN rtrim(r.occurrence_key) ELSE encode(digest(rtrim(r.occurrence_key),'sha256'),'hex') END,1,32)`
+
+const functionRunReadColumns = functionRunColumns + `,
+	(SELECT CASE WHEN count(*)=1 THEN min(rtrim(r.occurrence_key)) END ` + functionRunLedgerMatch + `)`
+
 const recordCompletedFunctionRunSQL = `
 INSERT INTO function_runs
   (run_id, tenant_id, function_id, status, triggered_at, started_at, finished_at, duration_ms)
@@ -399,17 +435,23 @@ RETURNING id`
 // a partially-timed record insertable rather than aborting the operator's
 // bookkeeping on a null it can still answer honestly.
 func (r *FunctionRunRepository) RecordCompleted(ctx context.Context, tenantID string, record function.CompletedRecord) error {
+	_, err := r.RecordCompletedOnce(ctx, tenantID, record)
+	return err
+}
+
+// RecordCompletedOnce reports whether this call inserted the terminal fact.
+func (r *FunctionRunRepository) RecordCompletedOnce(ctx context.Context, tenantID string, record function.CompletedRecord) (created bool, err error) {
 	if record.RunID == "" {
-		return fmt.Errorf("run id is required")
+		return false, fmt.Errorf("run id is required")
 	}
 	if record.FunctionID < 1 {
-		return fmt.Errorf("function id is required")
+		return false, fmt.Errorf("function id is required")
 	}
 	if record.Status != function.StatusSuccess && record.Status != function.StatusFailed && record.Status != function.StatusCanceled {
-		return fmt.Errorf("status %q is not a terminal function-run status", record.Status)
+		return false, fmt.Errorf("status %q is not a terminal function-run status", record.Status)
 	}
 	if record.TriggeredAt.IsZero() {
-		return fmt.Errorf("triggered_at is required")
+		return false, fmt.Errorf("triggered_at is required")
 	}
 	if record.FinishedAt.IsZero() {
 		record.FinishedAt = time.Now().UTC()
@@ -422,30 +464,36 @@ func (r *FunctionRunRepository) RecordCompleted(ctx context.Context, tenantID st
 	if record.DurationMs < 0 {
 		record.DurationMs = 0
 	}
+	// A cancellation before its first attempt has no measured execution time.
+	// Keep a recorded zero duration when an attempt did start, but do not turn
+	// an absent start into year 0001 or an unknown duration into zero.
+	startedAt := sql.NullTime{Time: record.StartedAt, Valid: !record.StartedAt.IsZero()}
+	durationMs := sql.NullInt64{Int64: int64(record.DurationMs), Valid: startedAt.Valid}
 
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin function run record tx: %w", err)
+		return false, fmt.Errorf("begin function run record tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err = tx.ExecContext(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
-		return fmt.Errorf("set tenant context: %w", err)
+		return false, fmt.Errorf("set tenant context: %w", err)
 	}
 
 	var id int64
 	err = tx.QueryRowContext(ctx, recordCompletedFunctionRunSQL,
 		record.RunID, tenantID, record.FunctionID, record.Status,
-		record.TriggeredAt, record.StartedAt, record.FinishedAt, record.DurationMs,
+		record.TriggeredAt, startedAt, record.FinishedAt, durationMs,
 	).Scan(&id)
-	if err != nil {
-		return fmt.Errorf("record completed function run: %w", err)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("record completed function run: %w", err)
 	}
 
+	created = err == nil
 	if err = tx.Commit(); err != nil {
-		return fmt.Errorf("commit function run record: %w", err)
+		return false, fmt.Errorf("commit function run record: %w", err)
 	}
-	return nil
+	return created, nil
 }
 
 // RunByRunID reads one terminal invocation by its deterministic run id, the
@@ -471,15 +519,26 @@ func (r *FunctionRunRepository) RunByRunID(ctx context.Context, tenantID string,
 		run                   function.FunctionRun
 		startedAt, finishedAt sql.NullTime
 		durationMs            sql.NullInt64
+		recordedInputs        sql.NullString
 	)
 	scanErr := tx.QueryRowContext(ctx, `
-		SELECT id, run_id, tenant_id, function_id, status, triggered_at, started_at, finished_at,
-		       duration_ms, version, created_at
-		FROM function_runs
-		WHERE tenant_id = $1 AND function_id = $2 AND run_id = $3
+		SELECT `+functionRunColumns+`, ledger.occurrence_key, ledger.revision_id, ledger.definition_version, ledger.recorded_inputs
+		FROM function_runs fr
+		LEFT JOIN LATERAL (
+		  SELECT CASE WHEN count(*)=1 THEN min(rtrim(r.occurrence_key)) END AS occurrence_key,
+		         CASE WHEN count(*)=1 THEN min(d.id) END AS revision_id,
+		         CASE WHEN count(*)=1 THEN NULLIF(min(d.generation), 0) END AS definition_version,
+		         CASE WHEN count(*)=1 THEN min(jsonb_build_object(
+		           'image', d.normalized_spec #> '{jobTemplate,image}',
+		           'command', d.normalized_spec #> '{jobTemplate,command}',
+		           'args', d.normalized_spec #> '{jobTemplate,args}')::text) END AS recorded_inputs
+		  `+functionRunLedgerMatch+`
+		) ledger ON true
+		WHERE fr.tenant_id = $1 AND fr.function_id = $2 AND fr.run_id = $3
 	`, tenantID, functionID, runID).Scan(
 		&run.ID, &run.RunID, &run.TenantID, &run.FunctionID, &run.Status, &run.TriggeredAt,
-		&startedAt, &finishedAt, &durationMs, &run.Version, &run.CreatedAt,
+		&startedAt, &finishedAt, &durationMs, &run.Version, &run.CreatedAt, &run.OccurrenceKey,
+		&run.RevisionID, &run.DefinitionVersion, &recordedInputs,
 	)
 	if scanErr == sql.ErrNoRows {
 		// Deleted, foreign-function and other-tenant rows are alike not found:
@@ -501,6 +560,18 @@ func (r *FunctionRunRepository) RunByRunID(ctx context.Context, tenantID string,
 		ms := int(durationMs.Int64)
 		run.DurationMs = &ms
 	}
+	if recordedInputs.Valid {
+		var inputs function.RecordedInputs
+		if json.Unmarshal([]byte(recordedInputs.String), &inputs) == nil && inputs.Image != "" {
+			if inputs.Command == nil {
+				inputs.Command = []string{}
+			}
+			if inputs.Args == nil {
+				inputs.Args = []string{}
+			}
+			run.RecordedInputs = &inputs
+		}
+	}
 
 	if err = tx.Commit(); err != nil {
 		return function.FunctionRun{}, false, fmt.Errorf("commit function run get: %w", err)
@@ -511,6 +582,11 @@ func (r *FunctionRunRepository) RunByRunID(ctx context.Context, tenantID string,
 // RunsByFunction lists the function's most recent terminal invocations, newest
 // first. A non-positive limit means the default page.
 func (r *FunctionRunRepository) RunsByFunction(ctx context.Context, tenantID string, functionID int64, limit int) ([]function.FunctionRun, error) {
+	return r.RunsByFunctionPage(ctx, tenantID, functionID, limit, 0, "", "")
+}
+
+// RunsByFunctionPage filters terminal history on triggered_at before pagination.
+func (r *FunctionRunRepository) RunsByFunctionPage(ctx context.Context, tenantID string, functionID int64, limit, offset int, from, before string) ([]function.FunctionRun, error) {
 	if limit < 1 {
 		limit = defaultRunPage
 	}
@@ -529,13 +605,14 @@ func (r *FunctionRunRepository) RunsByFunction(ctx context.Context, tenantID str
 	}
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, run_id, tenant_id, function_id, status, triggered_at, started_at, finished_at,
-		       duration_ms, version, created_at
-		FROM function_runs
-		WHERE tenant_id = $1 AND function_id = $2
-		ORDER BY created_at DESC, id DESC
-		LIMIT $3
-	`, tenantID, functionID, limit)
+		SELECT `+functionRunReadColumns+`
+		FROM function_runs fr
+		WHERE fr.tenant_id = $1 AND fr.function_id = $2
+ AND (NULLIF($5,'')::timestamptz IS NULL OR fr.triggered_at >= NULLIF($5,'')::timestamptz)
+ AND (NULLIF($6,'')::timestamptz IS NULL OR fr.triggered_at < NULLIF($6,'')::timestamptz)
+		ORDER BY fr.triggered_at DESC, fr.id DESC
+		LIMIT $3 OFFSET $4
+	`, tenantID, functionID, limit, offset, queryfilter.MicrosecondBound(from), queryfilter.MicrosecondBound(before))
 	if err != nil {
 		return nil, fmt.Errorf("list function runs: %w", err)
 	}
@@ -548,7 +625,7 @@ func (r *FunctionRunRepository) RunsByFunction(ctx context.Context, tenantID str
 		var durationMs sql.NullInt64
 		err := rows.Scan(
 			&run.ID, &run.RunID, &run.TenantID, &run.FunctionID, &run.Status, &run.TriggeredAt,
-			&startedAt, &finishedAt, &durationMs, &run.Version, &run.CreatedAt,
+			&startedAt, &finishedAt, &durationMs, &run.Version, &run.CreatedAt, &run.OccurrenceKey,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan function run: %w", err)
@@ -575,4 +652,13 @@ func (r *FunctionRunRepository) RunsByFunction(ctx context.Context, tenantID str
 		return nil, fmt.Errorf("commit function runs list: %w", err)
 	}
 	return runs, nil
+}
+
+// Resource strings were normalized at the management boundary; marshal cannot fail.
+func nullableResourceJSON(resources *executionpolicy.Resources) any {
+	if resources == nil {
+		return nil
+	}
+	encoded, _ := json.Marshal(resources)
+	return encoded
 }

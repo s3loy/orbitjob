@@ -1,0 +1,285 @@
+.monitoring-tabs a {
+  text-decoration: none;
+}
+.monitoring-records:not(.budget-history) .monitoring-number {
+  text-align: end;
+}
+.monitoring-records,
+.monitoring-details {
+  font-variant-numeric: tabular-nums;
+}
+.monitoring-table .record-link {
+  font-weight: 500;
+}
+.monitoring-records .rt-TableColumnHeaderCell,
+.monitoring-records tbody .rt-TableRow:focus-within {
+  background: var(--console-soft);
+}
+.monitoring-row-meta {
+  display: none;
+}
+.monitoring-detail-tabs .tab-content {
+  padding-block-start: 16px;
+}
+.monitoring-next-action {
+  font-size: 13px;
+}
+.monitoring-details {
+  max-width: 760px;
+}
+.monitoring-details .definition-list {
+  margin-block: 12px 0;
+}
+.monitoring-source-kind {
+  margin-inline-start: 10px;
+}
+.monitoring-manage {
+  max-width: 760px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--console-line);
+}
+.monitoring-manage[open] > summary {
+  margin-block-end: 10px;
+}
+.monitoring-field-group {
+  min-width: 0;
+  margin: 0 0 16px;
+  padding: 0 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--console-line);
+}
+.monitoring-field-group:last-child {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border: 0;
+}
+.monitoring-field-group legend {
+  padding: 0;
+  color: var(--console-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.monitoring-field-group .form-field {
+  margin-block: 8px 10px;
+}
+.monitoring-field-group .advanced-details {
+  margin-block-start: 6px;
+}
+.monitoring-field-group .rt-TextAreaInput {
+  resize: vertical;
+}
+.monitoring-sheet.rt-DialogContent {
+  --monitoring-sheet-padding: 24px;
+  display: flex;
+  flex-direction: column;
+  max-height: min(800px, calc(100dvh - 64px));
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.monitoring-sheet-title {
+  flex-shrink: 0;
+  padding: 16px var(--monitoring-sheet-padding);
+  margin: 0;
+  border-block-end: 1px solid var(--console-line);
+}
+.monitoring-sheet-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.monitoring-sheet-body {
+  min-height: 0;
+  padding: 16px var(--monitoring-sheet-padding);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.monitoring-sheet .monitoring-form {
+  margin: 0;
+}
+.monitoring-sheet-actions {
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 12px var(--monitoring-sheet-padding);
+  border-block-start: 1px solid var(--console-line);
+  background: var(--console-soft);
+}
+.monitoring-sheet-actions > .rt-variant-ghost {
+  margin: 0;
+  margin-inline-end: auto;
+  padding-inline: 0;
+}
+.monitoring-sheet-actions .rt-variant-solid:not(:disabled) {
+  background: var(--console-link);
+  color: var(--console-paper);
+}
+.monitoring-budget {
+  max-width: 760px;
+  padding: 20px;
+  border: 1px solid var(--console-line);
+  border-radius: 8px;
+  background: var(--console-soft);
+}
+.monitoring-budget .budget-title {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+.monitoring-budget .budget-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-block: 20px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.monitoring-budget .budget-metrics dt {
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.monitoring-budget .budget-metrics dd {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.monitoring-budget .budget-metrics .budget-remaining {
+  font-size: 24px;
+  line-height: 1.25;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.monitoring-budget .budget-meter {
+  height: 8px;
+  margin-block: 0 8px;
+  border-radius: 4px;
+  background: var(--gray-6);
+}
+.monitoring-budget .budget-meter[data-status='healthy']:not(.is-exhausted) span {
+  background: var(--console-link);
+}
+.monitoring-budget > details {
+  margin-block-start: 16px;
+}
+@media (max-width: 900px) {
+  .monitoring-row-meta {
+    display: block;
+    margin-block-start: 4px;
+    color: var(--console-muted);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 600px) {
+  .monitoring-sheet.rt-DialogContent {
+    --monitoring-sheet-padding: 16px;
+  }
+  .monitoring-budget {
+    padding: 16px;
+  }
+  .monitoring-budget .budget-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .monitoring-budget .budget-metrics .budget-remaining {
+    font-size: 20px;
+  }
+}
+@media (pointer: coarse) {
+  .monitoring-sheet :is(.rt-TextFieldRoot, .rt-SelectTrigger) {
+    min-height: 44px;
+  }
+}
+@media (min-width: 901px) {
+  .module-tabs.monitoring-tabs {
+    gap: 24px;
+    margin-bottom: 20px;
+  }
+  .monitoring-tabs a {
+    padding: 8px 4px;
+    border-block-end: 2px solid transparent;
+    font-size: 13px;
+  }
+  .monitoring-tabs a[aria-current='page'] {
+    color: var(--console-link);
+    border-block-end-color: var(--console-link);
+    font-weight: 500;
+  }
+  .monitoring-tabs a:not([aria-current='page']):hover {
+    color: var(--console-ink);
+  }
+  .monitoring-table .monitor-name {
+    width: 30%;
+  }
+  .budget-history .monitoring-number {
+    text-align: end;
+  }
+  .monitoring-detail-tabs .rt-TabsTrigger[data-state='active']::before {
+    background: var(--console-link);
+  }
+  main > .page-heading:has(+ .monitoring-details) {
+    max-width: 760px;
+  }
+  .monitoring-details .definition-list {
+    display: block;
+    border-block-start: 1px solid var(--console-line);
+  }
+  .monitoring-details .fact-pair {
+    display: grid;
+    grid-template-columns: 164px minmax(0, 1fr);
+    align-items: baseline;
+    gap: 16px;
+    padding: 10px 0;
+    border-block-end: 1px solid var(--console-line);
+  }
+  .monitoring-details dd > details {
+    margin-top: 4px;
+  }
+  .monitoring-sheet.rt-DialogContent {
+    background: var(--console-paper);
+    box-shadow:
+      0 0 0 1px var(--console-line),
+      0 12px 32px rgb(0 0 0 / 12%);
+  }
+  .monitoring-sheet-title {
+    font-weight: 500;
+  }
+  .monitoring-field-group {
+    --monitoring-label-width: 132px;
+    --monitoring-label-gap: 12px;
+  }
+  .monitoring-field-group .form-field {
+    margin-block: 8px;
+  }
+  .monitoring-field-group > .form-field {
+    display: grid;
+    grid-template-columns: var(--monitoring-label-width) minmax(0, 1fr);
+    gap: var(--monitoring-label-gap);
+    align-items: baseline;
+  }
+  .monitoring-field-group > .form-columns {
+    margin-inline-start: calc(var(--monitoring-label-width) + var(--monitoring-label-gap));
+  }
+}
+@media (min-width: 1240px) {
+  .monitoring-budget-content:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 24px;
+  }
+  .monitoring-budget-content > .monitoring-budget {
+    max-width: none;
+    padding: 24px;
+    border-radius: 12px;
+  }
+  .monitoring-budget .budget-metrics .budget-remaining {
+    font-size: 28px;
+  }
+  .monitoring-budget-content > .budget-context {
+    margin-block-start: 0;
+    border-block-start: 0;
+  }
+  .monitoring-detail-tabs:has(.monitoring-budget-content:not([hidden])) + .monitoring-manage {
+    max-width: none;
+  }
+}

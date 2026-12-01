@@ -1,159 +1,317 @@
-# Security Policy
+# Security policy
+
+The Console authenticates people with account sessions. Automation uses named
+API keys. Access to a workload depends on the caller's workspace and policy
+grants. PostgreSQL roles, row-level security (RLS) and Kubernetes namespace
+permissions also limit what each component can do. For a released installation,
+read this policy at the tag for the version you run.
 
 ## Reporting vulnerabilities
 
-Please do not disclose security vulnerabilities in public Issues, Discussions or PRs. Email <justs3loy@gmail.com> with the subject `[OrbitJob Security]`.
+Report vulnerabilities privately to <justs3loy@gmail.com> with the subject
+`[OrbitJob Security]`. Do not disclose a working exploit or sensitive installation
+data in a public Issue, Discussion or pull request.
 
-A report should include:
+Include the affected version/commit, required privileges, a minimal reproduction,
+the crossed tenant/database-role/namespace boundary, observed impact and any
+suggested correction. Test only in an authorized environment. Exclude real keys,
+passwords, DSNs, Secret contents and production output.
 
-- the affected commit, version or deployment method
-- required privileges and attack path
-- minimal reproduction steps
-- the tenant, database role, Kubernetes namespace or network boundary involved
-- actual impact and a suggested fix
+Maintainers coordinate a fix and disclosure after acknowledging a reproducible
+report. There is no fixed response-time SLA or promised long-term-support line.
+Security updates are identified by their release in [CHANGELOG](CHANGELOG.md).
+Reporters are credited after public disclosure unless they request anonymity.
 
-Testing in unauthorized environments is prohibited. Never send real API keys, database passwords, Secret contents or production data; use placeholder values.
+## API keys and authorization
 
-## Response and disclosure
+API keys begin with `otj_`. The database stores a bcrypt digest; normal creation
+returns plaintext once and later reads expose metadata. A key with no grants
+can authenticate while every protected capability remains denied. Unknown,
+revoked, expired and inactive-tenant credentials receive the same authentication
+failure response. Authentication/permission-store outages can instead return
+503 and do not establish that the credential is invalid.
 
-Once maintainers acknowledge a report, fix and disclosure are coordinated on
-the basis of a reproduction. Version `0.2.1` has no fixed response-time SLA.
-Please do not publish exploit details before the fix commit is public.
+Use dedicated named keys with the actions and resources needed by each
+caller. Keep bootstrap credentials out of ordinary clients and workloads.
+Revocation authorizes the target key's persisted owner/group and audits the
+actual authenticated actor. Delegation and boundary propagation cannot expand
+the caller's effective grants. Explicit Deny wins over Allow; unsupported or
+unprovable containment fails closed.
 
-## Current security model
+Authenticated identity introspection returns credential metadata and exact
+policy decisions, without credentials, policy documents or resource-existence
+probes.
 
-OrbitJob's security boundary has four layers:
+Tenant-authored policies use known exact actions and the supported whole-segment
+resource wildcards. Platform presets own wildcard-action capability. Every
+protected route declares its action and target. Trusted tenant, group, actor
+and path identity come from server/authentication context; client binding cannot
+replace them. Platform requests select one authorized tenant for both policy
+and data scope. Ordinary tenant credentials cannot select another business tenant.
 
-1. Bearer API key authentication
-2. Admin API tenant checks and unified input validation
-3. PostgreSQL least-privilege roles and RLS
-4. Kubernetes Secrets, ServiceAccounts, RBAC and Pod Security
+Group-aware reads and mutations resolve the persisted parent group. Routes
+without a supported group restriction refuse group-bound callers. API keys,
+policies, resource groups, definition authoring, trigger, ordinary history and
+logs have independent grants. A resource ID or request reference grants no
+access. [Manage access](docs/tasks/manage-access.md) lists task prerequisites.
 
-No layer substitutes for another. RLS can reduce the blast radius of unauthorized queries but cannot fix wrong grants; Kubernetes RBAC can constrain the operator's ability to create Jobs but cannot validate business tenants.
+Bootstrap can retry delivery of a configured plaintext key after a committed
+key and failed delivery. It verifies the existing digest and refuses conflicting
+file/Secret contents; it cannot recover plaintext from the database or silently
+rotate it. Its Role permits namespaced Secret creation and a name-restricted
+get of `bootstrap-api-key`, without list/update/patch. The deprecated
+`bootstrap.secretName` value does not change that fixed destination.
 
-### API keys
+## Browser Console
 
-API keys use the `otj_` prefix. The server stores a bcrypt digest, never recoverable plaintext. The plaintext is returned or written exactly once, at key creation or bootstrap.
+Helm initializes the first administrator account when installing against an
+unclaimed database. Administrators can create further accounts, and workspace
+invitations can create an account when redeemed. API keys do not identify
+account owners and cannot sign in to the Console. Manual setup and recovery
+use `/orbitjob-identity` with the installation's Admin DSN. A persistent claimed
+marker prevents initial setup from reopening automatically; lost installation
+administration requires an operator-issued recovery capability. See
+[accounts and recovery](docs/accounts.md).
 
-The authentication function must look up candidate keys when the tenant is unknown. `orbitjob_auth_api_key` is `SECURITY DEFINER`, with a fixed `search_path`, and `EXECUTE` is granted only to `orbitjob_admin`. After the function returns candidate digests, the application performs the bcrypt comparison.
+Passwords use Argon2id with 64 MiB memory, three iterations and parallelism one.
+They require at least 15 characters and at most 1,024 UTF-8 bytes, with a local
+common-password blocklist. Passwords formed by repeating short patterns are
+rejected. This version provides no email reset service, OIDC, passkeys or
+multifactor authentication.
+Existing-account invitation acceptance requires that account's live session and
+never changes its password. Only installation administrators issue global reset
+links. Password changes/resets revoke all sessions for the affected account.
 
-Revoked, expired, unknown keys, suspended tenants and wrong passwords all return the same `401`, so the existence of a key or tenant is never revealed.
+Production cookies use `__Host-orbitjob_session`, `HttpOnly`, `Secure`,
+`SameSite=Strict`, `Path=/` and no `Domain`. Only the session-secret hash is stored
+in PostgreSQL. Sessions with the remember option selected have a seven-day
+absolute lifetime. Without that option, the browser receives a session cookie
+and the server expires the session after eight hours. Polling does not extend
+expiry. Browser restoration can retain session cookies;
+shared-device users must sign out.
 
-### PostgreSQL roles
+A separate CSRF token stays in page memory. Cookie-authenticated writes require
+an exact allowed Origin and `X-CSRF-Token`; login and capability submission also
+validate Origin. Explicit invalid Bearer authentication does not fall back to a
+session cookie. `CONSOLE_PUBLIC_ORIGIN` can fix the exact HTTPS origin; otherwise
+Admin expects HTTPS plus request Host. Reverse proxies must preserve public
+Host. Forwarded headers do not relax this boundary.
 
-The deployment uses these roles:
+`CONSOLE_ALLOW_INSECURE_LOCALHOST=false` is the default. Explicit local mode
+permits HTTP loopback only and uses `orbitjob_session_local` without Secure.
+It does not permit sign-in through node/public HTTP addresses. See
+[origin configuration](docs/accounts.md#https-and-local-development).
+
+Console assets/navigation are public. `/healthz`, `/openapi.json` and `/metrics`
+are also unauthenticated; control their external exposure at the installation
+network/gateway. Protected API routes retain authentication, policy, body limits,
+rate limits and request correlation. Missing assets and
+unknown API paths do not fall back to the browser application. Console responses
+set a same-origin CSP, nosniff, frame exclusion and no-referrer. Scripts, fonts
+and styles are local; inline styles are permitted for the component library.
+The installed bundle excludes the demo client. Enter credentials only at the
+trusted installation origin. Same-origin script execution can act through an
+HttpOnly session; HTTPS, CSP and device protection remain necessary.
+
+Each workspace request checks active account, membership and effective grants.
+Installation administrators manage global accounts and workspace metadata with
+no implicit workload access. Workspace creators receive explicit owner
+membership. Account disablement revokes sessions; membership disablement and
+role changes affect subsequent workspace requests. Privileged account changes
+and browser API-key/policy/group writes require password confirmation within
+15 minutes. User actor IDs remain separate from key IDs.
+
+The browser stores the non-secret selected workspace ID and unconfirmed
+source-control intent in `sessionStorage`. Retained source-control intent is
+scoped to the authenticated subject, workspace and source; the same subject can
+review it after reconnecting. Protected in-memory query and operation state
+clears on sign-out, a 401 or identity/workspace change.
+Setup/invitation/reset fragments are removed from the address bar and
+held in page memory. One-time key results use a separate volatile store outside
+query/mutation caches; discard/disconnect removes them, and disconnected clients
+drop late creation responses. A lost creation result requires reconciliation,
+without automatic replacement-key creation.
+
+Console Job, Workflow and Function authoring drafts use the current tab's
+`sessionStorage`, scoped to the signed-in session and workspace. Reloading the
+tab or returning to the same workspace retains those drafts. Signing out,
+receiving a 401 or changing account/session clears them; losing workspace
+membership removes that workspace's drafts. If browser storage is unavailable,
+drafts remain in page memory only. Same-origin scripts can read stored drafts.
+Server-side private draft persistence and recovery are unavailable. Export
+unfinished content before ending the session if you need to keep it.
+
+Accepted definition-save and Function-create operations retain server-side
+actor/request identity for reconciliation. Their operation receipts identify
+accepted writes; they do not recover unsaved authoring drafts. A request UUID
+alone does not authorize access to an operation.
+
+## Definitions, discovery and monitoring evidence
+
+Online authoring accepts typed ScheduledJob/WorkflowJob specs in mapped tenant
+namespaces, with independent Apply permission. Both checking and persistence
+are authorized. Kubernetes dry-run checks the reviewed payload; persistence
+requires its digest, stable request identity and expected UID/resourceVersion.
+Concurrent replacement conflicts. Unknown writes retain identity and reconcile
+against their operation history instead of automatically writing again. The
+API does not provide arbitrary Kubernetes metadata/resource writes.
+
+The default chart enables a fail-closed validating webhook for Job/Workflow
+definitions in mapped namespaces. It verifies the final typed spec, reviewed
+digest and live server operation. Explicitly configured native writers bypass
+the checked-save receipt requirement while retaining typed-spec validation.
+Treat native-writer configuration as installation authority. An unavailable
+webhook can block definition persistence; disabling it removes that final-object
+check.
+
+Function Create/Update actions are independent of reads and invocation. Creates
+bind tenant, actor, request key and normalized payload. Updates compare a
+reviewed definition version atomically; version-pinned invocations reject an
+unready or changed version. Definition changes and audit commit together.
+Preset migrations extend only their named presets; custom policies do not
+implicitly acquire new actions.
+
+The Bearer workspace directory returns only authorized name, slug, status and
+immutable ID. Tenant keys see their own labels; foreign rows require effective
+`tenant:Get`, and group-bound credentials cannot discover foreign workspaces.
+Platform credentials have no implicit own row. Visibility incorporates explicit
+Deny and recursive boundaries before pagination. It returns visible `has_more`
+without a global total. The Admin-only metadata reader does not widen ordinary
+tenant-table RLS or grant workloads. Human sessions list active memberships
+separately; metadata discovery never creates membership.
+
+### Monitoring evidence
+
+CheckRun, SLO budget/history and alert reads authorize their actual parent Check
+or SLO group and ID, including group-specific Deny for ungrouped credentials.
+Another group's parent appears unavailable. CheckRun/alert collection permission
+must cover the entire requested query domain. A relevant per-ID/group Deny,
+boundary restriction or exhausted work budget for the containment proof rejects
+the request before reading items or counts; pagination cannot bypass it. Successful
+collection responses do not silently omit denied rows or counts.
+
+Each derived read requires its own action. Embedded SLO `current_budget` is
+omitted for group keys; ungrouped access still requires `slo:GetBudget` on the
+actual parent group/ID. SLO creation validates a live SLI in the same tenant and,
+for scoped callers, the same group inside the write transaction. Missing or
+inaccessible references return not-found.
+
+## PostgreSQL roles and RLS
 
 | Role | Purpose |
 |---|---|
-| `orbitjob_table_owner` | NOLOGIN; owns tables, sequences and the security functions |
-| `orbitjob_migrator` | migration runner; can `SET ROLE orbitjob_table_owner` |
-| `orbitjob_admin` | Admin API and bootstrap; SELECT-only on the run-history tables — the baseline's three ledger tables plus `workflow_run_control_plane` and `function_runs` |
-| `orbitjob_runtime` | login identity of scheduler and operator (`RUNTIME_DSN`, operator prefers `OPERATOR_DSN`); holds run-ledger write privileges |
-| `orbitjob_operator` | NOLOGIN; run-ledger write only, reserved for a future dedicated operator credential |
+| `orbitjob_table_owner` | NOLOGIN owner of schema objects and reviewed security functions |
+| `orbitjob_migrator` | Migration login allowed to assume the table owner |
+| `orbitjob_admin` | Management writes, reviewed account-security calls and read-only execution history |
+| `orbitjob_runtime` | Operator/scheduler/admission/archive login with required runtime writes |
+| `orbitjob_operator` | NOLOGIN execution grants; not a separately deployed login |
 
-Runtime processes must never use the bootstrap owner, table owner or PostgreSQL superuser DSN. Credentials live in separate keys of the installation-level `orbitjob-database` Secret, shared by all replicas.
+Runtime processes must not use installation-owner, table-owner or superuser
+credentials. Operator resolves `OPERATOR_DSN` before its Runtime fallback.
+Use the installation's configured Secret names/keys and migration input channel;
+see [database setup](docs/database-setup.md).
 
-The `baseline` migration revokes `CREATE` on the `public` schema from `PUBLIC`, and the security functions explicitly revoke `PUBLIC EXECUTE`. New functions must repeat both constraints; never rely on database defaults.
+Application roles do not own tenant tables. ENABLE RLS applies without FORCE
+RLS; the NOLOGIN owner remains the maintenance boundary. Repositories set
+transaction-local `app.tenant_id` in the same transaction as queries. Session-level
+tenant settings are unsafe with pooled connections. Audit parents and direct
+partitions grant append/read as required, without application UPDATE, DELETE or
+TRUNCATE. A domain mutation and its audit commit atomically.
 
-### RLS
+Narrow SECURITY DEFINER operations cover authentication, bootstrap, active-tenant
+enumeration, key-owner discovery, platform presets, workspace metadata and
+account operations that precede ordinary tenant scoping. They fix search_path,
+revoke PUBLIC execution and grant specific roles. The baseline also revokes
+PUBLIC CREATE on schema public. A new cross-tenant operation needs equivalent
+review and real PostgreSQL boundary tests.
 
-The migrations run `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` on these 20 relations:
+Terminal projection acknowledgement follows successful idempotent derivatives.
+SLI increment/deduplication facts commit together and outlive ordinary run pruning.
+Migration 0012 preserves old aggregates instead of replaying old terminal rows;
+old Operators must stop before cutover. Published migration bytes are immutable,
+including comments. See the [migration procedure](docs/database-setup.md#migration-execution-and-compatibility).
 
-```text
-tenants
-api_keys
-key_policies
-policies
-resource_groups
-audit_events
-audit_events_default
-job_definition_revisions
-job_run_control_plane
-job_run_attempts_control_plane
-checks
-check_runs
-slis
-slos
-sli_snapshots
-budgets
-budget_alerts
-functions            (0004)
-function_runs        (0004)
-workflow_run_control_plane  (0005)
-```
+## Kubernetes workloads and execution recovery
 
-The baseline only `ENABLE`s RLS, it does not `FORCE` it. `orbitjob_table_owner` is NOLOGIN, so no process ever logs in as the owner; `orbitjob_admin`, `orbitjob_runtime` and `orbitjob_operator` are not table owners, and `ENABLE` already enforces RLS against them. `FORCE` only matters when the owner itself must be subject to RLS, which the current identity-separation model does not need.
+Namespace mappings determine tenant identity; a workload's own tenant claim
+does not. Admin has namespaced definition get/create/patch, run create/get/patch,
+Job get, Pod get/list and pods/log get. It has no Job/Pod lifecycle writes,
+status writes, Secret, exec or attach access. Operator owns execution/status and
+retention operations only in mapped namespaces; its Lease permissions are in
+the installation namespace. JobRun actor attribution trusts the resource writer:
+a principal allowed to write JobRun CRs can choose its actor field. Restrict
+direct CR writes to the intended control-plane identities.
 
-Policies read the transaction-local variable `app.tenant_id`. Repositories must set the tenant in the same transaction as the query. Never use session-level `SET app.tenant_id`; connection pools reuse connections.
+Workload Pods disable service-account token mounting and use
+`restartPolicy: Never`. Execution policy version 1 adds non-root UID 65532,
+RuntimeDefault seccomp, no privilege escalation and dropped capabilities, plus
+pinned CPU/memory/ephemeral-storage requests and limits. Images must work under
+those settings. Legacy version 0 does not acquire all version 1 protections
+merely by upgrading the Operator. Never widen a default workload ServiceAccount
+to compensate for an unsupported application requirement.
 
-Cross-tenant operations are allowed only through reviewed `SECURITY DEFINER` functions:
+Containers still execute workload-supplied code. Apply namespace admission,
+Pod Security, approved images and network controls for the installation's trust
+model. The chart's restricted-v1 NetworkPolicy selects version 1 workload Pods,
+denies ingress and limits egress to configured DNS and allowed destinations.
+Enforcement depends on the CNI. Production rendering requires an administrator's
+successful enforcement declaration; Helm rendering cannot verify packet denial.
+Legacy Pods outside that selector need separate network policy. HTTP probes
+also make outbound requests from their workload namespace; configure their
+allowed destinations accordingly.
 
-- `orbitjob_auth_api_key`
-- `orbitjob_list_active_tenant_ids`
-- `orbitjob_bootstrap_default`
-- `orbitjob_find_key_tenant`
+Run/Attempt adoption requires complete identity and immutable Job UID.
+Cancellation patches and retention deletes use identity/version preconditions.
+Workflow stops prevent new child creation. Current names preserve full occurrence
+digests; matching historical names remain lookup-only compatibility candidates.
+Retention verifies the original tenant/source/revision/occurrence before deleting
+terminal resources and then pruning records.
 
-Before adding a cross-tenant query, adjust the data model or use a tenant-scoped transaction instead. When a function is truly needed: fix the `search_path`, narrow the returned columns, revoke from `PUBLIC`, grant only to specific roles, and add a real PostgreSQL integration test.
+A missing bound Job produces nonterminal `ExecutionUnknown`, retains its
+concurrency slot and prevents automatic replacement. Cancellation can remain
+`CancelUnknown` until complete stop evidence is available. An empty Pod list,
+a deletion timestamp, node loss or external force removal cannot prove that
+workload code stopped. There is no public force-resolution API.
 
-### Kubernetes workloads
+New workload Pods hold termination evidence with an Operator-owned finalizer.
+The Operator persists complete owned-container evidence before releasing its
+hold with Pod UID/resourceVersion checks. Cancellation also requires controller
+stop acknowledgement, then proof persistence/release before original-Job deletion.
+Admin and collector have no Pod patch permission. This preserves available
+observations across outages without proving termination after evidence loss.
+Client-go leadership coordinates singleton work; transactional source admission
+provides a separate concurrency boundary. See
+[execution recovery](docs/architecture.md#execution-recovery-and-concurrent-admission).
 
-The operator renders each `JobRun` into a `batch/v1` Job in the Kubernetes
-namespace mapped to its tenant by `operator.namespaceTenants`, from the
-container image, command and args declared in the `ScheduledJob` job template.
-Pods run with `restartPolicy: Never` — a failed pod is one failed attempt, and
-retry is owned by the platform, never a silent in-process restart. Every
-rendered Pod sets `automountServiceAccountToken: false`, so workload containers
-receive no Kubernetes API credential even if the namespace's default
-ServiceAccount later gains permissions.
+Kubernetes backoff and platform Attempts can repeat external effects despite
+Never restart policy. Version 1 requires retrySafe before enabling repetition.
+Request idempotency does not make those external effects exactly once.
 
-Workload Pods must remain tokenless. Kubernetes API access is not part of the
-current job-template contract; adding it requires a reviewed API extension and
-a dedicated, narrowly scoped ServiceAccount rather than widening the default
-or operator identity.
+## Execution logs and installation secrets
 
-A container image runs with whatever privileges its own manifest requests,
-inside the boundary the mapped tenant namespace and its admission policies define. Treat job
-images as untrusted inputs: pin them to an immutable digest at the registry or
-admission layer if mutable tags are a concern.
+Log reads use independent parent-specific ReadLogs grants and immutable recorded
+JobRun/Job/Pod ownership. Instance routes refuse group-scoped credentials;
+Function routes resolve the actual parent group and history UUID. The legacy
+snapshot route has byte/line/time bounds and no durable retention promise.
+Kubernetes garbage collection can remove that source evidence.
 
-### Secrets and logs
+A trusted Fluent Bit collector reads task CRI paths in mapped namespaces and
+forwards output to the archive over collector mTLS; Admin uses reader mTLS. The
+single archive writer uses Runtime database credentials and a dedicated bounded
+PVC. Cursor reads, follow/search/export and audited DeleteLogs requests remain
+independently authorized. Output is inert text and may contain secrets. Capacity or collection failures produce gaps;
+sealed archives do not prove complete coverage. See
+[execution logs](docs/execution-logs.md) for retention, integrity and recovery.
 
-Never commit:
+Keep generated installation state, keys, passwords, DSNs, Secret plaintext and
+sensitive smoke output out of source control and public reports. Protect
+`.runtime/`, `.kind/`, local credential files, backups and administrator devices.
+Use restrictive file permissions and an approved secret-delivery process. Do not
+put keys in URLs, frontend build variables or public documentation-site inputs.
+Back up the database, archive volume and installation configuration together and
+exercise restoration in an isolated environment.
 
-- `.runtime/` installation state files (DSNs and role passwords)
-- the bootstrap API key
-- PostgreSQL role passwords and DSNs
-- Kubernetes Secret plaintext
-- a `smoke-test-results.md` containing real identifiers or errors
-
-Database credentials are generated by `cmd/configure setup` into `.runtime/` with `0600` permissions, then injected into the cluster as the
-installation Secret. The bootstrap key is written by the bootstrap job into the
-`bootstrap-api-key` Secret; read it with:
-
-```bash
-kubectl -n orbitjob-system get secret bootstrap-api-key \
-  -o jsonpath='{.data.api-key}' | base64 --decode
-```
-
-Never paste that command's output into a CI log or a public Issue.
-
-The application logs structurally with trace IDs. New log lines must never include the `Authorization` header, API keys, DSNs or full request bodies.
-
-## Known boundaries
-
-- `0.2.1` is the first supported release line; no long-term-support line is promised.
-- The operator elects a singleton via Kubernetes Lease; the scheduler's etcd election is optional. PG epoch fencing (writer epoch) was removed together with the legacy execution path.
-- The API has no full management RBAC yet. Never expose the tenant/API-key management endpoints directly to untrusted networks; add access control at the ingress or API gateway layer.
-- OpenAPI does not yet fully express the Bearer security scheme and some DELETE version bodies. The middleware is authoritative for authentication; deleting a Check/SLI/SLO requires the current `version`.
-- Runs execute as Kubernetes Jobs with `restartPolicy: Never`; a workload can therefore be started more than once across attempts. Job images and anything they call must tolerate repeated execution.
-- Historical note: the in-process HTTP/webhook/`pg_notify` handlers and their SSRF and signature protections were removed with the worker execution path. The things that make outbound connections now are the user's own container image and the check probes — a digest-pinned curl image requesting the URL each check configures; constrain task-namespace egress with a NetworkPolicy or an egress proxy.
-
-## Supported versions
-
-| Version | Security updates |
-|---|---|
-| 0.2.1 | Security fixes until the next minor release; no long-term support promised |
-
-## Credits
-
-Reporters are listed after a fix is public, unless they ask to remain anonymous.
+Recorded verification is scoped to its source and environment. It does not
+prove an arbitrary deployment's security or outage recovery. Current evidence
+and limits are recorded in [verification](docs/verification.md) and
+[known issues](docs/known-issues.md).

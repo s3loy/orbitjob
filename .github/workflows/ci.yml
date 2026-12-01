@@ -9,21 +9,25 @@ on:
 permissions:
   contents: read
 
-env:
-  GO_VERSION: "1.27.1"
-
 jobs:
+  documentation:
+    name: Documentation
+    uses: ./.github/workflows/docs-verification.yml
+
   test:
     name: Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: Run tests
@@ -32,17 +36,23 @@ jobs:
       - name: Run tests with race detector
         run: make test-race
 
+      - name: Test installation and mirror tooling
+        run: make test-python
+
+      - name: Check published migration bytes
+        run: bash scripts/check-published-migrations.sh
+
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       # The repository uses one attainable per-package bar: 60% for business
@@ -53,7 +63,7 @@ jobs:
         run: make test-cover-check
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage.out
           flags: unittests
@@ -64,16 +74,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
-
-      - name: Generate OpenAPI
-        run: make openapi-gen
 
       - name: Check OpenAPI is up to date
         run: make openapi-check
@@ -84,12 +91,12 @@ jobs:
     needs: [test, coverage, openapi]
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: Build all binaries
@@ -107,12 +114,12 @@ jobs:
     runs-on: ubuntu-latest
     needs: [build]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # Images are the release contract: release.yml pushes five targets for
+      # Images are the release contract: release.yml pushes component targets for
       # linux/amd64 and linux/arm64. This job builds — never pushes — every
       # target for both platforms, so a PR that breaks an image, the arm64
       # cross-compile included, is caught before tag day and not on it. The
@@ -120,7 +127,7 @@ jobs:
       # the dev loop (make docker-build). No QEMU is needed: the Dockerfile
       # pins build stages to the runner architecture and cross-compiles
       # through Go.
-      - name: Build all five image targets (amd64 + arm64, no push)
+      - name: Build all image targets (amd64 + arm64, no push)
         env:
           PLATFORMS: linux/amd64,linux/arm64
         run: |
@@ -135,6 +142,7 @@ jobs:
             name="${pair%%:*}"; target="${pair##*:}"
             echo "==> orbitjob-$name (target $target)"
             docker buildx build --platform "$PLATFORMS" --target "$target" \
+              --output type=cacheonly \
               --cache-from "type=gha,scope=docker-$name" \
               --cache-to "type=gha,mode=max,scope=docker-$name" \
               .
@@ -145,10 +153,11 @@ jobs:
     # the required check for a later dev-to-main pull request at the same SHA.
     name: ${{ github.event_name == 'pull_request' && 'CI / Gate' || 'CI / Post-merge' }}
     if: always()
-    needs: [docker]
+    needs: [docker, documentation]
     runs-on: ubuntu-latest
     steps:
       - name: Require successful CI
         env:
           RESULT: ${{ needs.docker.result }}
-        run: test "$RESULT" = success
+          DOCUMENTATION_RESULT: ${{ needs.documentation.result }}
+        run: test "$RESULT" = success && test "$DOCUMENTATION_RESULT" = success
