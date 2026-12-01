@@ -9,20 +9,23 @@ which checks are required for a merge.
 
 | Workflow | When it runs | What it checks |
 |---|---|---|
-| [CI](../.github/workflows/ci.yml) | Pushes and PRs to `main` or `dev` | Unit and race tests, 60% coverage per gated package, current OpenAPI, released migration bytes, installation tooling, Console and site checks, Linux binaries and component image builds for amd64 and arm64. Images are built without pushing. |
+| [CI](../.github/workflows/ci.yml) | Pushes and PRs to `main` or `dev` | Unit and race tests, 60% coverage per gated package, current OpenAPI, released migration bytes, installation tooling, site checks, Linux binaries and component image builds for amd64 and arm64. Images are built without pushing. |
 | [Integration](../.github/workflows/integration.yml) | Same branches, manual dispatch and release verification | PostgreSQL migrations, bootstrap, repositories, Admin HTTP, load-tool isolation and installed Console fixture credential retirement. |
 | [Lint](../.github/workflows/lint.yml) | Same branches and manual dispatch | golangci-lint. |
 | [Govulncheck](../.github/workflows/govulncheck.yml) | Same branches, manual dispatch and release verification | Reachable vulnerabilities on amd64 and arm64. |
 | [Dependency Review](../.github/workflows/dependency-review.yml) | PRs to `main` or `dev` | Dependency changes with a high-severity failure threshold. |
 | [Benchmark](../.github/workflows/benchmark.yml) | Pushes and PRs to `main` | Stores Go benchmark results on push. On a PR, posts a comparison when a baseline exists. |
 
-**CI / Gate** includes the component image build, [documentation verification](../.github/workflows/docs-verification.yml)
-and the [Console workflow](../.github/workflows/console.yml). The Console workflow installs
-locked dependencies, checks generated contracts and types, runs lint, unit and
-format checks, builds the frontend and runs Chromium tests with HTTP fixtures.
-For a push, **CI / Post-merge** and the other `*-post-merge` check names identify
-push runs. Check the PR run for the required PR contexts even when the same commit
-has a successful push run.
+**CI / Gate** includes the component image builds and [documentation verification](../.github/workflows/docs-verification.yml).
+The Admin API image build compiles and bundles the Console frontend. For a push,
+**CI / Post-merge** and the other `*-post-merge` check names identify push runs.
+Check the PR run for the required PR contexts even when the same commit has a
+successful push run.
+
+The [Console verification workflow](../.github/workflows/console.yml) runs only
+on manual dispatch. It installs locked dependencies, checks generated contracts
+and types, runs lint, unit and format checks, builds the frontend and runs
+Chromium tests with HTTP fixtures.
 
 The `main` branch rules require `CI / Gate`, `postgres-integration`,
 `golangci-lint`, `govulncheck` and `dependency-review`. Only jobs in
@@ -53,16 +56,22 @@ report the outcome of the Cloudflare build.
 ## Installation and image publication
 
 [Release verification](../.github/workflows/verification.yml) checks one exact
-commit. It runs the Go, Helm, PostgreSQL, vulnerability and Console checks, then
-installs OrbitJob in a disposable kind cluster and runs the complete installed
-Console suite. The runner rejects missing, skipped, failed or retried tests.
-It saves a sanitized receipt and tears down its fixtures and cluster. The
-installation test covers the current chart's lifecycle. Formal releases also
-require a separate upgrade from the published v0.2.1 chart and its five
-digest-pinned images. The gate checks the original migration ledger and a
-completed run, verifies a new execution after upgrade, then verifies retention
-of the execution namespace and its definition through uninstall. The gate does
-not qualify recovery while a workload is running.
+commit. Pre-release and formal release verification run Go, Helm, PostgreSQL,
+vulnerability and documentation checks. The **Installation lifecycle** job
+verifies fresh installation, repeated upgrade, rollback of a deliberately
+failed migration, and uninstall and reinstall in a disposable kind cluster.
+
+Formal releases also verify upgrade from the published v0.2.1 chart and its
+five digest-pinned images in a separate disposable cluster. The check confirms
+that the upgrade preserves the original migration ledger and a completed Run
+and that a new Run can execute afterward. It then confirms that uninstall
+preserves the execution namespace and its definition. Recovery while a
+workload is running requires separate verification.
+
+Use the [isolated installation procedure](local-deployment.md#isolated-installation-and-console-checks)
+to run the installed Console browser suite locally against the real API and
+Kubernetes. The local verifier rejects missing, skipped, failed or retried
+tests and writes a verification receipt.
 
 | Workflow | Trigger | Result after verification |
 |---|---|---|
@@ -135,7 +144,7 @@ documentation checks to preview a change.
 
 Find artifacts under **Actions → run → Artifacts**. The `binaries` artifact
 contains Linux/amd64 binaries and is retained for seven days. Load test
-artifacts are retained for 14 days, release installation packages and charts for 90 days, and
-installed Console verification receipts for 30 days. Console and documentation
-browser diagnostics are retained for seven days after a failure. The verified
-site artifact for a manual Pages deployment is retained for one day.
+artifacts are retained for 14 days, release installation packages and charts
+for 90 days, and published-release upgrade receipts for 30 days. Console and
+documentation browser diagnostics are retained for seven days after a failure.
+The verified site artifact for a manual Pages deployment is retained for one day.

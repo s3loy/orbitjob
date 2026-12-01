@@ -149,7 +149,9 @@ make hooks
 
 ## CI
 
-在[工作流指南](docs/ci.md)中查找失败作业、相应的本地命令和可下载产物。PR 的汇总检查包含 Console 测试，以及两种发布架构的镜像构建。发布验收还会在可丢弃的环境中执行安装并运行真实 Console 测试。
+在[工作流指南](docs/ci.md)中查找失败作业、相应的本地命令和可下载产物。PR 的汇总检查会构建两种发布架构的组件镜像，Admin API 镜像包含编译后的 Console 前端。独立的 Console verification 工作流仅在手动触发时运行，其中的 Chromium 测试使用 HTTP 夹具。
+
+预发布和正式发布均在可丢弃的 kind 集群中验证安装生命周期。正式发布还验证从已发布的 v0.2.1 版本升级的流程。按照[隔离安装流程](docs/local-deployment.md#isolated-installation-and-console-checks)在本地运行安装版 Console 浏览器测试。
 
 ## OpenAPI
 

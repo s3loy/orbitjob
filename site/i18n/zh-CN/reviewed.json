@@ -152,8 +152,8 @@
     },
     "contribute/overview": {
       "source": "CONTRIBUTING.md",
-      "englishSha256": "23deb91c7b93fa1092a0cc386259e089d401fa41ebc7f8f81f41f6a18b65a647",
-      "chineseSha256": "6f32ea1cb606ba1888d4ad75a1cd28f7328b8a4e894451ab156facb324959fc6"
+      "englishSha256": "0432bd282dfa2dd0c0e76c4caece99ec2adb45786302966b74ab6e801948f2fe",
+      "chineseSha256": "d641cb93650a26183f04b734fe93bebb9ad9979429e3c867057ba56b066711cd"
     },
     "contribute/local-development": {
       "source": "docs/local-deployment.md",
@@ -167,8 +167,8 @@
     },
     "contribute/ci": {
       "source": "docs/ci.md",
-      "englishSha256": "e357727724c9fbe11f22fa4f2562d5de1a188c768766d81ebb0dfc43e28ce7b3",
-      "chineseSha256": "a0ec777f9a9e0e460e13e094e4d210acb3d10f8e1c93c9995a513625eebf20c2"
+      "englishSha256": "fc527e09cc52bcafd7618112a7cd7b9a428c592c5b36066689e3e129b3666364",
+      "chineseSha256": "0608172a8b94e0af87bf9b2ece708057fc0973dd263e64d48eacd3548695d84d"
     },
     "contribute/documentation": {
       "source": "docs/project-site.md",

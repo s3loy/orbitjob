@@ -6,14 +6,16 @@
 
 | 工作流 | 触发条件 | 检查内容 |
 |---|---|---|
-| [CI](../.github/workflows/ci.yml) | 推送到 `main` 或 `dev`，或向这两个分支发起 PR | 单元测试、竞态测试、受检查软件包各自达到 60% 语句覆盖率、OpenAPI 同步、已发布迁移文件校验、安装工具测试、Console 与站点检查，以及 Linux 二进制和 amd64、arm64 组件镜像的构建。镜像构建完成后不会推送。 |
+| [CI](../.github/workflows/ci.yml) | 推送到 `main` 或 `dev`，或向这两个分支发起 PR | 单元测试、竞态测试、受检查软件包各自达到 60% 语句覆盖率、OpenAPI 同步、已发布迁移文件校验、安装工具测试、站点检查，以及 Linux 二进制和 amd64、arm64 组件镜像的构建。镜像构建完成后不会推送。 |
 | [Integration](../.github/workflows/integration.yml) | 同上两个分支、手动触发和发布验收 | PostgreSQL 迁移、初始化、数据库访问层、Admin HTTP、负载测试隔离，以及真实安装测试凭据的回收。 |
 | [Lint](../.github/workflows/lint.yml) | 同上两个分支和手动触发 | golangci-lint。 |
 | [Govulncheck](../.github/workflows/govulncheck.yml) | 同上两个分支、手动触发和发布验收 | amd64 和 arm64 上可达的漏洞。 |
 | [Dependency Review](../.github/workflows/dependency-review.yml) | 目标为 `main` 或 `dev` 的 PR | 检查依赖变更，达到高危阈值时失败。 |
 | [Benchmark](../.github/workflows/benchmark.yml) | 推送到 `main`，或以它为目标的 PR | 推送时保存 Go 基准结果。有基线时，在 PR 上发布对比结果。 |
 
-**CI / Gate** 包含组件镜像构建、[文档验证](../.github/workflows/docs-verification.yml)和 [Console 工作流](../.github/workflows/console.yml)。Console 工作流安装锁定的依赖，检查生成的契约和类型，执行 lint、单元测试和格式检查，构建前端，并使用 HTTP 夹具运行 Chromium 测试。对于 push，**CI / Post-merge** 和其他 `*-post-merge` 检查名称标识 push 运行。即使同一提交的 push 已成功，也需要核对 PR 运行中要求的 PR 检查。
+**CI / Gate** 包含组件镜像构建和[文档验证](../.github/workflows/docs-verification.yml)。Admin API 镜像的构建过程会编译 Console 前端，并将产物打包到镜像中。推送触发的检查使用 **CI / Post-merge** 和其他 `*-post-merge` 名称。即使同一提交的推送检查已通过，仍需核对 PR 运行中要求的检查。
+
+[Console verification 工作流](../.github/workflows/console.yml)仅在手动触发时运行。它安装锁定的依赖，检查生成的契约和类型，执行 lint、单元测试和格式检查，构建前端，并使用 HTTP 夹具运行 Chromium 测试。
 
 `main` 分支规则要求 `CI / Gate`、`postgres-integration`、`golangci-lint`、`govulncheck` 和 `dependency-review`。只有 `ci.yml` 中的 Job 计入其 Gate，其他工作流为独立检查。基准比较仍作为审查证据，不属于必需的合并检查。[标签配置](../.github/labeler.yml)中的路径规则仅分配客观的 `area/*` 标签。优先级、安全影响、发行说明收录条件及破坏性变更由维护人员分类。
 
@@ -27,7 +29,11 @@ Go 工作流从 [go.mod](../go.mod) 读取工具链版本。Govulncheck 如果�
 
 ## 安装验收与镜像发布
 
-[Release verification](../.github/workflows/verification.yml) 在同一提交上运行 Go、Helm、PostgreSQL、漏洞扫描和 Console 检查，再用可丢弃的 kind 集群安装 OrbitJob，并运行完整的真实安装 Console 测试。任何用例缺失、跳过、失败或重试都会使验收失败。工作流保留脱敏回执，并清理测试资源与集群。安装检查覆盖当前 Chart 的生命周期。正式发布还必须从已发布的 v0.2.1 Chart 和按摘要固定的五个镜像独立执行升级。流程核对原迁移台账和已完成的运行，验证升级后能执行新运行，并确认卸载保留执行命名空间和其中的定义。该流程未验收工作负载执行期间的恢复。
+[Release verification](../.github/workflows/verification.yml) 针对指定的提交执行验证。预发布和正式发布均执行 Go、Helm、PostgreSQL、漏洞扫描和文档检查。**Installation lifecycle** 作业在可丢弃的 kind 集群中验证全新安装、重复升级、预设迁移失败后的回滚，以及卸载和重新安装。
+
+正式发布另用可丢弃的集群，从已发布的 v0.2.1 Chart 和按摘要固定的五个镜像执行升级验证。该检查核对原迁移台账和已完成的 Run，验证升级后能执行新的 Run，并确认卸载后仍保留执行命名空间及其中的定义。工作负载执行期间的恢复需要单独验证。
+
+按照[隔离安装流程](local-deployment.md#isolated-installation-and-console-checks)，在本地使用实际 API 和 Kubernetes 集群运行安装版 Console 浏览器测试。任何用例缺失、跳过、失败或重试都会使本地验证失败。验证程序会写入验证回执。
 
 | 工作流 | 触发条件 | 验收通过后的产物 |
 |---|---|---|
@@ -75,4 +81,4 @@ gh workflow run docs.yml --ref main
 
 ## 工作流产物
 
-在 **Actions → run → Artifacts** 中查找产物。`binaries` 产物包含 Linux/amd64 二进制文件，保留七天。负载测试产物保留 14 天，发行安装包和 Chart 保留 90 天，已安装 Console 的验证回执保留 30 天。Console 和文档的浏览器诊断产物在失败后保留七天。手动 Pages 部署的已验证站点产物保留一天。
+在 **Actions → run → Artifacts** 中查找产物。`binaries` 产物包含 Linux/amd64 二进制文件，保留七天。负载测试产物保留 14 天，发布安装包和 Chart 保留 90 天，从已发布版本升级的验证回执保留 30 天。Console 和文档的浏览器诊断产物在检查失败后保留七天。手动 Pages 部署的已验证站点产物保留一天。

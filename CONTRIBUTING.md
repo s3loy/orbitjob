@@ -227,9 +227,15 @@ with a maintainer before attempting an exception.
 ## CI
 
 Use the [workflow guide](docs/ci.md) to find the failing job, a local equivalent
-or the artifacts for an Actions run. The pull request gate includes the Console
-checks and image builds for both release architectures. Releases also verify a
-disposable installation and run the installed Console suite.
+or the artifacts for an Actions run. The pull request gate builds component
+images for both release architectures. The Admin API image includes the
+compiled Console frontend. The dedicated Console verification workflow, which
+includes Chromium tests with HTTP fixtures, runs only on manual dispatch.
+
+Pre-release and formal release verification check the installation lifecycle in
+a disposable kind cluster. Formal release verification also tests upgrade from
+the published v0.2.1 release. Run the installed Console browser suite locally
+using the [isolated installation procedure](docs/local-deployment.md#isolated-installation-and-console-checks).
 
 ## OpenAPI
 
