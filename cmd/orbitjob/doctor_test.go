@@ -32,6 +32,12 @@ func doctorTestKube(workflowCRDs bool) *fakeKube {
 		f.commands["get crd workflowjobs.workloads.orbitjob.io"] = "NOTFOUND"
 		f.commands["get crd workflowruns.workloads.orbitjob.io"] = "NOTFOUND"
 	}
+	commands := map[string]string{"config current-context": "selected-context\n"}
+	for command, response := range f.commands {
+		commands[command] = response
+		commands["--context selected-context "+command] = response
+	}
+	f.commands = commands
 	return f
 }
 
@@ -110,7 +116,7 @@ func TestDoctorHappyPathWithoutEnvKey(t *testing.T) {
 	joined := out
 	for _, want := range []string{
 		"[OK] API key: resolved from cluster secret bootstrap-api-key",
-		"[OK] admin API: /api/v1/tenants 200 (1 tenants)",
+		"[OK] admin API: /api/v1/tenants (1 tenants)",
 		"[OK] leader lease orbitjob-operator-singleton: held by orbitjob-operator-7f4954869d-rrj4j",
 		"[OK] tenant namespaces: discovered team-a",
 		"[OK] RBAC team-a: can-i create jobruns.workloads.orbitjob.io",
@@ -168,7 +174,9 @@ func TestDoctorToleratesWarn(t *testing.T) {
 // nor env carries the key and the secret lookup fails.
 func TestDoctorSecretUnreadableFailsClearly(t *testing.T) {
 	t.Setenv("ORBITJOB_API_KEY", "")
-	withFakeKube(t, func() kubeRunner { return newFakeKube() }) // nothing scripted
+	kube := newFakeKube()
+	kube.commands["config current-context"] = "selected-context\n"
+	withFakeKube(t, func() kubeRunner { return kube })
 
 	out := captureStdout(t, func() {
 		err := doctorCommand(context.Background(), nil)
@@ -185,7 +193,7 @@ func TestDoctorSecretUnreadableFailsClearly(t *testing.T) {
 func TestDoctorReportsDeniedCanI(t *testing.T) {
 	t.Setenv("ORBITJOB_API_KEY", "otj_k")
 	f := doctorTestKube(false)
-	f.commands["auth can-i create jobruns.workloads.orbitjob.io -n team-a"] = "no\n"
+	f.commands["--context selected-context auth can-i create jobruns.workloads.orbitjob.io -n team-a"] = "no\n"
 	withFakeKube(t, func() kubeRunner { return f })
 
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -67,8 +67,8 @@
     },
     "reference/cli": {
       "source": "docs/cli.md",
-      "englishSha256": "2cee41bfd2c1d9fcb82293a04615508c5ad8b0e3175de7967edc42736a06ea95",
-      "chineseSha256": "b173be0e0530e5c61854cbd5dd19f553cc74f5682d4083b68b08a290c33ae293"
+      "englishSha256": "036775ddd8480ed3ed08a5145898a2d1e6ad47cdbfc00ec0b557841da36e8e17",
+      "chineseSha256": "6be49e08b45ec6e3ad87e9604b47769bdd4039ddbc325ab7942bb5db0b54e939"
     },
     "reference/database": {
       "source": "docs/database-setup.md",

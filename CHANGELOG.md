@@ -74,6 +74,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Keep CLI diagnostics on the selected Kubernetes context, reject malformed
+  tenant-list responses and normalize API base URLs consistently across commands.
 - Preserve immutable Kubernetes identities and execution evidence after an
   ambiguous create or cancellation. An unresolved Run retains its concurrency
   slot under `Forbid`. Persist Pod termination evidence before releasing the

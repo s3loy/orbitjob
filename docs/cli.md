@@ -49,9 +49,10 @@ Cluster diagnostics default to the current kubeconfig context, namespace
 the checks. Omit the flag to pin the current context at startup. Select the
 release with `--namespace` and `--release`, and the monitoring installation with
 `--monitoring-namespace`. `status` uses the Kubernetes identity from kubeconfig
-for its checks. `doctor` uses the current context and can read the installation
-bootstrap credential. Run it only with installation authority or provide the intended dedicated key
-explicitly.
+for its checks. `doctor` pins the current context at startup for all Kubernetes
+reads, including the bootstrap credential. If context selection fails, it stops
+before reading that credential or contacting the API. Run it only with
+installation authority or provide the intended dedicated key explicitly.
 
 The Operator Lease line in `doctor` checks the recorded renewal and expiry
 against the observation clock. For a shift handoff, use the
@@ -158,9 +159,9 @@ orbitjob jobs trigger -h
 
 Leaf `-h` prints flags and exits successfully without contacting the API.
 Top-level `orbitjob -h` and group-only `orbitjob jobs -h` are not supported help
-commands. ID commands accept the ID before or after their flags. List commands
-follow Go flag parsing, so place their flags before any unintended positional
-arguments.
+commands. ID commands accept the ID before or after their flags. For list
+commands, place flags before positional arguments; Go flag parsing stops at the
+first positional argument.
 
 ## Interpret installation diagnostics
 
@@ -186,8 +187,10 @@ valid current installation.
 `doctor` includes those checks and:
 
 - Reports the credential source, without printing the credential.
-- Requires `GET /api/v1/tenants` to return 200. A dedicated workload key can
-  fail this check if it lacks tenant-list permission while other tasks work.
+- Checks `GET /api/v1/tenants` for a successful tenant-list response. Invalid
+  JSON, a missing or malformed `items` collection, or a tenant without an ID
+  fails the check. An empty list is valid. A dedicated workload key can fail
+  this check if it lacks tenant-list permission while other tasks work.
 - Checks that `orbitjob-operator-singleton` has a holder, a renewal timestamp
   and a positive lease duration. Missing, expired or future-dated renewal
   evidence fails the check. A valid Lease does not establish execution progress.
@@ -209,8 +212,9 @@ not execute a workload, verify failure recovery or qualify an installation.
 | 4 | API 401 or 403 |
 
 API errors retain the server's error code/message. The client omits its
-Authorization header from error output. A connection-refused error includes a
-port-forward hint. Warnings alone do not fail `status` or `doctor`.
+Authorization header from error output. A connection failure directs you to
+check the selected URL, network, TLS configuration and any required port-forward.
+Warnings alone do not fail `status` or `doctor`.
 
 The CLI provides no watching, log tailing, shell completion, daemon or direct
 SQL. Workload writes are limited to trigger and cancel; account setup and

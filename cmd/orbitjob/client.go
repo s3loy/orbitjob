@@ -60,11 +60,10 @@ func (e *apiError) exitCode() int {
 	}
 }
 
-// connectionHint is the one actionable thing a developer needs when the CLI
-// cannot reach the API: the port-forward is down or never started.
+// Connection failures can involve a direct installation address or a local
+// port-forward; the hint must apply to the configured target.
 const connectionHint = "cannot reach the admin API at %s (%v)" +
-	" -- start the port-forward: kubectl -n orbitjob-system port-forward svc/orbitjob-admin-api 18080:8080" +
-	" and source <(make kind-env) for the key"
+	" -- check the API URL, network and TLS configuration, and any required port-forward"
 
 // do performs one API call and returns the raw body. Non-2xx responses become
 // apiError; transport failures become the connection-refused hint with exit 1.
