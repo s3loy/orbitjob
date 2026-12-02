@@ -1,6 +1,6 @@
 # 本地开发
 
-用 kind 运行仓库里的 OrbitJob 源码，测试 Console、API、Operator 和日志保留。安装命令会使用 `orbitjob-dev` 集群，并把当前 Kubernetes 上下文切换为 `kind-orbitjob-dev`。如果已经装过 OrbitJob，先检查集群中的数据和 Chart 版本。要保留数据，请按[升级准备](operations/upgrading.md)操作。
+在 kind 集群中运行本地 OrbitJob 源码，测试 Console、API、Operator 和日志保留。安装命令会使用 `orbitjob-dev` 集群，并把当前 Kubernetes 上下文切换为 `kind-orbitjob-dev`。已有 OrbitJob 安装时，先检查集群中的数据和 Chart 版本。要保留数据，请按[升级准备](operations/upgrading.md)操作。
 
 每台机器只使用一个长期保留的 `orbitjob-dev` 集群。不要为每项任务或每个工作树分别创建 kind 集群；请通过该集群内的命名空间和租户隔离工作。`make kind-clusters` 列出集群，`make kind-clean-stale` 报告陈旧的 `orbitjob-*` 集群（添加 `ARGS=--yes` 执行删除）。
 
@@ -21,7 +21,7 @@ git clone --branch dev https://github.com/s3loy/orbitjob.git
 cd orbitjob
 ```
 
-后续命令均在仓库根目录执行。启动 Docker。如果用脚本首次安装，可以直接进入下一节。手动安装前，先检查 Docker 资源。
+后续命令均在仓库根目录执行。启动 Docker。使用脚本首次安装时，继续下一节。手动安装前，先检查 Docker 资源。
 
 ```bash
 docker info
@@ -38,7 +38,7 @@ bash scripts/preflight-local.sh
 bash scripts/quickstart.sh
 ```
 
-脚本先运行本地预检，再将 `:dev` 镜像载入 `kind-orbitjob-dev` 对应的集群。看到 `[quickstart] [OK] quickstart complete` 后，直接前往[访问 API 和 Console](#access-the-api-and-console)。
+脚本先运行本地预检，再将 `:dev` 镜像载入 `kind-orbitjob-dev` 对应的集群。脚本显示 `[quickstart] [OK] quickstart complete` 后，继续[访问 API 和 Console](#access-the-api-and-console)。
 
 如果集群已有 Helm 发行、安装凭据或 PostgreSQL，脚本会在写入集群资源前停止。如果只准备了数据库，先检查数据库，再使用已有凭据继续下面的手动安装流程。如果安装失败，保留 Hook、数据库和归档，按[安装恢复](setup/installation.md#if-installation-fails)流程处理。已有安装可以按[升级](operations/upgrading.md)流程更新。
 
@@ -104,12 +104,14 @@ kubectl --context kind-orbitjob-dev -n orbitjob-system port-forward svc/orbitjob
 如需独立检查 API，请在源码根目录使用原终端，加载引导集成密钥并查询 API：
 
 ```bash
-source <(make kind-env)
-curl --fail-with-body -H "Authorization: Bearer $ORBITJOB_API_KEY" \
-  http://localhost:18080/api/v1/tenants
+ORBITJOB_ENV=$(make --no-print-directory kind-env) &&
+  eval "$ORBITJOB_ENV" &&
+  unset ORBITJOB_ENV &&
+  curl --fail-with-body -H "Authorization: Bearer $ORBITJOB_API_KEY" \
+    http://localhost:18080/api/v1/tenants
 ```
 
-租户列表应包含处于启用状态、ID 为 `00000000000000000000000001` 的 Default 工作区。未提供身份凭据的请求返回 401。请妥善保存密钥，并为日常脚本签发权限更小的密钥。`kind-env` 从 Secret `bootstrap-api-key` 的 `api-key` 字段读取密钥。Console 需要另行登录。
+租户列表应包含处于启用状态、ID 为 `00000000000000000000000001` 的 Default 工作区。未提供身份凭据的请求返回 401。请妥善保存密钥，并为日常脚本签发权限更小的密钥。`kind-env` 要求当前上下文与 `kind-orbitjob-dev` 完全一致，并从 Secret `bootstrap-api-key` 的 `api-key` 字段读取密钥。Secret 无法读取、字段为空或编码无效时，该命令退出且不导出凭据，后续命令链也随之停止。Console 需要另行登录。
 
 按[运行第一个作业](tutorials/first-job.md#create-a-job-as-an-author)保存定义，等待修订版本生效，再触发执行并查看输出。`/healthz` 用于确认 Admin 进程能否响应。实际运行作业还可一并检查数据库、Operator 和执行流程。
 
@@ -234,90 +236,3 @@ kubectl --context kind-orbitjob-dev logs -n orbitjob-system deployment/orbitjob-
 kind 节点的存储中包含数据库、日志归档和采集器数据。删除需要保留数据的环境前，请先等待执行证据收集完毕，再创建并验证[协调备份](operations/backup-and-recovery.md)。对于无需再保留证据的临时环境，运行 `make kind-down` 后须输入 `delete-kind` 才会删除 `orbitjob-dev`。清理测试任务时请保留共享的 `default` 命名空间。若执行证据未能收集完毕，请排查原因，勿通过删除 PVC 或移除证据 finalizer 强行清理。
 
 使用 `make kind-clean-stale` 列出陈旧的按任务创建的 `orbitjob-*` 集群；默认仅模拟执行，传入 `ARGS=--yes` 才执行删除。
-
-## 离线使用收到的预览包
-
-### 离线准备收到的 kind 预览包
-
-本地预览包 `20261127-sc2c342190dd7-kind-install1` 包含 OrbitJob 和 Fluent Bit 镜像及数据库配置工具的二进制文件。断网前，请准备 Docker、kind、Helm 4、Bash、OpenSSL、Python 3 和与 Kubernetes v1.37 匹配的 kubectl。在 kind 将使用的 Docker 引擎上准备固定版本的 kind 节点镜像及 PostgreSQL 17.12 镜像。两者都必须能够通过原始完整引用在本地解析，并匹配所选平台。如果从其他机器转移镜像或通过镜像站获取，请在接收端引擎上重新验证引用。
-
-从预览包交付物中取得 `prepare-kind-db-cache-first.sh` 及其独立的 `.sha256` 文件。按照随包 README 验证原始归档文件和其中内容，然后将这两个配套文件放在解包目录的 README 旁。将校验和配套文件与交付记录核对，再在 Bash 中运行以下只读检查。amd64 节点使用 `linux/amd64`。
-
-```bash
-(
-  set -e
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -c prepare-kind-db-cache-first.sh.sha256
-  else
-    shasum -a 256 -c prepare-kind-db-cache-first.sh.sha256
-  fi
-  bash prepare-kind-db-cache-first.sh --check-images linux/arm64
-)
-```
-
-如果任一准确的镜像引用缺失，请先取得该镜像再创建集群。两项检查均通过后，按照随包 README 使用固定版本的节点镜像和私有 kubeconfig 创建新的 kind 集群。在相同目录和终端中运行随包提供的 OrbitJob 及 Fluent Bit 镜像加载工具，再使用配套脚本执行数据库准备步骤。
-
-```bash
-bash load-kind-images.sh "${KIND_CLUSTER_NAME:?Create the kind cluster from the bundle README first}" &&
-  ORBITJOB_OFFLINE=1 bash prepare-kind-db-cache-first.sh "$KIND_CLUSTER_NAME" \
-    orbitjob-system orbitjob-preview-db
-```
-
-配套脚本按实际检测到的 kind 节点平台选择 PostgreSQL 镜像。在设置 `ORBITJOB_OFFLINE=1` 时，如果镜像缺失或不匹配，它会在加载 PostgreSQL 镜像或创建 Kubernetes 资源前停止。辅助脚本成功完成后，继续按照随包 README 操作。
-
-### 选择并验证预览包镜像归档
-
-选择与[管理工作站](setup/installation.md#use-a-packaged-release)操作系统和 CPU 匹配的配置工具。再从所选 kind 上下文查询[执行节点平台](setup/installation.md#verify-image-access)。预览包分别为 `linux/arm64` 和 `linux/amd64` 提供 OrbitJob 及 Fluent Bit 镜像归档，两种镜像的归档均须匹配节点平台。预览包加载器要求节点采用同一架构。如果节点架构混合，请使用发布的镜像索引，并验证所有必需的节点平台均已覆盖。
-
-收到的 Fluent Bit 归档保留上游镜像索引，并包含所选平台的镜像内容。检查归档内容前，先验证随包校验和。将 `COLLECTOR_ARCHIVE` 设置为 `BUNDLE.json` 中记录的目标平台归档路径，将 `TARGET_PLATFORM` 设置为节点对应的 `linux/arm64` 或 `linux/amd64`。加载镜像前，请在解包目录执行此项检查。
-
-```bash
-python3 - "${COLLECTOR_ARCHIVE:?Set the received collector archive path}" \
-  "${TARGET_PLATFORM:?Select the Linux node platform}" <<'PY'
-import hashlib
-import json
-import re
-import sys
-import tarfile
-
-path, target = sys.argv[1:]
-if target not in {"linux/arm64", "linux/amd64"}:
-    sys.exit("Select a platform provided by this preview.")
-
-with tarfile.open(path, mode="r:*") as archive:
-    def blob(descriptor, kind):
-        digest = descriptor["digest"]
-        if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
-            sys.exit(f"{kind} has an invalid digest.")
-        try:
-            member = archive.getmember("blobs/" + digest.replace(":", "/", 1))
-        except KeyError:
-            sys.exit(f"{target}: missing {kind} blob {digest}.")
-        if not member.isfile():
-            sys.exit(f"{target}: {kind} blob must be a regular file.")
-        with archive.extractfile(member) as stream:
-            payload = stream.read()
-        observed = "sha256:" + hashlib.sha256(payload).hexdigest()
-        if len(payload) != descriptor["size"] or observed != digest:
-            sys.exit(f"{target}: {kind} blob does not match its descriptor.")
-        return payload
-
-    with archive.extractfile("index.json") as stream:
-        layout = json.load(stream)
-    index = json.loads(blob(layout["manifests"][0], "upstream index"))
-    matches = [entry for entry in index["manifests"]
-               if "/".join(entry.get("platform", {}).get(part, "")
-                           for part in ("os", "architecture")) == target]
-    if len(matches) != 1:
-        sys.exit(f"{target}: no unique image manifest in this index.")
-    manifest = json.loads(blob(matches[0], "platform manifest"))
-    config = json.loads(blob(manifest["config"], "image configuration"))
-    if "/".join((config["os"], config["architecture"])) != target:
-        sys.exit(f"{target}: image configuration declares a different platform.")
-    for layer in manifest["layers"]:
-        blob(layer, "image layer")
-    print(f"{target}: collector manifest, configuration and all layer blobs verified.")
-PY
-```
-
-此项检查确认所选归档包含必需的镜像字节内容。加载两个匹配的归档之前，请确认实际目标节点。

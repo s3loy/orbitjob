@@ -78,7 +78,8 @@ export function rewriteLinks(text, source, routes, base, sourceRef = 'dev') {
       const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), file));
       if (routes.has(resolved)) return `${label}(${routes.get(resolved)}${suffix})`;
       if (resolved === 'api/openapi.yaml') return `${label}(${base}/openapi.json)`;
-      return `${label}(https://github.com/s3loy/orbitjob/blob/${sourceRef}/${resolved}${suffix})`;
+      const kind = file.endsWith('/') ? 'tree' : 'blob';
+      return `${label}(https://github.com/s3loy/orbitjob/${kind}/${sourceRef}/${resolved}${suffix})`;
     }));
     prose.length = 0;
   };

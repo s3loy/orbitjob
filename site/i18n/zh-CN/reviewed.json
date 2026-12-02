@@ -152,13 +152,13 @@
     },
     "contribute/overview": {
       "source": "CONTRIBUTING.md",
-      "englishSha256": "c5749ef6d1958a7ff8b72d26010cfae5625207dffd6507305706555e402f25f0",
-      "chineseSha256": "6e652499c1acc833884adbbbe019b5420207c576211ca34792ecc9c4469e7fb5"
+      "englishSha256": "a6ed69177eb35773b42da40ecca26eb2a1d722acb8025fc6a2e249d7edb82357",
+      "chineseSha256": "2709a3dd6336b28e8b5f5df538b701dffb1fe48553325b4821393e11772ad462"
     },
     "contribute/local-development": {
       "source": "docs/local-deployment.md",
-      "englishSha256": "830fcc1c2804636769309e560243e6f13900690fe854a31984a315b75c410b4b",
-      "chineseSha256": "b6d32a009d5dc5c90abf845591d6d4d4cae6fd1e2a1af9bb15e1ff5b6b950dc0"
+      "englishSha256": "2cef983ca87e0294dbdb3c9c71fe6a3e7171cd25e8aaf8cc187e46734fdb9c45",
+      "chineseSha256": "48f86d9b71bb4961e62d4ceba27fdcac0270630d89400601643572e9c7e27ddb"
     },
     "contribute/load-testing": {
       "source": "docs/loadtest-guide.md",

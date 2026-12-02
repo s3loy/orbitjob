@@ -1933,7 +1933,7 @@ The preview contained seven OrbitJob image configurations for each of
 `linux/arm64` and `linux/amd64`. Each Fluent Bit OCI archive carried the
 same upstream index, which described both platforms. Each archive
 contained only its selected child manifest. The documented
-[archive check](local-deployment.md#select-and-validate-the-preview-image-archives)
+archive check
 followed the matching descriptor and verified the manifest, configuration
 and layer digests in both archives. An amd64 check against the arm64
 archive failed at the missing child manifest. The public registry served
@@ -3788,7 +3788,7 @@ resolved both exact base-image references for `linux/arm64`. Despite those
 cache hits, the original PostgreSQL helper requested a registry pull. The
 test intercepted the request before network access.
 
-The separate [cache-first companion](local-deployment.md#prepare-a-received-kind-preview-offline)
+The separate cache-first companion
 passed its checksum and resolved both images from the same Docker engine.
 With isolated kind and kubectl discovery, the companion used the real cached
 PostgreSQL image and reached the local image-load step without requesting a

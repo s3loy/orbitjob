@@ -24,6 +24,8 @@ test('published repository source references identify the exact build commit', (
   assert.throws(() => documentationSourceRef({ CF_PAGES_COMMIT_SHA: 'main' }), /full commit SHA/);
   assert.equal(rewriteLinks('[Chart](charts/orbitjob/Chart.yaml)', 'README.md', new Map(), '', actions),
     `[Chart](https://github.com/s3loy/orbitjob/blob/${actions}/charts/orbitjob/Chart.yaml)`);
+  assert.equal(rewriteLinks('[Code](internal/core/)', 'CONTRIBUTING.md', new Map(), '', actions),
+    `[Code](https://github.com/s3loy/orbitjob/tree/${actions}/internal/core/)`);
 });
 
 test('link rewriting preserves inline literals and CommonMark fences', () => {

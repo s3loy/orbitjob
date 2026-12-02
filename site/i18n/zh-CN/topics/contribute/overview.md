@@ -17,6 +17,31 @@ cd orbitjob
 go mod download
 ```
 
+### 运行首次检查
+
+在仓库根目录运行一个领域包的测试，不需要数据库、集群或容器运行时：
+
+```bash
+go test -count=1 ./internal/core/domain/coordination
+```
+
+命令退出状态为零，且 `orbitjob/internal/core/domain/coordination` 返回 `ok`，表示该包的检查通过。测试覆盖触发标识的确定性，以及来源、修订版本和时间的区分。这不代表安装验收通过。准备提交变更时，继续执行[测试](#testing)中适用于该变更的检查。
+
+## 源码结构
+
+修改前，可通过以下入口定位实现。
+
+| 路径 | 内容 |
+| --- | --- |
+| [`cmd/`](cmd/) | 可执行程序入口和依赖组装。 |
+| [`internal/admin/`](internal/admin/) | HTTP 适配、管理用例，以及管理和查询持久化。 |
+| [`internal/core/`](internal/core/) | 领域规则、执行用例和核心持久化。 |
+| [`internal/operator/`](internal/operator/) | Kubernetes 协调、触发调度和 Workflow 推进。 |
+| [`internal/admission/`](internal/admission/)、[`internal/logarchive/`](internal/logarchive/) | 定义准入和执行日志保留。 |
+| [`internal/platform/`](internal/platform/)、[`internal/domain/`](internal/domain/) | 基础设施辅助代码及共享资源、错误类型。 |
+| [`web/`](web/)、[`site/`](site/) | 安装版 Console 和文档站。 |
+| [`db/migrations/`](db/migrations/)、[`charts/orbitjob/`](charts/orbitjob/)、[`deploy/`](deploy/) | 数据库迁移、Helm 分发和环境配置。 |
+
 ## 分支约定
 
 `dev` 是共享开发分支，也是贡献的目标分支。外部贡献者可另建分支，名称用简短的小写单词，以连字符分隔。维护者在审查及相关检查通过后将 `dev` 的变更合入 `main`。发布镜像还要单独验收。

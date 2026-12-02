@@ -27,6 +27,36 @@ cd orbitjob
 go mod download
 ```
 
+### Run an initial check
+
+From the repository root, run one domain package without a database, cluster or
+container runtime:
+
+```bash
+go test -count=1 ./internal/core/domain/coordination
+```
+
+An exit status of zero and an `ok` result for
+`orbitjob/internal/core/domain/coordination` confirm this package check passed.
+Its tests cover deterministic occurrence keys and their source, revision and
+time identities. This does not verify an installation. Use the checks under
+[Testing](#testing) for the change you plan to submit.
+
+## Source layout
+
+Use these entry points to locate the implementation before changing it.
+
+| Path | Contents |
+| --- | --- |
+| [`cmd/`](cmd/) | Executable entry points and dependency wiring. |
+| [`internal/admin/`](internal/admin/) | HTTP adapters, management use cases and management/query persistence. |
+| [`internal/core/`](internal/core/) | Domain rules, execution use cases and core persistence. |
+| [`internal/operator/`](internal/operator/) | Kubernetes reconciliation, occurrence scheduling and Workflow progression. |
+| [`internal/admission/`](internal/admission/), [`internal/logarchive/`](internal/logarchive/) | Definition admission and retained execution logs. |
+| [`internal/platform/`](internal/platform/), [`internal/domain/`](internal/domain/) | Infrastructure helpers and shared resource/error types. |
+| [`web/`](web/), [`site/`](site/) | Installed Console and documentation site. |
+| [`db/migrations/`](db/migrations/), [`charts/orbitjob/`](charts/orbitjob/), [`deploy/`](deploy/) | Database migrations, Helm distribution and environment configuration. |
+
 ## Branch strategy
 
 Use `dev` as the shared development branch and the target for contributions.

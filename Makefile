@@ -13,15 +13,15 @@ DEV_DSN      ?= postgres://postgres:postgres@localhost:5432/orbitjob?sslmode=dis
 DATABASE_URL ?= postgres://postgres:postgres@localhost:5432/orbitjob?sslmode=disable
 
 # ---- Local commit hooks ----
-# One-time setup after cloning: `pip3 install pre-commit` (the framework stays
-# the standard Python tool, not a Go dependency), then wire the git hooks.
+# Install pre-commit and ggshield using CONTRIBUTING.md, "Local hooks", then
+# authenticate ggshield and install the Git hooks.
 # `pre-commit install` also installs the commit-msg hook, via
 # default_install_hook_types in .pre-commit-config.yaml. Bypassing with
 # `git commit --no-verify` is for documented emergencies only (CONTRIBUTING.md).
 hooks:
 	@if ! command -v pre-commit >/dev/null 2>&1; then \
-		echo "pre-commit is not installed. One-time setup:"; \
-		echo "  pip3 install pre-commit"; \
+		echo "pre-commit is not installed. See CONTRIBUTING.md, Local hooks." >&2; \
+		echo "Use your package manager, pipx or a Python virtual environment." >&2; \
 		exit 1; \
 	fi
 	pre-commit install
@@ -260,19 +260,24 @@ kind-down:
 	kind delete cluster --name $(KIND_CLUSTER)
 
 kind-env:
-	@if ! kubectl config current-context 2>/dev/null | grep -q "kind-$(KIND_CLUSTER)"; then \
-		echo "Error: Not connected to kind-$(KIND_CLUSTER) cluster"; \
-		echo "Run: kubectl config use-context kind-$(KIND_CLUSTER)"; \
+	@context="kind-$(KIND_CLUSTER)"; \
+	if ! current_context=$$(kubectl config current-context 2>/dev/null) || [ "$$current_context" != "$$context" ]; then \
+		printf 'Error: Not connected to %s cluster\n' "$$context" >&2; \
+		printf 'Run: kubectl config use-context %s\n' "$$context" >&2; \
 		exit 1; \
-	fi
-	@echo "# OrbitJob environment variables for kind cluster"
-	@echo "# Source this file: source <(make kind-env)"
-	@echo ""
-	@echo "export ORBITJOB_API_KEY=\"$$(kubectl -n orbitjob-system get secret bootstrap-api-key -o jsonpath='{.data.api-key}' 2>/dev/null | base64 -d || echo 'SECRET_NOT_FOUND')\""
-	@echo "export ORBITJOB_API=\"http://localhost:18080\""
-	@echo ""
-	@echo "# Verify connection:"
-	@echo "# curl -H \"Authorization: Bearer \$$ORBITJOB_API_KEY\" \$$ORBITJOB_API/api/v1/tenants"
+	fi; \
+	if ! encoded_key=$$(kubectl --context "$$context" -n orbitjob-system get secret bootstrap-api-key -o jsonpath='{.data.api-key}'); then \
+		echo "Error: Cannot read bootstrap-api-key in orbitjob-system." >&2; \
+		exit 1; \
+	fi; \
+	if ! api_key=$$(printf '%s' "$$encoded_key" | base64 -d) || [ -z "$$api_key" ]; then \
+		echo "Error: bootstrap-api-key must contain a nonempty base64-encoded api-key field." >&2; \
+		exit 1; \
+	fi; \
+	escaped_key=$$(printf '%s' "$$api_key" | sed "s/'/'\\\\''/g") || exit 1; \
+	printf '# OrbitJob environment variables for %s\n' "$$context"; \
+	printf "export ORBITJOB_API_KEY='%s'\n" "$$escaped_key"; \
+	printf "export ORBITJOB_API='http://localhost:18080'\n"
 
 # ---- Database Migrations ----
 migrate-up:

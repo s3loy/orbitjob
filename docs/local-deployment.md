@@ -1,7 +1,7 @@
 # Local development
 
-Use a kind cluster to test the Console, API, Operator and retained logs from
-your checkout. The setup commands use `orbitjob-dev` and select
+Run OrbitJob from your checkout in a kind cluster to test the Console, API,
+Operator and retained logs. The setup commands use `orbitjob-dev` and select
 `kind-orbitjob-dev` as your active Kubernetes context. With an existing
 installation, check its data and chart version before changing it. Follow
 [upgrade preparation](operations/upgrading.md) when preserving that data.
@@ -163,16 +163,20 @@ To separately check the API, use the original terminal in the repository root.
 Load the bootstrap integration key and query the API:
 
 ```bash
-source <(make kind-env)
-curl --fail-with-body -H "Authorization: Bearer $ORBITJOB_API_KEY" \
-  http://localhost:18080/api/v1/tenants
+ORBITJOB_ENV=$(make --no-print-directory kind-env) &&
+  eval "$ORBITJOB_ENV" &&
+  unset ORBITJOB_ENV &&
+  curl --fail-with-body -H "Authorization: Bearer $ORBITJOB_API_KEY" \
+    http://localhost:18080/api/v1/tenants
 ```
 
 The tenant list includes the active Default workspace with ID
 `00000000000000000000000001`. A request without authentication returns 401.
 Keep the key private and issue narrower keys for ordinary scripts.
-`kind-env` reads Secret `bootstrap-api-key`, field `api-key`; it does not sign
-in to the Console.
+`kind-env` requires the exact `kind-orbitjob-dev` context and reads Secret
+`bootstrap-api-key`, field `api-key`. It exits without exporting credentials
+if the Secret cannot be read or the field is empty or invalid. The command
+chain stops on that failure. Console sign-in is separate.
 
 Follow [Run your first job](tutorials/first-job.md#create-a-job-as-an-author)
 to save a definition, wait for its revision, trigger it and read the output.
@@ -361,121 +365,3 @@ to bypass a failed drain.
 
 Use `make kind-clean-stale` to list stale per-task `orbitjob-*` clusters; it is
 dry-run unless you pass `ARGS=--yes`.
-
-## Work offline with a received preview
-
-### Prepare a received kind preview offline
-
-The local `20261127-sc2c342190dd7-kind-install1` preview includes the OrbitJob
-and Fluent Bit images and database configuration binaries. Obtain Docker,
-kind, Helm 4, Bash, OpenSSL, Python 3 and a kubectl matching Kubernetes v1.37
-before disconnecting. Prepare the pinned kind node and PostgreSQL 17.12
-images on the Docker engine that kind will use. Both images must resolve
-locally by the original full reference and match the selected platform.
-If you transfer the images or obtain them through a mirror, verify the
-references again on the receiving engine.
-
-Obtain `prepare-kind-db-cache-first.sh` and its separate `.sha256` file from
-the preview delivery. Verify the original archive and its contents using
-the bundled README, then place both companion files next to that README in
-the unpacked directory. Compare the checksum sidecar with the delivery record
-and run this read-only check in Bash. Use `linux/amd64` for an amd64 node.
-
-```bash
-(
-  set -e
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -c prepare-kind-db-cache-first.sh.sha256
-  else
-    shasum -a 256 -c prepare-kind-db-cache-first.sh.sha256
-  fi
-  bash prepare-kind-db-cache-first.sh --check-images linux/arm64
-)
-```
-
-If either exact image is missing, obtain it before creating the cluster.
-After both checks pass, follow the bundle README to create the new kind
-cluster using that pinned node image and a private kubeconfig. From the same
-directory and shell, run the packaged OrbitJob and Fluent Bit image loader.
-Then use the companion for the database preparation step.
-
-```bash
-bash load-kind-images.sh "${KIND_CLUSTER_NAME:?Create the kind cluster from the bundle README first}" &&
-  ORBITJOB_OFFLINE=1 bash prepare-kind-db-cache-first.sh "$KIND_CLUSTER_NAME" \
-    orbitjob-system orbitjob-preview-db
-```
-
-The companion selects PostgreSQL using the detected kind node platform.
-With `ORBITJOB_OFFLINE=1`, it stops on a missing or mismatched image before
-loading PostgreSQL or creating Kubernetes resources. Continue with the
-bundle README after the helper succeeds.
-
-### Select and validate the preview image archives
-
-Select the configuration utility for the operating system and CPU of the
-[administration workstation](setup/installation.md#use-a-packaged-release).
-Then read the [execution node platforms](setup/installation.md#verify-image-access)
-from the selected kind context. The preview provides separate OrbitJob
-and Fluent Bit archives for `linux/arm64` and `linux/amd64`. Match both
-archives to the node platform. The preview loader requires one node
-architecture. For mixed node architectures, use the release image indexes
-and verify coverage for every required node platform.
-
-A received Fluent Bit archive preserves the upstream index and carries the
-payload for its selected platform. To check what it contains, first verify
-the bundle checksums. Set `COLLECTOR_ARCHIVE` to the path recorded for the
-target platform in `BUNDLE.json` and `TARGET_PLATFORM` to the node's
-`linux/arm64` or `linux/amd64`. Run this check from the unpacked preview
-directory before loading images.
-
-```bash
-python3 - "${COLLECTOR_ARCHIVE:?Set the received collector archive path}" \
-  "${TARGET_PLATFORM:?Select the Linux node platform}" <<'PY'
-import hashlib
-import json
-import re
-import sys
-import tarfile
-
-path, target = sys.argv[1:]
-if target not in {"linux/arm64", "linux/amd64"}:
-    sys.exit("Select a platform provided by this preview.")
-
-with tarfile.open(path, mode="r:*") as archive:
-    def blob(descriptor, kind):
-        digest = descriptor["digest"]
-        if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
-            sys.exit(f"{kind} has an invalid digest.")
-        try:
-            member = archive.getmember("blobs/" + digest.replace(":", "/", 1))
-        except KeyError:
-            sys.exit(f"{target}: missing {kind} blob {digest}.")
-        if not member.isfile():
-            sys.exit(f"{target}: {kind} blob must be a regular file.")
-        with archive.extractfile(member) as stream:
-            payload = stream.read()
-        observed = "sha256:" + hashlib.sha256(payload).hexdigest()
-        if len(payload) != descriptor["size"] or observed != digest:
-            sys.exit(f"{target}: {kind} blob does not match its descriptor.")
-        return payload
-
-    with archive.extractfile("index.json") as stream:
-        layout = json.load(stream)
-    index = json.loads(blob(layout["manifests"][0], "upstream index"))
-    matches = [entry for entry in index["manifests"]
-               if "/".join(entry.get("platform", {}).get(part, "")
-                           for part in ("os", "architecture")) == target]
-    if len(matches) != 1:
-        sys.exit(f"{target}: no unique image manifest in this index.")
-    manifest = json.loads(blob(matches[0], "platform manifest"))
-    config = json.loads(blob(manifest["config"], "image configuration"))
-    if "/".join((config["os"], config["architecture"])) != target:
-        sys.exit(f"{target}: image configuration declares a different platform.")
-    for layer in manifest["layers"]:
-        blob(layer, "image layer")
-    print(f"{target}: collector manifest, configuration and all layer blobs verified.")
-PY
-```
-
-This check confirms the selected archive contains the required image bytes.
-Confirm the actual target nodes before loading the two matching archives.
