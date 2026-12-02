@@ -75,8 +75,12 @@ func applyAdminOperationMetadata(route routeDefinition, op *Operation, registry 
 			parameter.Schema.Description = "Repeat resource once per action, in the same order, using an orbitjob:<tenant>:<group>:<type>/<id> ARN. Ordinary targets must match the selected tenant; supported explicit management collection probes may target their own collection."
 		case "tail_lines":
 			parameter.Schema.Description = "Number of lines to request from the end of the task container log (1 to 500). Omit this parameter or pass zero to use 200."
+			zero := 0.0
+			parameter.Schema.Minimum = &zero
 		case "limit_bytes":
 			parameter.Schema.Description = "Maximum size of the UTF-8 snapshot in bytes (1 to 65536). Omit this parameter or pass zero to use 32768. Check truncated to see whether output was cut short."
+			zero := 0.0
+			parameter.Schema.Minimum = &zero
 		case "wait_seconds":
 			parameter.Schema.Description = "Omit this parameter or pass zero to return immediately. A value from 1 to 60 waits up to that many seconds for a terminal JobRun phase. The workload can continue after the wait expires."
 		case "expected_version":
@@ -130,36 +134,18 @@ func operationSelectsTenant(route routeDefinition) bool {
 	return !strings.HasPrefix(route.path, "/tenants/:id/")
 }
 
+// Examples demonstrate technical behavior without selecting existing endpoint,
+// resource or version inputs on behalf of the reader.
 func operationRequestExample(id string) any {
 	switch id {
-	case "createCheck":
-		return map[string]any{"name": "Payments API health", "check_type": "http_health", "check_config": map[string]any{"url": "https://payments.example.com/health", "method": "GET", "expected_status": 200}, "schedule_type": "interval", "interval_sec": 60}
-	case "createSLI":
-		return map[string]any{"name": "Payments API readiness", "sli_type": "availability", "source_type": "job_run", "source_config": map[string]any{"source_uid": "check-1"}, "aggregation": "ratio", "good_event_criteria": map[string]any{"status": "success"}}
-	case "createSLO":
-		return map[string]any{"name": "Payments API availability", "sli_id": 1, "target": 0.99, "window_type": "rolling", "window_duration": "24h"}
 	case "createPolicy", "createTenantPolicy":
-		return map[string]any{"name": "Read job definitions", "document": map[string]any{"version": "2026-01-01", "statement": []any{map[string]any{"effect": "Allow", "action": []string{"job:List", "job:Get"}, "resource": []string{"orbitjob:self:*:job/*"}}}}}
-	case "createTenant":
-		return map[string]any{"name": "Commerce Operations", "slug": "commerce-ops"}
-	case "createResourceGroup", "createTenantResourceGroup":
-		return map[string]any{"name": "Reporting", "slug": "reporting"}
-	case "createAPIKey":
-		return map[string]any{"name": "Job reader", "policies": []string{"REPLACE_WITH_POLICY_ID"}}
-	case "renameAPIKey":
-		return map[string]any{"name": "Production operator"}
-	case "pauseCheck", "resumeCheck", "deleteCheck", "deleteSLI", "pauseSLO", "resumeSLO", "deleteSLO":
-		return map[string]any{"version": 1}
+		return map[string]any{"name": "Read job definitions", "document": map[string]any{"statement": []any{map[string]any{"effect": "Allow", "action": []string{"job:List", "job:Get"}, "resource": []string{"orbitjob:self:*:job/*"}}}}}
 	case "previewWorkflowSchedule":
-		return map[string]any{"schedule": "0 9 * * 1-5", "time_zone": "Asia/Shanghai", "count": 5}
+		return map[string]any{"schedule": "0 9 * * 1-5", "time_zone": "UTC", "count": 5}
 	case "createFunction":
 		return map[string]any{"name": "disk-usage-snapshot", "image": "busybox:1.37.0", "command": []string{"df"}, "args": []string{"-P", "/"}}
-	case "updateFunction":
-		return map[string]any{"name": "disk-usage-snapshot", "image": "busybox:1.37.0", "command": []string{"df"}, "args": []string{"-P", "/"}, "status": "paused", "expected_version": 1}
 	case "applyjobDefinition":
-		return map[string]any{"request_id": "11111111-1111-4111-8111-111111111111", "dry_run": true, "spec_json": `{"executionPolicyVersion":1,"schedule":"0 2 * * *","jobTemplate":{"image":"busybox:1.37.0","command":["df"],"args":["-P","/"]}}`}
-	case "applyworkflowDefinition":
-		return map[string]any{"request_id": "11111111-1111-4111-8111-111111111111", "dry_run": true, "spec_json": `{"executionPolicyVersion":1,"tasks":[{"name":"extract","jobRef":{"name":"billing-extract"}},{"name":"publish","jobRef":{"name":"billing-publish"},"dependsOn":["extract"]}]}`}
+		return map[string]any{"request_id": "11111111-1111-4111-8111-111111111111", "dry_run": true, "spec_json": `{"executionPolicyVersion":1,"jobTemplate":{"image":"busybox:1.37.0","command":["df"],"args":["-P","/"]}}`}
 	}
 	return nil
 }

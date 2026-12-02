@@ -57,7 +57,7 @@ const labels = [
   ['This operation has no request body.', '此接口不接收请求体。'],
   ['No response body is declared.', '此响应没有声明响应体。'], ['Response headers', '响应头'],
   ['Headers on all documented responses', '各响应共有的响应头'], ['Example response', '响应示例'],
-  ['Example body (replace sample resource IDs with your own):', '请求体示例（请将示例资源 ID 替换为实际值）：'],
+  ['Illustrative request body. Review the input requirements above before preparing your request:', '请求体示意。准备实际请求前，请先核对上方的输入要求：'],
   ['Examples:', '示例：'], ['This schema describes request or response data.', '此 Schema 描述请求或响应中的数据。'],
   ['Required fields must be present in the containing object. An optional object can contain required fields that apply only when that object is supplied.', '必填表示该字段在所属对象中必填。可选对象中也可能包含必填字段；只有提供该对象时，才需要包含这些字段。'],
   ['Set `ORBITJOB_API_URL` to your installation origin.', '将 `ORBITJOB_API_URL` 设为安装实例的 API 地址。'],

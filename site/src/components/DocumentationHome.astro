@@ -1,10 +1,12 @@
 ---
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { groups, chineseGroups } from '../../scripts/guide-sources.mjs';
-import { documentationSourceRef } from '../../scripts/site-config.mjs';
+import { documentationSourceBranch, documentationSourceRef } from '../../scripts/site-config.mjs';
 import { uiLocale } from '../i18n';
 const { base, prefix, zh, t } = uiLocale(Astro.url.pathname);
 const sourceRef = documentationSourceRef();
+const sourceBranch = documentationSourceBranch();
+const sourceCommit = /^[a-f0-9]{40}$/.test(sourceRef);
 const link = (route: string) => `${prefix}/docs/${route}/`;
 const starts = [
   { title: t('Install OrbitJob', '安装 OrbitJob'), href: 'getting-started', text: t('Build from source, install locally with kind, and run a container job from the Console.', '从源码构建，在 kind 中完成本地安装，再通过 Console 运行容器作业。') },
@@ -17,12 +19,14 @@ const starts = [
   <div class="documentation-home">
     <p class="docs-lead">{t('OrbitJob runs containers on Kubernetes on a schedule or on demand. Use the Console, API or CLI to request a run and check its status. The execution history identifies the revision and attempts for each run.', 'OrbitJob 在 Kubernetes 上按计划或按需运行容器。使用 Console、API 或 CLI 请求执行并查询状态。运行历史会显示该次执行使用的定义修订版本，以及每次尝试的结果。')}</p>
     <aside class="version-notice" aria-label={t('Documentation version', '文档版本')}>
-      <strong>{t('Current source', '当前源码')}</strong>
-      <p>{t('These guides apply to the current development version.', '文档适用于当前开发版本。')}
-        {sourceRef !== 'dev' && <>{' '}<a href={`https://github.com/s3loy/orbitjob/commit/${sourceRef}`}>{t(`Source commit ${sourceRef.slice(0, 7)}`, `源码提交 ${sourceRef.slice(0, 7)}`)}</a>{t('.', '。')}</>}
+      <strong>{sourceBranch === 'dev' ? t('Development preview', '开发预览') : t('Version compatibility', '版本兼容性')}</strong>
+      <p>{sourceBranch === 'dev'
+        ? t('These guides describe the dev development branch.', '文档介绍 dev 开发分支的源码。')
+        : t('Use documentation, charts and component images from the same OrbitJob version.', '请使用与所选 OrbitJob 版本匹配的文档、Chart 和组件镜像。')}
+        {sourceBranch === 'dev' && sourceCommit && <>{' '}<a href={`https://github.com/s3loy/orbitjob/commit/${sourceRef}`}>{t(`Source commit ${sourceRef.slice(0, 7)}`, `源码提交 ${sourceRef.slice(0, 7)}`)}</a>{t('.', '。')}</>}
         {' '}{t('For a published version, check the ', '安装已发布的版本时，先查看')}
         <a href="https://github.com/s3loy/orbitjob/releases">{t('release notes', '发布说明')}</a>{t(' and ', '，再')}
-        <a href={link('contribute/ci') + '#installation-and-image-publication'}>{t('find the matching chart and images', '获取对应的 Chart 和镜像')}</a>{t('.', '。')}
+        <a href={link('setup/installation') + '#use-a-packaged-release'}>{t('find the matching chart and images', '获取对应的 Chart 和镜像')}</a>{t('.', '。')}
       </p>
     </aside>
     <section aria-labelledby="choose-a-path">

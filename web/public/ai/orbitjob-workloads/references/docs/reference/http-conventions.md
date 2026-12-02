@@ -95,8 +95,8 @@ conflict, rate limiting and service unavailability require different handling;
 see [calling the API](../tasks/call-api.md#handle-failures).
 
 Keep credentials, capabilities and sensitive response bodies out of shared
-request logs. A retry must preserve the operation's original identity,
-principal and scope where reconciliation is supported.
+request logs. When an operation supports request reconciliation, retain its
+original identity, authenticated principal and scope on every retry.
 
 ### Response headers
 

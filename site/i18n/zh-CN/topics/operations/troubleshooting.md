@@ -270,7 +270,7 @@ kubectl --context "${KUBE_CONTEXT:?Select the installation context first}" \
 
 `OPERATOR_NAMESPACE_TENANTS` 为空或格式错误会阻止启动。当前 Chart 在启用 Operator 时会拒绝缺失映射；如果在线值不同，应检查旧清单或手动 Deployment 编辑。映射必须指定预期的已有租户，以及包含来源 CR 的命名空间。
 
-对于尚未投影的定义，应检查 CR 条件、准入错误、修订版本状态和原始来源 UID。检查 Webhook 就绪状态、证书有效期和原生写入方策略。普通客户端应使用 checked-definition API。采用失败关闭策略的 Webhook 未就绪，不构成禁用准入并创建未检查来源的理由。
+对于尚未投影的定义，应检查 CR 条件、准入错误、修订版本状态和原始来源 UID。检查 Webhook 就绪状态、证书有效期和原生写入方策略。普通客户端应使用定义检查与保存 API。采用失败关闭策略的 Webhook 未就绪，不构成禁用准入并创建未检查来源的理由。
 
 ## Pod 镜像拉取失败或容器无法启动
 

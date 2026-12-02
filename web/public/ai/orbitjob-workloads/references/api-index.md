@@ -14,8 +14,8 @@ Generated from api/openapi.yaml. See openapi.yaml for request bodies, authorizat
 - `POST /api/v1/functions` — Create a Function definition
 - `GET /api/v1/functions/{id}` — Get one function definition
 - `PUT /api/v1/functions/{id}` — Replace a Function definition or pause/resume it
-- `GET /api/v1/functions/{id}/execution-controls` — get source execution controls
-- `PATCH /api/v1/functions/{id}/execution-controls` — update source execution controls
+- `GET /api/v1/functions/{id}/execution-controls` — Read source execution controls
+- `PATCH /api/v1/functions/{id}/execution-controls` — Update source execution controls
 - `POST /api/v1/functions/{id}/invoke` — Invoke a function
 - `GET /api/v1/functions/{id}/runs` — List function invocations
 - `GET /api/v1/functions/{id}/runs/{run_id}` — Get one function invocation
@@ -34,15 +34,15 @@ Generated from api/openapi.yaml. See openapi.yaml for request bodies, authorizat
 - `GET /api/v1/instances/{run_id}/logs/archive/download` — Download archived logs for a Job Run
 - `GET /api/v1/jobs` — List job definitions
 - `GET /api/v1/jobs/{id}` — Get one job definition
-- `GET /api/v1/jobs/{id}/execution-controls` — get source execution controls
-- `PATCH /api/v1/jobs/{id}/execution-controls` — update source execution controls
+- `GET /api/v1/jobs/{id}/execution-controls` — Read source execution controls
+- `PATCH /api/v1/jobs/{id}/execution-controls` — Update source execution controls
 - `GET /api/v1/jobs/{id}/trigger` — Recover a retained manual trigger identity
 - `POST /api/v1/jobs/{id}/trigger` — Trigger a manual run
 - `GET /api/v1/workflows` — List workflow definitions
 - `POST /api/v1/workflows/schedule-preview` — Preview upcoming Workflow schedule times
 - `GET /api/v1/workflows/{id}` — Get one workflow definition
-- `GET /api/v1/workflows/{id}/execution-controls` — get source execution controls
-- `PATCH /api/v1/workflows/{id}/execution-controls` — update source execution controls
+- `GET /api/v1/workflows/{id}/execution-controls` — Read source execution controls
+- `PATCH /api/v1/workflows/{id}/execution-controls` — Update source execution controls
 - `GET /api/v1/workflows/{id}/runs` — List workflow runs
 - `POST /api/v1/workflows/{id}/runs` — Trigger a manual workflow run
 - `GET /api/v1/workflows/{id}/runs/{run_id}` — Get one workflow run

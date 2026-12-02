@@ -3,8 +3,8 @@
 # Trigger and observe a run
 
 When you trigger a job, OrbitJob returns a receipt for the selected revision.
-Use the receipt’s occurrence key to find that execution, even if someone else
-triggers the same job while you are waiting.
+Use the receipt's occurrence key to identify that execution when the same job
+has concurrent trigger requests.
 
 ## Before you begin
 

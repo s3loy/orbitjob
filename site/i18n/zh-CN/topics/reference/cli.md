@@ -34,7 +34,7 @@ CLI 没有配置文件或全局标志前缀。
 URL 变量只包含基础 URL；`ORBITJOB_API_KEY` 包含密钥。使用环境变量或常规
 凭据管理机制，避免将密钥字面值写入共享 shell 历史。
 
-集群诊断默认使用当前 kubeconfig 上下文、命名空间 `orbitjob-system`、发行实例 `orbitjob` 和监控命名空间 `monitoring`。`status --context NAME` 为命令选择上下文并在整个检查过程中固定该上下文；省略该参数时，在启动时固定当前上下文。使用 `--namespace` 和 `--release` 选择发行实例，使用 `--monitoring-namespace` 选择监控安装实例。`status` 使用 kubeconfig 中的 Kubernetes 身份执行检查。`doctor` 使用当前上下文，并可读取安装引导凭据。仅在具有安装管理权限时运行该命令，或显式提供预定的专用密钥。
+集群诊断默认使用当前 kubeconfig 上下文、命名空间 `orbitjob-system`、发行实例 `orbitjob` 和监控命名空间 `monitoring`。`status --context NAME` 为命令选择上下文并在整个检查过程中固定该上下文；省略该参数时，在启动时固定当前上下文。使用 `--namespace` 和 `--release` 选择发行实例，使用 `--monitoring-namespace` 选择监控安装实例。`status` 使用 kubeconfig 中的 Kubernetes 身份执行检查。`doctor` 在启动时固定当前上下文，后续所有 Kubernetes 读取均使用该上下文，包括读取安装引导凭据。上下文选择失败时，命令会在读取该凭据或联系 API 前停止。仅在具有安装管理权限时运行该命令，或显式提供预定的专用密钥。
 
 `doctor` 的 Operator Lease 项根据观测时的时间核对已记录的续约时间和到期时间。交接班时，请使用[批处理交接检查](operations/monitoring.md#hand-off-an-installation-before-a-batch)分别记录集群证据和工作负载证据。
 
@@ -118,7 +118,7 @@ orbitjob jobs trigger -h
 
 末级 `-h` 输出标志并成功退出，不连接 API。顶层 `orbitjob -h` 和只有命令组
 的 `orbitjob jobs -h` 不是受支持的帮助命令。ID 命令接受标志前或后的 ID。
-列表命令遵循 Go 标志解析，因此应将标志放在任何非预期位置参数之前。
+列表命令应将标志放在位置参数之前；Go 标志解析遇到第一个位置参数时停止。
 
 ## 解读安装诊断
 
@@ -131,8 +131,7 @@ orbitjob jobs trigger -h
 `doctor` 包含上述检查，并且：
 
 - 报告凭据来源，不输出凭据。
-- 要求 `GET /api/v1/tenants` 返回 200。专用工作负载密钥缺少租户列表权限时，
-  可能在其他任务正常的同时无法通过该检查。
+- 检查 `GET /api/v1/tenants` 是否返回成功的租户列表响应。JSON 无效、`items` 集合缺失或格式错误、租户缺少 ID 时，检查失败。空列表有效。专用工作负载密钥缺少租户列表权限时，可能在其他任务正常的同时无法通过该检查。
 - 检查 `orbitjob-operator-singleton` 是否有持有者、续约时间戳和正数租期。信息缺失、租约过期或续约时间晚于观测时间都会使检查失败。有效的 Lease 不能证明执行有进展。
 - 以当前 kubeconfig 身份，对 JobRun 以及已安装时的 Workflow 资源执行
   `kubectl auth can-i`。`--namespaces` 选择工作负载命名空间；否则读取已部署
@@ -151,8 +150,7 @@ orbitjob jobs trigger -h
 | 4 | API 401 或 403 |
 
 API 错误保留服务端的错误代码和消息。客户端从错误输出中省略 Authorization
-请求头。连接被拒绝错误包含端口转发提示。仅有警告不会使 `status` 或 `doctor`
-失败。
+请求头。连接失败时，提示会要求检查所选 URL、网络、TLS 配置和必要的端口转发。仅有警告不会使 `status` 或 `doctor` 失败。
 
 CLI 不提供持续观察、日志跟随、shell 补全、守护进程或直接 SQL。工作负载写操作仅限触发和取消；账户设置和恢复使用上文的安装管理命令。[日志](tasks/read-logs.md)、[编写](tasks/manage-jobs.md)、
 [Function 与 Workflow](tasks/functions-and-workflows.md)以及访问管理使用 API

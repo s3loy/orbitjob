@@ -50,6 +50,11 @@ Job 和 Pod 的归属；仅匹配资源名称不足以确认。后续收到延�
 不会在同一 Pod 内重启。新增 Pod 或另一个 Attempt 仍可能对外部系统产生重复影响。
 启用任一重试机制前，必须确保重复执行不会造成不安全的外部影响。
 
+对于版本 1 修订版本，如果失败的 Attempt 具有经过校验的 `task` 容器
+`OOMKilled` 终止证据，即使重试预算尚有剩余，Run 也会结束为 `Failed`，
+不再创建下一个平台 Attempt。仅凭退出码 137 不能确认 OOM 终止。
+当前 Attempt 内的 Kubernetes 退避仍是独立的重试机制。
+
 执行策略版本 1 在 `backoffLimit > 0` 或 `maxAttempts > 1` 时要求
 `retrySafe: true`。它将 CPU、内存和临时存储的请求及限制解析到修订版本中。
 工作负载 Pod 使用非 root UID、RuntimeDefault seccomp、禁止权限提升并移除

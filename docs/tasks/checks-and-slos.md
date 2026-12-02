@@ -167,9 +167,9 @@ evaluation time or explanation.
 
 To hand off one retained evaluation, open its window from **History** and
 share the resulting address. Ask the recipient to open it in the same
-workspace with `slo:ListBudgets` access to the objective. Reopening the link
-reads the currently retained evaluation for that window. The link continues
-to identify the same window when newer evaluations appear. Select **Back to
+workspace with `slo:Get` and `slo:ListBudgets` access to the objective.
+Reopening the link reads the currently retained evaluation for that window.
+The link continues to identify the same window when newer evaluations appear. Select **Back to
 budget history** to review other windows. If the window is unavailable,
 confirm the workspace and check the retained history.
 

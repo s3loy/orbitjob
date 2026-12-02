@@ -120,8 +120,9 @@ runtimeResources:
     memory: 512Mi
 
 database:
-  # `cmd/configure` creates this installation-level Secret once. All replicas
-  # inherit it; users do not configure per-process DSNs.
+  # Generate installation credentials with `cmd/configure`, then create this
+  # Kubernetes Secret as described in the database setup guide. All replicas
+  # use it; users do not configure per-process DSNs.
   secretName: orbitjob-database
   keys:
     bootstrapOwner: bootstrap-owner-dsn

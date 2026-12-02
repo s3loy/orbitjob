@@ -8,6 +8,7 @@ body:
     attributes:
       value: |
         Search existing issues first. Remove credentials, API keys, and private workload data from logs.
+        For a suspected vulnerability, follow the [security policy](https://github.com/s3loy/orbitjob/security/policy) and report it privately instead of opening a public issue.
 
   - type: input
     id: version
@@ -62,7 +63,6 @@ body:
       options:
         - A release cannot be installed or used
         - Runs or ledger data may be incorrect
-        - A security boundary may be affected
         - A non-critical workflow is affected
         - Cosmetic or documentation issue
     validations:

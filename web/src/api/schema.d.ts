@@ -504,8 +504,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * get source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
+         * Read source execution controls
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is independent and records an irreversible deletion marker for the source identity. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         get: operations["getcheckExecutionControls"];
         put?: never;
@@ -514,8 +514,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * update source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
+         * Update source execution controls
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is independent and records an irreversible deletion marker for the source identity. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         patch: operations["updatecheckExecutionControls"];
         trace?: never;
@@ -744,8 +744,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * get source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
+         * Read source execution controls
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is independent and records an irreversible deletion marker for the source identity. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         get: operations["getfunctionExecutionControls"];
         put?: never;
@@ -754,8 +754,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * update source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
+         * Update source execution controls
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is independent and records an irreversible deletion marker for the source identity. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         patch: operations["updatefunctionExecutionControls"];
         trace?: never;
@@ -829,7 +829,7 @@ export interface paths {
         };
         /**
          * Read bounded retained task logs
-         * @description attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. Absence is not a durability promise.
+         * @description attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. This endpoint does not provide durable log retention; Kubernetes garbage collection can make the snapshot unavailable.
          */
         get: operations["getFunctionAttemptLogs"];
         put?: never;
@@ -973,7 +973,7 @@ export interface paths {
         };
         /**
          * List run attempts
-         * @description List the per-attempt trail for one run. Each attempt is one Kubernetes Job, so the trail answers "how many times" with the Job that carried each try. The trail is bounded by the definition's retry policy, so it takes no page parameters.
+         * @description List the Attempts for one Run. Each Attempt corresponds to one Kubernetes Job. The definition's retry policy bounds the number of Attempts, so this operation has no pagination parameters.
          */
         get: operations["listAttempts"];
         put?: never;
@@ -993,7 +993,7 @@ export interface paths {
         };
         /**
          * Read bounded retained task logs
-         * @description attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. Absence is not a durability promise.
+         * @description attempt is the positive ledger attempt_number, not the attempt row ID. run_id is the positive Run ledger ID returned by listInstances. Use an ungrouped credential. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. This endpoint does not provide durable log retention; Kubernetes garbage collection can make the snapshot unavailable.
          */
         get: operations["getInstanceAttemptLogs"];
         put?: never;
@@ -1116,8 +1116,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * get source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
+         * Read source execution controls
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is independent and records an irreversible deletion marker for the source identity. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         get: operations["getjobExecutionControls"];
         put?: never;
@@ -1126,8 +1126,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * update source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
+         * Update source execution controls
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is independent and records an irreversible deletion marker for the source identity. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         patch: operations["updatejobExecutionControls"];
         trace?: never;
@@ -1628,8 +1628,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * get source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
+         * Read source execution controls
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is independent and records an irreversible deletion marker for the source identity. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         get: operations["getworkflowExecutionControls"];
         put?: never;
@@ -1638,8 +1638,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * update source execution controls
-         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is an independent irreversible identity tombstone. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
+         * Update source execution controls
+         * @description Schedule pause blocks new scheduled occurrences. Execution pause also freezes new root runs, workflow steps, and Pending or Prepared dispatch. Possibly started attempts retain recovery and cancellation. Deletion is independent and records an irreversible deletion marker for the source identity. Compare-and-set version zero represents previously unset controls. A lost response requires a read before any new write; equal current state is not an independent historical operation receipt. The read response identifies the exact policy action and ARN used for can_manage.
          */
         patch: operations["updateworkflowExecutionControls"];
         trace?: never;
@@ -1794,7 +1794,7 @@ export interface components {
     schemas: {
         APIError: {
             /** @enum {string} */
-            code: "MALFORMED_REQUEST" | "VALIDATION_ERROR" | "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "RATE_LIMITED" | "INTERNAL_ERROR" | "SERVICE_UNAVAILABLE";
+            code: "MALFORMED_REQUEST" | "VALIDATION_ERROR" | "UNAUTHORIZED" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "RATE_LIMITED" | "INTERNAL_ERROR" | "SERVICE_UNAVAILABLE" | "recent_auth_required" | "password_link_unavailable" | "member_access_changed" | "last_workspace_admin";
             field?: string;
             message: string;
         };
@@ -3401,11 +3401,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "name": "Production operator"
-                 *     }
-                 */
                 "application/json": components["schemas"]["RenameAPIKeyRequest"];
             };
         };
@@ -6369,19 +6364,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "check_config": {
-                 *         "expected_status": 200,
-                 *         "method": "GET",
-                 *         "url": "https://payments.example.com/health"
-                 *       },
-                 *       "check_type": "http_health",
-                 *       "interval_sec": 60,
-                 *       "name": "Payments API health",
-                 *       "schedule_type": "interval"
-                 *     }
-                 */
                 "application/json": components["schemas"]["CreateCheckRequest"];
             };
         };
@@ -6613,11 +6595,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "version": 1
-                 *     }
-                 */
                 "application/json": components["schemas"]["VersionRequest"];
             };
         };
@@ -7017,11 +6994,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "version": 1
-                 *     }
-                 */
                 "application/json": components["schemas"]["ChangeCheckStatusRequest"];
             };
         };
@@ -7157,11 +7129,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "version": 1
-                 *     }
-                 */
                 "application/json": components["schemas"]["ChangeCheckStatusRequest"];
             };
         };
@@ -7432,7 +7399,7 @@ export interface operations {
                  * @example {
                  *       "dry_run": true,
                  *       "request_id": "11111111-1111-4111-8111-111111111111",
-                 *       "spec_json": "{\"executionPolicyVersion\":1,\"schedule\":\"0 2 * * *\",\"jobTemplate\":{\"image\":\"busybox:1.37.0\",\"command\":[\"df\"],\"args\":[\"-P\",\"/\"]}}"
+                 *       "spec_json": "{\"executionPolicyVersion\":1,\"jobTemplate\":{\"image\":\"busybox:1.37.0\",\"command\":[\"df\"],\"args\":[\"-P\",\"/\"]}}"
                  *     }
                  */
                 "application/json": components["schemas"]["ApplyRequest"];
@@ -7968,13 +7935,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "dry_run": true,
-                 *       "request_id": "11111111-1111-4111-8111-111111111111",
-                 *       "spec_json": "{\"executionPolicyVersion\":1,\"tasks\":[{\"name\":\"extract\",\"jobRef\":{\"name\":\"billing-extract\"}},{\"name\":\"publish\",\"jobRef\":{\"name\":\"billing-publish\"},\"dependsOn\":[\"extract\"]}]}"
-                 *     }
-                 */
                 "application/json": components["schemas"]["ApplyRequest"];
             };
         };
@@ -8750,21 +8710,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "args": [
-                 *         "-P",
-                 *         "/"
-                 *       ],
-                 *       "command": [
-                 *         "df"
-                 *       ],
-                 *       "expected_version": 1,
-                 *       "image": "busybox:1.37.0",
-                 *       "name": "disk-usage-snapshot",
-                 *       "status": "paused"
-                 *     }
-                 */
                 "application/json": components["schemas"]["UpdateFunctionRequest"];
             };
         };
@@ -12140,8 +12085,7 @@ export interface operations {
                  *               "orbitjob:self:*:job/*"
                  *             ]
                  *           }
-                 *         ],
-                 *         "version": "2026-01-01"
+                 *         ]
                  *       },
                  *       "name": "Read job definitions"
                  *     }
@@ -12609,12 +12553,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "name": "Reporting",
-                 *       "slug": "reporting"
-                 *     }
-                 */
                 "application/json": components["schemas"]["CreateResourceGroupRequest"];
             };
         };
@@ -12845,20 +12783,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "aggregation": "ratio",
-                 *       "good_event_criteria": {
-                 *         "status": "success"
-                 *       },
-                 *       "name": "Payments API readiness",
-                 *       "sli_type": "availability",
-                 *       "source_config": {
-                 *         "source_uid": "check-1"
-                 *       },
-                 *       "source_type": "job_run"
-                 *     }
-                 */
                 "application/json": components["schemas"]["CreateSLIRequest"];
             };
         };
@@ -13090,11 +13014,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "version": 1
-                 *     }
-                 */
                 "application/json": components["schemas"]["VersionRequest"];
             };
         };
@@ -13552,15 +13471,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "name": "Payments API availability",
-                 *       "sli_id": 1,
-                 *       "target": 0.99,
-                 *       "window_duration": "24h",
-                 *       "window_type": "rolling"
-                 *     }
-                 */
                 "application/json": components["schemas"]["CreateSLORequest"];
             };
         };
@@ -13792,11 +13702,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "version": 1
-                 *     }
-                 */
                 "application/json": components["schemas"]["VersionRequest"];
             };
         };
@@ -14171,11 +14076,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "version": 1
-                 *     }
-                 */
                 "application/json": components["schemas"]["ChangeSLOStatusRequest"];
             };
         };
@@ -14311,11 +14211,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "version": 1
-                 *     }
-                 */
                 "application/json": components["schemas"]["ChangeSLOStatusRequest"];
             };
         };
@@ -14556,12 +14451,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "name": "Commerce Operations",
-                 *       "slug": "commerce-ops"
-                 *     }
-                 */
                 "application/json": components["schemas"]["CreateTenantRequest"];
             };
         };
@@ -14896,14 +14785,6 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                /**
-                 * @example {
-                 *       "name": "Job reader",
-                 *       "policies": [
-                 *         "REPLACE_WITH_POLICY_ID"
-                 *       ]
-                 *     }
-                 */
                 "application/json": components["schemas"]["CreateAPIKeyRequest"];
             };
         };
@@ -15145,8 +15026,7 @@ export interface operations {
                  *               "orbitjob:self:*:job/*"
                  *             ]
                  *           }
-                 *         ],
-                 *         "version": "2026-01-01"
+                 *         ]
                  *       },
                  *       "name": "Read job definitions"
                  *     }
@@ -15389,12 +15269,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "name": "Reporting",
-                 *       "slug": "reporting"
-                 *     }
-                 */
                 "application/json": components["schemas"]["CreateResourceGroupRequest"];
             };
         };
@@ -15629,7 +15503,7 @@ export interface operations {
                  * @example {
                  *       "count": 5,
                  *       "schedule": "0 9 * * 1-5",
-                 *       "time_zone": "Asia/Shanghai"
+                 *       "time_zone": "UTC"
                  *     }
                  */
                 "application/json": components["schemas"]["WorkflowSchedulePreviewRequest"];

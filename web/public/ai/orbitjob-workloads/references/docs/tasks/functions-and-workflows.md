@@ -9,6 +9,15 @@ as a container job, with the same Attempt history as a standalone job.
 
 ## Manage and invoke a Function
 
+Use an active workspace with a running Operator. Ask the installation operator
+to confirm the workspace's execution namespace and that it can pull the approved
+image and reach any inputs or targets required by the command. With namespace
+mappings, Function invocations use the lexicographically first namespace mapped
+to the workspace. Explicit single-tenant fallback uses the Operator Pod's
+namespace. If the workspace has no execution namespace, have the installation
+operator assign one (repository: `../setup/installation.md#add-an-execution-namespace-for-another-workspace`)
+before waiting for a saved Function to become ready.
+
 Creating a Function requires `function:Create`, editing it requires
 `function:Update`, and invoking it requires `function:Invoke`. Use
 `function:List` to list Functions or their invocation history, `function:Get`
@@ -20,8 +29,8 @@ An explicit Deny still applies.
 ### Create and invoke in the Console
 
 1. Open **Functions → Create a function**. Enter a name and review the
-   container image, argv, resources, timeout, retry settings and active/paused
-   status. Use **Active** under **Invocation state** if you intend to invoke it.
+   container image, command and arguments, resources, timeout, retry settings
+   and active/paused status. Use **Active** under **Invocation state** if you intend to invoke it.
 2. Select **Review function**, review the proposed configuration and choose
    **Confirm save**.
 3. Wait for **Saved version is ready**. The active execution revision must
@@ -51,7 +60,10 @@ alone does not establish that the invocation failed. To find the invocation:
    and keep its **Occurrence key**. Select **Check execution history again**
    to resume checking. Select **Open live run** to observe the active execution
    with `instance:List` and `instance:Get`. Requesting cancellation requires
-   `instance:Cancel`. When the matching terminal invocation appears, select
+   `instance:Cancel`. These ledger operations require credentials without a
+   resource-group restriction. With a group-scoped credential, continue through
+   the Function's terminal invocation history instead. When the matching
+   terminal invocation appears, select
    **Open this execution**. **Open invocation history** opens the Function's
    **Invocations** tab, where you can page through older records.
 2. With the API, request `GET /api/v1/functions/{id}/runs?occurrence_key=KEY`.
@@ -141,8 +153,8 @@ current saved definition. Increasing **Retries after the first attempt** can all
 attempts after an eligible failure. Opening the review changes no saved
 definition and does not invoke the Function.
 
-Read and review a concurrent version before another update; omitted optional
-settings resolve to creation defaults.
+If the saved version changes, read and review that version before submitting
+another update. Omitted optional settings resolve to creation defaults.
 
 Pausing a Function prevents new invocations. Continue to observe already
 accepted invocations from their receipts or **Invocations**. If a confirmation

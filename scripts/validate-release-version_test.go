@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,8 +34,8 @@ func TestValidateReleaseVersion(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			chart := releaseChart(t, "version: "+strings.TrimPrefix(tt.value, "v")+"\nappVersion: \""+strings.TrimPrefix(tt.value, "v")+"\"\n")
-			err := exec.Command("bash", "validate-release-version.sh", tt.value, chart).Run()
+			chart := releaseChart(t, strings.TrimPrefix(tt.value, "v"), "version: "+strings.TrimPrefix(tt.value, "v")+"\nappVersion: \""+strings.TrimPrefix(tt.value, "v")+"\"\n")
+			err := exec.Command("bash", "validate-release-version.sh", tt.value, chart, filepath.Dir(chart)).Run()
 			if tt.valid && err != nil {
 				t.Fatalf("valid version %q rejected: %v", tt.value, err)
 			}
@@ -63,13 +64,13 @@ func TestValidateReleaseVersionRequiresMatchingChart(t *testing.T) {
 		{"missing file", "", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			chart := releaseChart(t, tt.chart)
+			chart := releaseChart(t, "1.2.3", tt.chart)
 			if tt.chart == "" {
 				if err := os.Remove(chart); err != nil {
 					t.Fatal(err)
 				}
 			}
-			out, err := exec.Command("bash", "validate-release-version.sh", "v1.2.3", chart).CombinedOutput()
+			out, err := exec.Command("bash", "validate-release-version.sh", "v1.2.3", chart, filepath.Dir(chart)).CombinedOutput()
 			if (err == nil) != tt.valid {
 				t.Fatalf("valid=%v, err=%v: %s", tt.valid, err, out)
 			}
@@ -77,11 +78,86 @@ func TestValidateReleaseVersionRequiresMatchingChart(t *testing.T) {
 	}
 }
 
-func releaseChart(t *testing.T, contents string) string {
+func releaseChart(t *testing.T, version, contents string) string {
 	t.Helper()
 	chart := filepath.Join(t.TempDir(), "Chart.yaml")
 	if err := os.WriteFile(chart, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	root := filepath.Dir(chart)
+	for name, contents := range map[string]string{
+		"internal/admin/http/openapi.go": "Info: OpenAPIInfo{Version: " + quoteReleaseVersion(t, version) + "}",
+		"api/openapi.yaml":               "info:\n  version: " + quoteReleaseVersion(t, version) + "\npaths: {}\n",
+		"web/package.json":               `{"version":` + quoteReleaseVersion(t, version) + `,"dependencies":{"fixture":"0.2.1"}}`,
+		"web/package-lock.json":          `{"version":` + quoteReleaseVersion(t, version) + `,"packages":{"":{"version":` + quoteReleaseVersion(t, version) + `},"node_modules/fixture":{"version":"0.2.1"}}}`,
+		"published-release.env":          "VERSION=v0.2.1\n",
+	} {
+		releaseVersionFixtureFile(t, root, name, contents)
+	}
 	return chart
+}
+
+func quoteReleaseVersion(t *testing.T, value string) string {
+	t.Helper()
+	out, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func releaseVersionFixtureFile(t *testing.T, root, name, contents string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateReleaseVersionRejectsProductDrift(t *testing.T) {
+	for _, tc := range []struct{ name, path, contents, diagnostic string }{
+		{"owner", "internal/admin/http/openapi.go", `Info: OpenAPIInfo{Version: "0.1.0"}`, "OpenAPI source"},
+		{"generated", "api/openapi.yaml", "info:\n  version: 0.1.0\npaths: {}\n", "OpenAPI info.version"},
+		{"console", "web/package.json", `{"version":"0.0.0"}`, "Console package.version"},
+		{"lock root", "web/package-lock.json", `{"version":"0.0.0","packages":{"":{"version":"1.2.3"}}}`, "Console lock.version"},
+		{"lock package", "web/package-lock.json", `{"version":"1.2.3","packages":{"":{"version":"0.0.0"}}}`, "Console lock.packages[root].version"},
+		{"missing field", "web/package.json", `{}`, "Console package.version"},
+		{"invalid metadata", "web/package.json", `{`, "Product version check failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chart := releaseChart(t, "1.2.3", "version: 1.2.3\nappVersion: 1.2.3\n")
+			root := filepath.Dir(chart)
+			releaseVersionFixtureFile(t, root, tc.path, tc.contents)
+			out, err := exec.Command("bash", "validate-release-version.sh", "v1.2.3", chart, root).CombinedOutput()
+			if err == nil || !strings.Contains(string(out), tc.diagnostic) {
+				t.Fatalf("product mismatch was not identified: err=%v, output=%s", err, out)
+			}
+		})
+	}
+}
+
+func TestValidateReleaseVersionRetainsIndependentVersions(t *testing.T) {
+	chart := releaseChart(t, "1.2.3", "version: 1.2.3\nappVersion: 1.2.3\n")
+	root := filepath.Dir(chart)
+	paths := []string{"web/package.json", "web/package-lock.json", "published-release.env"}
+	before := make(map[string]string)
+	for _, name := range paths {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[name] = string(data)
+	}
+	if out, err := exec.Command("bash", "validate-release-version.sh", "v1.2.3", chart, root).CombinedOutput(); err != nil {
+		t.Fatalf("independent versions rejected: %v: %s", err, out)
+	}
+	for _, name := range paths {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil || string(data) != before[name] {
+			t.Errorf("independent metadata changed: %s (error %v)", name, err)
+		}
+	}
 }

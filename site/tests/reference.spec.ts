@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { documentationSourceBranch } from '../scripts/site-config.mjs';
 
 const base = (process.env.SITE_BASE || '/orbitjob').replace(/\/$/, '');
 const path = (route = '') => `${base}/${route}`;
@@ -258,7 +259,8 @@ for (const locale of ['', '/zh-cn']) {
     const zh = Boolean(locale);
     await page.goto(`${base}${locale}/api/`);
     const intro = page.locator('.api-intro');
-    await expect(intro).toContainText(zh ? '开发版本' : 'development version');
+    if (documentationSourceBranch() === 'dev') await expect(intro).toContainText(zh ? 'dev 开发分支' : 'dev branch');
+    else await expect(intro).not.toContainText(/\bmain\b|分支|\bbranch\b/i);
     await expect(intro).toContainText(zh ? '版本号标识 OpenAPI 文档' : 'identifies the OpenAPI document');
     await expect(intro.locator('code')).toHaveText('/openapi.json');
     await page.locator('.operation-index > summary').click();

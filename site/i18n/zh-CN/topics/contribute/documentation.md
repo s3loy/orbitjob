@@ -23,11 +23,11 @@
 
 从实际 README、导航或搜索入口打开渲染后的页面。跟随前提和下一步链接，检查目录，并在窄视口下阅读命令和结果。重组页面时保留现有标题的定位标识，标题改名时添加显式别名。构建通过只能检查结构和链接，不能证明操作流程完整或易懂。
 
-英文入口位于所选站点根路径，简体中文入口在其下的 `/zh-cn/`。各语言的 `/docs/` 入口会跳转到对应首页。Cloudflare 和 GitHub 文档工作流把仓库文件链接指向构建所用的提交。本地构建默认指向 `dev`，也可指定源码提交 SHA。页面上的编辑入口始终打开 `dev` 上的源文件。
+英文入口位于所选站点根路径，简体中文入口在其下的 `/zh-cn/`。各语言的 `/docs/` 入口会跳转到对应首页。Cloudflare 和 GitHub 文档工作流把仓库文件链接指向构建所用的提交。Cloudflare 的 `CF_PAGES_BRANCH` 和 GitHub 的 `GITHUB_REF_NAME` 选择文档分支：`dev` 使用开发预览；`main` 和其他引用使用 `main`。本地构建默认使用 `main`。将 `ORBITJOB_DOCS_SOURCE_SHA` 设为完整的提交 SHA，可将本地构建的仓库文件链接固定到该提交。页面上的编辑入口打开所选文档分支。仅 `dev` 构建显示开发预览横幅，正式文档不显示源码分支标识。发布文档不会发布对应的发行产物。
 
 ## 本地检查
 
-使用 [site/package.json](../site/package.json) 支持的 Node.js 版本，当前要求为 `>=22.23.4`。从仓库根目录运行：
+使用 [site/package.json](../site/package.json) 支持的 Node.js 版本：`>=22.23.4`。从仓库根目录运行：
 
 ```bash
 npm --prefix site ci
@@ -114,7 +114,7 @@ GitHub Actions 中打开 **Documentation**，选择 **Run workflow**，分支选
 
 在 Production 和 Preview 两种环境中都设置 `NODE_VERSION` 和 `SKIP_DEPENDENCY_INSTALL`。由构建命令中的 `npm ci` 按锁文件安装依赖。只为 Production 设置 `SITE_ORIGIN`；预览构建则使用 Cloudflare 提供的 `CF_PAGES_URL` 生成规范链接。脚本设置 `SITE_BASE=/`，页面从域名根路径访问。
 
-按上述配置，正式分支构建成功后，Cloudflare 会部署正式站点。当前公开的
+按上述配置，`main` 构建成功后，Cloudflare 会在[正式文档站](https://orbitjob.pages.dev/)发布站点。
 [开发文档预览](https://dev.orbitjob.pages.dev/)从 `dev` 构建。预览部署成功后，
 在合并到 `main` 之前访问该站点并检查修改的文档。Cloudflare 独立执行构建和产物检查。对外公布地址前，在对应平台确认部署状态，再打开已发布页面。
 

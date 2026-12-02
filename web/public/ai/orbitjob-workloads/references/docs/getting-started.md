@@ -21,10 +21,10 @@ back from its execution log.
 ## Install in kind
 
 1. Clone the repository and run the quickstart helper. If you already have a
-   checkout, run the last command from its root.
+   checkout, run the quickstart command from its root.
 
    ```bash
-   git clone --branch dev https://github.com/s3loy/orbitjob.git
+   git clone --branch main https://github.com/s3loy/orbitjob.git
    cd orbitjob
    bash scripts/quickstart.sh
    ```
@@ -110,8 +110,8 @@ back from its execution log.
    **Confirm run**. Open **View run** from the receipt and wait for
    `Succeeded`.
 4. In **Execution logs**, select **Refresh output** if needed and find
-   `hello from OrbitJob`. The job has no schedule, so you can run it again
-   whenever you need a check. When you finish, stop the port-forward with
+   `hello from OrbitJob`. The job has no schedule. To repeat the check,
+   trigger it manually. When you finish, stop the port-forward with
    Ctrl+C in its terminal.
 
 ## Next steps

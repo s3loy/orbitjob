@@ -9,5 +9,16 @@ export function schemaConstraints(schema, zh = false) {
   }
   if (schema.enum) parts.push(`${zh ? '允许值' : 'Allowed values'} ${schema.enum.map(literal).join(', ')}`);
   if (schema.nullable) parts.push(zh ? '可为 `null`' : 'Allows `null`');
+  if (schema.anyOf) {
+    const supported = new Set([...Object.keys(labels), 'enum', 'nullable', 'anyOf']);
+    const alternatives = schema.anyOf.map(branch => {
+      const displayed = branch.type === schema.type
+        ? Object.fromEntries(Object.entries(branch).filter(([key]) => key !== 'type')) : branch;
+      const text = Object.keys(displayed).every(key => supported.has(key))
+        ? schemaConstraints(displayed, zh).replace(/[。.]$/, '') : '';
+      return text ? `(${text})` : literal(branch);
+    });
+    parts.push(`${zh ? '至少满足一项：' : 'At least one of: '}${alternatives.join(zh ? ' 或 ' : ' or ')}`);
+  }
   return parts.length ? parts.join(zh ? '。' : '. ') + (zh ? '。' : '.') : '';
 }

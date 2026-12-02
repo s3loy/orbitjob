@@ -35,6 +35,11 @@ func doctorCommand(ctx context.Context, args []string) error {
 	}
 
 	kube := newKubeRunner()
+	selectedContext, contextErr := statusContext(ctx, kube, "")
+	if contextErr != nil {
+		return printDoctorReport([]CheckLine{{Status: "[FAIL]", Detail: "Kubernetes context selection failed: " + contextErr.Error()}}, true, conn.json)
+	}
+	kube = statusKubeRunner{kube: kube, context: selectedContext}
 	var lines []CheckLine
 	failed := false
 	add := func(status, detail string) {
@@ -53,16 +58,20 @@ func doctorCommand(ctx context.Context, args []string) error {
 	}
 
 	if keyErr == nil {
-		client := &apiClient{base: conn.resolveURL(), key: key}
-		tenants, err := client.do(ctx, http.MethodGet, "/api/v1/tenants", nil, nil)
-		if err != nil {
+		resolved := conn
+		resolved.apiKey = key
+		if client, err := resolved.resolve(); err != nil {
+			add("[FAIL]", fmt.Sprintf("admin API: %v", err))
+		} else if tenants, err := client.do(ctx, http.MethodGet, "/api/v1/tenants", nil, nil); err != nil {
 			if apiErr, ok := apiErrorOf(err); ok {
 				add("[FAIL]", fmt.Sprintf("admin API: /api/v1/tenants returned %d %s: %s", apiErr.status, apiErr.code, apiErr.message))
 			} else {
 				add("[FAIL]", err.Error())
 			}
+		} else if summary, err := summarizeTenants(tenants); err != nil {
+			add("[FAIL]", fmt.Sprintf("admin API: /api/v1/tenants: %v", err))
 		} else {
-			add("[OK]", fmt.Sprintf("admin API: /api/v1/tenants 200 (%s)", summarizeTenants(tenants)))
+			add("[OK]", fmt.Sprintf("admin API: /api/v1/tenants (%s)", summary))
 		}
 	}
 
@@ -133,7 +142,11 @@ func doctorCommand(ctx context.Context, args []string) error {
 		}
 	}
 
-	if conn.json {
+	return printDoctorReport(lines, failed, conn.json)
+}
+
+func printDoctorReport(lines []CheckLine, failed, jsonOutput bool) error {
+	if jsonOutput {
 		if err := emitJSON(lines); err != nil {
 			return err
 		}
@@ -148,9 +161,6 @@ func doctorCommand(ctx context.Context, args []string) error {
 	return nil
 }
 
-// apiBaseFor resolves the API base the same way every other command does, so
-// doctor cannot disagree with runs list about where the server is.
-
 // resolveDoctorKey finds the API key by flag, then environment, then the
 // bootstrap secret the install wrote it to. Only the source is reported; the
 // value stays inside the client.
@@ -163,7 +173,7 @@ func resolveDoctorKey(ctx context.Context, kube kubeRunner, namespace, flagKey s
 	}
 	decoded, err := kubeJSON(ctx, kube, "get", "secret", "bootstrap-api-key", "-n", namespace)
 	if err != nil {
-		return "", "", fmt.Errorf("no --api-key, no %s, and secret bootstrap-api-key unreadable in namespace %s (%v) -- source <(make kind-env) first", apiKeyEnvVar, namespace, err)
+		return "", "", fmt.Errorf("no --api-key, no %s, and secret bootstrap-api-key unreadable in namespace %s (%v); provide an issued key or verify installation access", apiKeyEnvVar, namespace, err)
 	}
 	var secret struct {
 		Data map[string][]byte `json:"data"`
@@ -275,12 +285,20 @@ func discoverTenantNamespaces(ctx context.Context, kube kubeRunner, namespace st
 }
 
 // summarizeTenants reduces the tenants body to "N tenants" style detail.
-func summarizeTenants(body []byte) string {
+func summarizeTenants(body []byte) (string, error) {
 	items, err := decodeList[struct {
 		ID string `json:"id"`
 	}](body)
-	if err != nil || len(items) == 0 {
-		return "no tenants visible"
+	if err != nil {
+		return "", err
 	}
-	return fmt.Sprintf("%d tenants", len(items))
+	for _, item := range items {
+		if strings.TrimSpace(item.ID) == "" {
+			return "", fmt.Errorf("parse API response: tenant lacks an id")
+		}
+	}
+	if len(items) == 0 {
+		return "no tenants visible", nil
+	}
+	return fmt.Sprintf("%d tenants", len(items)), nil
 }

@@ -76,7 +76,7 @@ tests and writes a verification receipt.
 | Workflow | Trigger | Result after verification |
 |---|---|---|
 | [Pre-release Images](../.github/workflows/prerelease.yml) | Push to `dev` or manual dispatch | Publishes GHCR images tagged `rc-<run>-<attempt>-<sha>` and records all seven digests for the same attempt. It creates no Git tag. |
-| [Release](../.github/workflows/release.yml) | Push of a `v*` tag | Requires the tag to match the chart version and point to the current commit of the repository's default branch. Refuses an existing version tag in the target registries. Publishes versioned images to GHCR and, when configured, Docker Hub. Uploads the installation package and the standalone chart. |
+| [Release](../.github/workflows/release.yml) | Push of a `v*` tag | Requires the tag to match the Chart, OpenAPI and Console product versions and point to the current commit of the repository's default branch. Refuses an existing version tag in the target registries. Publishes versioned images to GHCR and, when configured, Docker Hub. Uploads the installation package and the standalone chart. |
 
 Use the candidate manifest and the installation or upgrade guide from its
 source revision. If an attempt fails, rerun all jobs to publish all components

@@ -1,9 +1,30 @@
 import { expect, test } from '@playwright/test';
+import { documentationSourceBranch } from '../scripts/site-config.mjs';
 
 const base = (process.env.SITE_BASE || '/orbitjob').replace(/\/$/, '');
 const path = (route = '') => `${base}/${route}`;
 
 for (const [locale, title] of [['', 'OrbitJob documentation'], ['zh-cn/', 'OrbitJob 文档']]) {
+  test(`the ${locale || 'English'} documentation identifies its source and edits the selected branch`, async ({ page }) => {
+    const branch = documentationSourceBranch();
+    await page.goto(path(locale));
+    const notice = page.locator('.version-notice');
+    if (branch === 'dev') await expect(notice).toContainText('dev');
+    else await expect(notice).not.toContainText(/\bmain\b|开发分支|development branch/i);
+    const commits = await notice.locator('a[href*="/commit/"]').evaluateAll(links => links.map(link => link.getAttribute('href')));
+    for (const commit of commits) expect(commit).toMatch(/^https:\/\/github\.com\/s3loy\/orbitjob\/commit\/[a-f0-9]{40}$/);
+
+    await page.getByRole('link', { name: locale ? '安装 OrbitJob' : 'Install OrbitJob', exact: true }).click();
+    const source = locale ? 'site/i18n/zh-CN/topics/getting-started.md' : 'docs/getting-started.md';
+    await expect(page.locator(`a[href="https://github.com/s3loy/orbitjob/blob/${branch}/${source}"]`)).toBeVisible();
+    if (branch === 'dev') await expect(page.locator('.sl-banner')).toContainText(locale ? 'dev 开发分支' : 'Development');
+    else await expect(page.locator('.sl-banner')).toHaveCount(0);
+    await page.goto(path(`${locale}docs/reference/http/`));
+    await expect(page.locator(`a[href="https://github.com/s3loy/orbitjob/blob/${branch}/api/openapi.yaml"]`)).toBeVisible();
+    if (branch === 'dev') await expect(page.locator('.sl-banner')).toContainText(locale ? 'dev 开发分支' : 'Development');
+    else await expect(page.locator('.sl-banner')).toHaveCount(0);
+  });
+
   test(`the ${locale || 'English'} docs entry opens the matching home without JavaScript`, async ({ browser }) => {
     const context = await browser.newContext({ javaScriptEnabled: false });
     try {

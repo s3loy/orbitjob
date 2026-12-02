@@ -30,7 +30,7 @@ enable the legacy adapter explicitly.
 | `jobTemplate.command`, `jobTemplate.args` | Literal argument arrays. A shell is used only when explicitly selected as the command. |
 | `jobTemplate.backoffLimit` | Kubernetes Job retry budget within one platform attempt. |
 | `jobTemplate.resources` | CPU, memory and ephemeral-storage requests/limits supported by the execution policy. |
-| `retryPolicy.maxAttempts` | Total platform attempts, including the first. When omitted, the effective value is one attempt. |
+| `retryPolicy.maxAttempts` | Maximum platform Attempts, including the first. Omission resolves to one; an explicit CRD value must be at least one. Version 1 can stop earlier on verified task OOM termination; see [retry behavior](../concepts/execution-model.md#retries-and-deadlines). |
 | `history.successfulRuns`, `history.failedRuns` | Retained terminal runs by outcome. Zero selects the platform default; it does not request unlimited history. |
 
 The Operator considers ScheduledJob cron matches within a one-hour lookback
@@ -74,7 +74,7 @@ security settings are not accepted fields in this API. See
 | `schedule`, `timeZone` | Optional cron schedule and IANA time zone. Empty schedule means manual only; a supplied time zone must still be valid. |
 | `suspend` | Stops automatic scheduling while preserving manual starts. |
 | `concurrencyPolicy` | `Allow` or `Forbid`; WorkflowJob does not support `Replace`. |
-| `timeoutSeconds` | Workflow wall-clock deadline enforced by the Operator walker. An Operator outage delays enforcement. |
+| `timeoutSeconds` | Workflow deadline measured by elapsed time and enforced by the Operator. An Operator outage delays enforcement. |
 | `failPolicy` | `FailFast` (the default) stops creating steps after a terminal step failure; `Continue` keeps evaluating remaining tasks by their dependencies and conditions. See the behavior below. |
 | `tasks` | Nonempty named task list with same-namespace ScheduledJob references. Dependencies must resolve without cycles. |
 | `history` | Terminal workflow history limits by outcome. Zero selects defaults. |

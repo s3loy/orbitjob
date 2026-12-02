@@ -3,11 +3,13 @@ import Header from '../components/Header.astro';
 import catalogEn from '../generated/catalog.json';
 import catalogZh from '../generated/catalog.zh-cn.json';
 import { uiLocale } from '../i18n';
+import { documentationSourceBranch } from '../../scripts/site-config.mjs';
 import '../styles/site.css';
 import '@fontsource/geist/latin-400.css';
 import '@fontsource/geist/latin-500.css';
 const { base, zh, lang, prefix, link, t } = uiLocale(Astro.url.pathname);
 const catalog = zh ? catalogZh : catalogEn;
+const sourceBranch = documentationSourceBranch();
 const englishURL = new URL(`${base}/api/`, Astro.site);
 const chineseURL = new URL(`${base}/zh-cn/api/`, Astro.site);
 const tagSlug = (tag: string) => tag.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -24,7 +26,7 @@ const tags = [...new Set(catalog.operations.map((operation) => operation.tag))];
     <link rel="alternate" hreflang="en" href={englishURL} />
     <link rel="alternate" hreflang="zh-CN" href={chineseURL} />
     <link rel="alternate" hreflang="x-default" href={englishURL} />
-    <meta name="description" content={t('Browse the HTTP API, schemas and request examples for the OrbitJob development version.', '查阅 OrbitJob 开发版本的 HTTP API、数据结构和请求示例。')} />
+    <meta name="description" content={sourceBranch === 'dev' ? t('Browse the HTTP API, schemas and request examples for the OrbitJob dev branch.', '查阅 OrbitJob dev 开发分支的 HTTP API、数据结构和请求示例。') : t('Browse the OrbitJob HTTP API, schemas and request examples.', '查阅 OrbitJob HTTP API、数据结构和请求示例。')} />
     <title>{t('HTTP API explorer — OrbitJob', 'HTTP API 浏览器 — OrbitJob')}</title>
   </head>
   <body class="api-shell">
@@ -33,7 +35,7 @@ const tags = [...new Set(catalog.operations.map((operation) => operation.tag))];
     <main id="api-content">
       <section class="api-intro" aria-labelledby="reference-title">
         <h1 id="reference-title">{t('HTTP API reference', 'HTTP API 参考')}</h1>
-        <p>{t(`Browse ${catalog.operations.length} operations in the development version and copy examples for your API client. Check your installation’s`, `查阅开发版本的 ${catalog.operations.length} 个接口，并将示例复制到 API 客户端。要确认安装环境启用了哪些接口，请读取该环境的`)} <code>/openapi.json</code>{t(' for the routes it enables.', '。')}</p>
+        <p>{sourceBranch === 'dev' ? t(`Browse ${catalog.operations.length} operations from the dev branch and copy examples for your API client. Check your installation’s`, `查阅 dev 开发分支的 ${catalog.operations.length} 个接口，并将示例复制到 API 客户端。要确认安装环境启用了哪些接口，请读取该环境的`) : t(`Browse ${catalog.operations.length} operations and copy examples for your API client. Check your installation’s`, `查阅 ${catalog.operations.length} 个接口，并将示例复制到 API 客户端。要确认安装环境启用了哪些接口，请读取该环境的`)} <code>/openapi.json</code>{t(' for the routes it enables.', '。')}</p>
         <p>{t('The version badge below identifies the OpenAPI document. Send requests from your API client to your installation and keep your credentials in that client.', '下方的版本号标识 OpenAPI 文档。请通过 API 客户端向安装环境发送请求，并在客户端保管凭据。')}</p>
         <ul class="reference-links">
           <li><a href={link('docs/tasks/call-api')}>{t('Authentication and calling examples', '认证方式与调用示例')}</a></li>

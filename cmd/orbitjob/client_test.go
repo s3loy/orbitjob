@@ -75,6 +75,9 @@ func TestConnectionRefusedGetsTheHint(t *testing.T) {
 	if !strings.Contains(err.Error(), "port-forward") {
 		t.Fatalf("connection refused must hint at the port-forward: %v", err)
 	}
+	if strings.Contains(err.Error(), "make kind-env") || strings.Contains(err.Error(), "kubectl -n orbitjob-system") {
+		t.Fatalf("connection failure prescribed an unrelated development installation: %v", err)
+	}
 }
 
 // TestConnectionRefusedForCancel pins the same mapping on the mutating path.

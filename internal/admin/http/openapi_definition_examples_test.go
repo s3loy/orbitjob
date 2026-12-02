@@ -40,12 +40,26 @@ func (exampleImageResolver) Pin(context.Context, string) (string, error) {
 	return "busybox@sha256:" + strings.Repeat("a", 64), nil
 }
 
-func TestOpenAPIDefinitionExamplesPassStandardCreationService(t *testing.T) {
+// The Workflow input is a controlled validation fixture. It does not assert
+// that the referenced ScheduledJob exists in a reader's installation.
+func workflowCreationFixture() definition.ApplyRequest {
+	return definition.ApplyRequest{
+		RequestID: "11111111-1111-4111-8111-111111111111",
+		DryRun:    true,
+		SpecJSON:  `{"executionPolicyVersion":1,"tasks":[{"name":"step","jobRef":{"name":"fixture-job"}}]}`,
+	}
+}
+
+func TestOpenAPIDefinitionExamplesAndFixturesPassStandardCreationService(t *testing.T) {
 	document := ServiceOpenAPIDocument()
 	for _, kind := range []string{"jobs", "workflows"} {
 		t.Run(kind, func(t *testing.T) {
 			operation := document.Paths[adminAPIPrefix+"/definitions/"+kind+"/{namespace}/{name}"].Put
-			raw, err := json.Marshal(operation.RequestBody.Content["application/json"].Example)
+			input := operation.RequestBody.Content["application/json"].Example
+			if kind == "workflows" {
+				input = workflowCreationFixture()
+			}
+			raw, err := json.Marshal(input)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +75,7 @@ func TestOpenAPIDefinitionExamplesPassStandardCreationService(t *testing.T) {
 			store := &exampleDefinitionStore{}
 			service := definition.Service{Backend: backend, Store: store, Images: exampleImageResolver{}}
 			ctx := definition.WithSubject(context.Background(), subject)
-			result, err := service.Apply(ctx, kind, "finance-prod", "billing", request)
+			result, err := service.Apply(ctx, kind, "fixture-namespace", "fixture-definition", request)
 			if err != nil {
 				t.Fatalf("standard creation example is unusable: %v", err)
 			}
@@ -78,7 +92,7 @@ func TestOpenAPIDefinitionExamplesPassStandardCreationService(t *testing.T) {
 				t.Fatal(err)
 			}
 			request.SpecJSON = string(legacy)
-			if _, err := service.Apply(ctx, kind, "finance-prod", "billing", request); !validation.Is(err) || backend.calls != 1 {
+			if _, err := service.Apply(ctx, kind, "fixture-namespace", "fixture-definition", request); !validation.Is(err) || backend.calls != 1 {
 				t.Fatalf("standard service bypassed explicit creation policy: err=%v calls=%d", err, backend.calls)
 			}
 		})

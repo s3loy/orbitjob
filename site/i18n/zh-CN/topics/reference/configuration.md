@@ -9,13 +9,13 @@
 | 范围 | 配置与前提条件 |
 | --- | --- |
 | 镜像 | 使用一个 `global.imageTag` 指定从同一修订版本构建的镜像。为仓库镜像或本地加载的镜像设置拉取策略。 |
-| 数据库 | 提供由 `cmd/configure` 准备的安装 Secret；PostgreSQL 独立于此 Chart 运行。参见[数据库配置](../database-setup.md)。 |
+| 数据库 | 使用配置工具生成凭据，再创建安装 Secret；PostgreSQL 独立于此 Chart 运行。参见[数据库配置](../database-setup.md)。 |
 | 工作区 | `operator.namespaceTenants` 将 Kubernetes 命名空间映射到工作区 ID。遵循[命名空间分配流程](../setup/installation.md#add-an-execution-namespace-for-another-workspace)，保留当前映射并核对渲染后的 RoleBinding。 |
 | Console 访问 | `adminapi.service` 选择暴露方式。`adminapi.ingress` 使用已有控制器，并可选用已有 TLS Secret。配置精确的外部 Console origin。 |
 | 运行时日志 | 归档存储、采集器暂存限制、内部 TLS 和网络策略需要按安装环境准备。参见[执行日志](../execution-logs.md)。 |
 | 资源 | 组件资源请求和限制独立于工作负载容器所接受的资源配置。 |
 
-在终端中从仓库根目录运行以下命令，并按提示输入已准备的 values 文件路径。渲染结果可能包含 TLS 私钥，命令会将其保存到仅当前用户可读写的文件。
+使用 Bash 和 Helm 4，在准备安装的源码检出目录根部运行以下命令。按提示输入已准备的 values 文件路径，以及安装计划中的 Helm 发行实例名称和命名空间。对于已有安装，使用安装记录中的名称。[安装前提条件](../setup/prerequisites.md)和[安装流程](../setup/installation.md)说明如何准备这些输入。渲染结果可能包含 TLS 私钥，命令会将其保存到仅当前用户可读写的文件。
 
 ```bash
 bash -e <<'BASH'
@@ -24,11 +24,18 @@ if [[ ! -f "$values_file" || ! -r "$values_file" ]]; then
   printf '%s\n' 'Enter the path to a readable values file.' >&2
   exit 1
 fi
+IFS= read -r -p 'Helm release name: ' release_name </dev/tty
+IFS= read -r -p 'Release namespace: ' release_namespace </dev/tty
+if [[ ! $release_name =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ||
+      ! $release_namespace =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+  printf '%s\n' 'Enter a valid release name and namespace.' >&2
+  exit 1
+fi
 
-helm lint ./charts/orbitjob -f "$values_file"
+helm lint ./charts/orbitjob --namespace "$release_namespace" -f "$values_file"
 rendered_manifest=$(mktemp "${TMPDIR:-/tmp}/orbitjob-rendered.XXXXXXXX")
-helm template orbitjob ./charts/orbitjob \
-  --namespace orbitjob-system -f "$values_file" > "$rendered_manifest"
+helm template "$release_name" ./charts/orbitjob \
+  --namespace "$release_namespace" -f "$values_file" > "$rendered_manifest"
 printf 'Rendered manifests: %s\n' "$rendered_manifest"
 BASH
 ```
@@ -47,7 +54,7 @@ BASH
 | 日志归档 | 必须提供 `RUNTIME_DSN` |
 | 迁移器 | `MIGRATION_MODE=owner-init` 使用所有者初始化输入；`migrate` 需要 `MIGRATOR_DSN`。角色和校验和输入通道约束参见数据库指南。 |
 
-在 Helm 之外运行组件时，可以从[环境变量示例](../../deploy/env/)开始配置。[数据库配置解析器](../../internal/platform/config/)按上表选择角色和 DSN。
+在 Helm 之外运行组件时，使用[环境变量参考](../../deploy/env/)。本地 Admin API 和 Scheduler 进程可以从工作目录或父目录加载 `.env`；其他名称的文件不会自动加载。日志归档组件读取 Helm 或 Pod 提供的进程环境，不加载 `.env`。直接运行生产进程时，通过进程环境提供为该安装生成的配置值。这些参考文件列出可用变量，不会创建凭据或选择数据库 TLS 设置。[数据库配置解析器](../../internal/platform/config/)按上表选择角色和 DSN。
 
 ## API 与浏览器设置
 

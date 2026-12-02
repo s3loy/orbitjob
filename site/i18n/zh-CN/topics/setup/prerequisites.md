@@ -2,7 +2,7 @@
 
 安装前，先确定由谁提供 PostgreSQL、归档存储和镜像仓库访问权限。OrbitJob 通过 Kubernetes Job 运行工作负载。Chart 会安装控制平面，并为保留的执行输出申请存储。数据库以及部署所需的 Ingress 控制器、公共证书签发服务和监控栈需自行准备。
 
-集群管理员核对以下要求后即可[开始安装](installation.md)。贡献者如需临时 kind 集群，请参阅[本地开发](../local-deployment.md)。
+集群管理员核对以下要求后，继续[安装](installation.md)。贡献者如需临时 kind 集群，请参阅[本地开发](../local-deployment.md)。
 
 ## 选择安装制品
 

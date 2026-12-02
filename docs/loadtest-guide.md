@@ -331,6 +331,9 @@ certificate-chain validation. Keep these limits with reported results.
 
 ## Convenience commands
 
+The convenience script also requires netcat (`nc`) with support for `-z`
+port probes.
+
 `scripts/loadtest-ci.sh smoke` or `standard` automates the local fixture,
 forwarding, reset, generation, prepare, trigger grants, run, settle, verify and
 report sequence. It resets all prior load tenants confirmed as tool-owned before

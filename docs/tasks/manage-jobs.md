@@ -1,7 +1,7 @@
 # Create and update jobs
 
-Use **Jobs** to save a container image, its command and the policies that
-govern each run. Choose manual execution or add a cron schedule. After a save,
+Use **Jobs** to configure a job's container image, command and execution
+policies. Choose manual execution or add a cron schedule. After a save,
 wait for the Operator to publish the revision before triggering it. Runs that
 already started keep the revision they used.
 
@@ -37,7 +37,7 @@ Cluster checking uses a dry-run request. When you save, the Console submits the 
 and its request ID. **Saved version is ready** means that the Operator has
 published the revision. Trigger it separately to start a manual run. Use
 [the first-job tutorial](../tutorials/first-job.md#create-a-job-as-an-author)
-to try the full flow with a small Shell job.
+to complete the flow with a Shell example.
 
 If **Jobs** shows **No execution namespace connected**, open **View workspace
 connection** to confirm your workspace. Installation administrators can use

@@ -86,7 +86,7 @@ export function templateDefaults(id: JobTaskTemplateId): JobTaskTemplateValues {
     case 'message':
       return { message: 'Hello from OrbitJob!' };
     case 'http':
-      return { url: 'https://example.com', expectedStatus: '200', requestTimeout: '10' };
+      return { url: '', expectedStatus: '200', requestTimeout: '10' };
     case 'json':
       return {
         input: '{\n  "service": "orbitjob",\n  "status": "ok"\n}',
@@ -205,7 +205,9 @@ export function compileJobTaskTemplate(
         ],
       };
       behavior = [
-        `Send one GET request to ${requestURL}, without following redirects.`,
+        errors.url
+          ? 'Enter an HTTP or HTTPS endpoint to configure the GET request.'
+          : `Send one GET request to ${requestURL}, without following redirects.`,
         `Use a request timeout of ${requestTimeout} seconds.`,
         `Log the response status and expected status ${expectedStatus}; do not log the response body.`,
         'Exit successfully only when the response status matches; a mismatch or network error fails the task.',

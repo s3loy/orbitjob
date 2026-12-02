@@ -373,6 +373,8 @@ json.dump({"spec": {"volumeClaimTemplates": templates[0]}}, sys.stdout)
 
 暂停提交之前，使用已有安装环境受保护的 libpq 服务及具有 `public.schema_migrations` 表 `SELECT` 权限的账户。确认服务选择目标 PostgreSQL 数据库及 TLS 配置。使用[PostgreSQL 备份流程](backup-and-recovery.md#back-up-postgresql)中的密码文件或服务配置连接。
 
+在当前 Bash 会话中，将 `PGSERVICE` 设置为数据库管理员提供的服务名称。下方迁移查询要求提供该名称，并显式选择该服务；仅在备份子 Shell 中选择的服务不会保留到此处。采集台账前，使用 `psql --dbname="service=$PGSERVICE" -X -w -c '\conninfo'` 核对连接目标。
+
 如果已验证的发行包中的 `orbitjob-configure` 提供 `check-migrations`，请使用该工具。如果候选归档早于此命令，请将 `ORBITJOB_MIGRATION_CHECKER` 设置为已验证且包含该命令的安装包中的配置二进制文件。保持选中审核过的候选 Chart 及组件镜像。源码安装可使用审核过的检出版本中的命令。
 
 ```bash
@@ -381,11 +383,12 @@ migration_checker=(go run ./cmd/configure)
 if [[ -n ${ORBITJOB_MIGRATION_CHECKER:-${ORBITJOB_CONFIGURE:-}} ]]; then
   migration_checker=("${ORBITJOB_MIGRATION_CHECKER:-$ORBITJOB_CONFIGURE}")
 fi
-if test -s "${CANDIDATE_MANIFEST:?Render the candidate first}" &&
+if test -n "${PGSERVICE:?Set the approved installation libpq service name first}" &&
+  test -s "${CANDIDATE_MANIFEST:?Render the candidate first}" &&
   CANDIDATE_MIGRATION_LEDGER=$(mktemp "${TMPDIR:-/tmp}/orbitjob-migration-ledger.XXXXXXXX") &&
   CANDIDATE_MIGRATION_MANIFEST=$(mktemp "${TMPDIR:-/tmp}/orbitjob-migrations.XXXXXXXX") &&
   PGOPTIONS="${PGOPTIONS:+$PGOPTIONS }-c default_transaction_read_only=on" \
-    psql -X -w --csv -v ON_ERROR_STOP=1 \
+    psql --dbname="service=$PGSERVICE" -X -w --csv -v ON_ERROR_STOP=1 \
       -c 'SELECT version, name, checksum FROM public.schema_migrations ORDER BY version;' \
       > "$CANDIDATE_MIGRATION_LEDGER" &&
   helm template "${RELEASE_NAME:?Select the existing release first}" "$CANDIDATE_CHART" \
@@ -463,7 +466,7 @@ verify_upgrade_target
 2. 保存 Function 身份和状态。v0.2.1 为 Function 提供读取和调用接口，没有暂停或恢复写入 API。继续阻止调用方；不要直接在 PostgreSQL 中修改 Function 状态。
 3. 使用 `GET /api/v1/checks/<id>` 读取每个 Check，仅对活动定义使用 `POST /api/v1/checks/<id>/pause` 和 `{"version":N}`，其中 `N >= 1` 为当前定义版本。此操作需要 `check:Get` 和 `check:Pause`。保存租户、ID、`created_at`、原始状态和版本，以及成功响应中的新版本。原本已暂停的 Check 继续保持暂停。收到 409 或写入超时后需要审查；超时后状态相等不能证明存在已确认的维护写入。
 4. 将所有已接受请求的回执与执行台账、JobRun CR 和物理 Kubernetes Job、Pod 关联核对。分页读取 `GET /api/v1/instances`，再读取每个运行的 `GET /api/v1/instances/<run_id>` 和 `GET /api/v1/instances/<run_id>/attempts`。这些读取需要 `instance:List` 和 `instance:Get`；`POST /api/v1/instances/<run_id>/cancel` 需要 `instance:Cancel`。Function 专属运行历史只包含终态运行，因此历史为空不能证明已排空。使用 v0.2.1 支持的筛选条件；不要向其实例 API 发送较新版本的 `ExecutionUnknown` 阶段。
-5. 单独分页检查 Workflow 运行，使用 `GET /api/v1/workflows/<id>/runs` 和 `GET /api/v1/workflows/<id>/runs/<run_id>`，并核对每个运行的步骤。这些读取需要 `workflow:List` 和 `workflow:Get`。v0.2.1 的取消端点 `POST /api/v1/workflows/<id>/runs/<run_id>/cancel` 需要 `workflow:Trigger`。保持旧 Operator 可用，直到现有 Workflow 运行达到已确认终态或取消完成：其 walker 推进已有运行时不会检查任务 Job 的 `spec.suspend`。
+5. 单独分页检查 Workflow 运行，使用 `GET /api/v1/workflows/<id>/runs` 和 `GET /api/v1/workflows/<id>/runs/<run_id>`，并核对每个运行的步骤。这些读取需要 `workflow:List` 和 `workflow:Get`。v0.2.1 的取消端点 `POST /api/v1/workflows/<id>/runs/<run_id>/cancel` 需要 `workflow:Trigger`。保持旧 Operator 可用，直到现有 Workflow 运行达到已确认终态或取消完成：旧 Operator 推进已有运行时不会检查任务 Job 的 `spec.suspend`。
 
 如果无法单独隔离经 Admin API 提交的客户端，在完成上述 API 操作后，保存 Admin API 规格和副本数，再停止其入口。原生 CR 提交者必须另行阻止；无法做到时，应停止升级。保持 Operator 运行以完成排空。Admin API 停止后，通过只读数据库、CR 和物理工作负载检查重新核对并持续维护完整的运行与 Workflow 清单；后续观测不得依赖已停止的 HTTP 接口。
 

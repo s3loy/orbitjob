@@ -43,8 +43,9 @@ API key 以 `otj_` 开头。数据库存储 bcrypt 摘要；正常创建仅返�
 
 已提交密钥但交付失败后，Bootstrap 可以重试交付已配置的明文密钥。它校验现有
 摘要，拒绝存在冲突的文件或 Secret 内容；它不能从数据库恢复明文，也不会静默
-轮换密钥。其 Role 允许在命名空间内创建 Secret，并仅允许按名称获取
-`bootstrap-api-key`，不允许 list/update/patch。已弃用的 `bootstrap.secretName`
+轮换密钥。其 Role 允许在命名空间内创建 Secret，并按名称获取
+`bootstrap-api-key`。全新 Helm 安装时，还可获取 `orbitjob-initial-admin`，
+用于初始化首个 Console 账户。该 Role 不授予 list/update/patch 权限。已弃用的 `bootstrap.secretName`
 值不会改变这一固定目标。
 
 ## 浏览器 Console
@@ -88,8 +89,8 @@ no-referrer。脚本、字体和样式均来自本地；组件库允许内联样
 请求。特权账户变更，以及浏览器中的 API key、策略和分组写入，要求在 15 分钟内
 完成过密码确认。用户操作者 ID 与密钥 ID 保持独立。
 
-浏览器在 `sessionStorage` 中存储不含秘密的已选工作区 ID 和未确认的源控制意图。
-保留的源控制意图按已认证主体、工作区和源隔离，同一主体可以在重新连接后审核。
+浏览器在 `sessionStorage` 中存储不含秘密的已选工作区 ID 和未确认的 **Execution controls** 变更。
+保留的变更按已认证主体、工作区和源隔离，同一主体可以在重新连接后审核。
 退出登录、收到 401 或身份或工作区改变时，受保护的内存查询和操作状态会清除。
 设置、邀请和重置链接的片段会从地址栏移除，并保存在页面内存中。
 一次性密钥结果使用独立于查询和修改缓存的临时存储；丢弃或断开连接会移除它们，断开的客户端会丢弃延迟到达的

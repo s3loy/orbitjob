@@ -18,7 +18,7 @@ This page describes capabilities in the current source. Release availability is 
 | Execution logs | Bounded stdout/stderr and lifecycle evidence retained independently of Job, Pod and run-resource cleanup; authorized reading and audited deletion |
 | Execution policy | Version 1 pins accepted CPU/memory/ephemeral-storage resources and requires retry-safety declaration before repeated execution |
 | Interfaces | Admin HTTP API, generated OpenAPI, Kubernetes CRDs and CLI |
-| Delivery | Installation packages with version-matched Chart, image references, database configuration tools, offline instructions and checksums, Helm with configurable Service exposure and optional same-origin Ingress, source builds and development-cluster tooling |
+| Delivery | Installation packages with version-matched Chart, image references, database configuration tools, registry-mirror and local image-cache guidance, and checksums; Helm with configurable Service exposure and optional same-origin Ingress; source builds and development-cluster tooling |
 | Maintenance | Bounded tenant-scoped SLI replay-detail retirement, ledger-based execution-isolation inventory, and fault-recovery canaries with independent evidence checks |
 
 The [architecture](architecture.md) defines component responsibilities and

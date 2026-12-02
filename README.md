@@ -9,14 +9,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/s3loy/orbitjob/actions/workflows/ci.yml?query=branch%3Adev"><img src="https://github.com/s3loy/orbitjob/actions/workflows/ci.yml/badge.svg?branch=dev" alt="CI on dev"></a>
+  <a href="https://github.com/s3loy/orbitjob/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/s3loy/orbitjob/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://github.com/s3loy/orbitjob/releases"><img src="https://img.shields.io/github/v/release/s3loy/orbitjob?color=3977b8" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-3977b8" alt="BSD 3-Clause license"></a>
 </p>
 
 <p align="center">
   <a href="#get-started">Get started</a> ·
-  <a href="https://dev.orbitjob.pages.dev/">Documentation (dev)</a> ·
+  <a href="https://orbitjob.pages.dev/">Documentation</a> ·
   <a href="#contributing">Contributing</a> ·
   <a href="README.zh.md">Simplified Chinese</a>
 </p>
@@ -47,7 +47,7 @@ known collection gaps.
 
 ## Get started
 
-Build the current development source and run a Shell job on a local kind cluster.
+Build OrbitJob from source and run a Shell job on a local kind cluster.
 For a published release, use the documentation and artifacts from that release's
 Git tag.
 
@@ -63,7 +63,7 @@ Git tag.
 ### Run your first job
 
 ```bash
-git clone --branch dev https://github.com/s3loy/orbitjob.git
+git clone --branch main https://github.com/s3loy/orbitjob.git
 cd orbitjob
 bash scripts/quickstart.sh
 ```
@@ -94,17 +94,17 @@ requires an alternative image-pull route.
 
 ## Documentation
 
-The [documentation preview](https://dev.orbitjob.pages.dev/) tracks `dev`.
-Guides are available in English and [Simplified Chinese](https://dev.orbitjob.pages.dev/zh-cn/).
+The [documentation site](https://orbitjob.pages.dev/) covers installation,
+usage and operations in English and [Simplified Chinese](https://orbitjob.pages.dev/zh-cn/).
 
 <a id="next-steps"></a>
 
 | Start here | What you will find |
 | --- | --- |
 | [Tutorials and tasks](USAGE.md) | Author, trigger and cancel workloads, read logs, and manage access. |
-| [Concepts](https://dev.orbitjob.pages.dev/docs/concepts/) | Definition revisions, Run and Attempt states, retries and execution guarantees. |
-| [Reference](https://dev.orbitjob.pages.dev/docs/reference/) | Workload fields, configuration settings and CLI commands. |
-| [Operations](https://dev.orbitjob.pages.dev/docs/operations/) | Monitoring, backup, recovery and troubleshooting. |
+| [Concepts](https://orbitjob.pages.dev/docs/concepts/) | Definition revisions, Run and Attempt states, retries and execution guarantees. |
+| [Reference](https://orbitjob.pages.dev/docs/reference/) | Workload fields, configuration settings and CLI commands. |
+| [Operations](https://orbitjob.pages.dev/docs/operations/) | Monitoring, backup, recovery and troubleshooting. |
 | [Architecture](docs/architecture.md) | Components, database ownership and Kubernetes execution. |
 | [Security](SECURITY.md) | Authentication, authorization and trust boundaries. |
 
@@ -125,8 +125,7 @@ checks. Contributions target `dev`. Documentation changes follow the
 
 ## Project status
 
-This README describes the current development source. See
-[Releases](https://github.com/s3loy/orbitjob/releases) and the
+See [Releases](https://github.com/s3loy/orbitjob/releases) and the
 [Changelog](CHANGELOG.md) for published versions and release notes.
 The [Release workflow](docs/ci.md#installation-and-image-publication) publishes
 the matching chart package and component images.

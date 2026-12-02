@@ -3,11 +3,18 @@
 # Validate the tag before any release artifact is published. Helm requires a
 # SemVer chart version; rejecting incompatible tags here prevents a workflow
 # from pushing images and failing only when the chart is packaged.
+# The OpenAPI product version and Console package metadata must match as well.
 
 set -euo pipefail
 
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 version=${1:-}
-chart=${2:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/charts/orbitjob/Chart.yaml}
+chart=${2:-$root/charts/orbitjob/Chart.yaml}
+sources=${3:-$root}
+if (( $# > 3 )); then
+  printf 'Usage: %s TAG [CHART [SOURCE_DIRECTORY]]\n' "$0" >&2
+  exit 2
+fi
 prerelease_id='(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)'
 semver="^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-${prerelease_id}(\\.${prerelease_id})*)?$"
 
@@ -49,3 +56,5 @@ for field in version appVersion; do
     exit 1
   fi
 done
+
+python3 "$root/scripts/check-product-versions.py" "${version#v}" "$sources"

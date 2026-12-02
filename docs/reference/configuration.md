@@ -15,15 +15,19 @@ structure and conditional requirements; templates add deployment constraints.
 | Area | Configuration and prerequisite |
 | --- | --- |
 | Images | Set one `global.imageTag` for images built from the same revision. Set the pull policy for registry or locally loaded images. |
-| Database | Supply the installation Secret prepared by `cmd/configure`; PostgreSQL runs separately from this chart. See [database configuration](../database-setup.md). |
+| Database | Generate credentials with the configuration tool, then create the installation Secret; PostgreSQL runs separately from this chart. See [database configuration](../database-setup.md). |
 | Workspaces | `operator.namespaceTenants` maps Kubernetes namespaces to workspace IDs. Follow [the namespace assignment procedure](../setup/installation.md#add-an-execution-namespace-for-another-workspace) to preserve current mappings and check rendered RoleBindings. |
 | Console access | `adminapi.service` selects exposure. `adminapi.ingress` uses an existing controller and optionally an existing TLS Secret. Configure the exact external Console origin. |
 | Runtime logs | Archive storage, collector spool limits, internal TLS and network policy require installation-specific preparation. See [execution logs](../execution-logs.md). |
 | Resources | Component resource requests and limits are separate from the accepted resource profile of workload containers. |
 
-From the repository root, run the following block in a terminal and enter the
-path to your prepared values file. The command saves the rendered manifests to
-a private file because they can contain TLS private keys.
+Use Helm 4. Run the following Bash block from the root of the repository
+checkout you intend to install, then enter the prepared values file, Helm release
+name and release namespace from your installation plan. For an existing
+installation, use its recorded names. The [installation prerequisites](../setup/prerequisites.md)
+and [installation procedure](../setup/installation.md) describe how to prepare
+these inputs. The command saves the rendered manifests to a private file
+because they can contain TLS private keys.
 
 ```bash
 bash -e <<'BASH'
@@ -32,11 +36,18 @@ if [[ ! -f "$values_file" || ! -r "$values_file" ]]; then
   printf '%s\n' 'Enter the path to a readable values file.' >&2
   exit 1
 fi
+IFS= read -r -p 'Helm release name: ' release_name </dev/tty
+IFS= read -r -p 'Release namespace: ' release_namespace </dev/tty
+if [[ ! $release_name =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ||
+      ! $release_namespace =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+  printf '%s\n' 'Enter a valid release name and namespace.' >&2
+  exit 1
+fi
 
-helm lint ./charts/orbitjob -f "$values_file"
+helm lint ./charts/orbitjob --namespace "$release_namespace" -f "$values_file"
 rendered_manifest=$(mktemp "${TMPDIR:-/tmp}/orbitjob-rendered.XXXXXXXX")
-helm template orbitjob ./charts/orbitjob \
-  --namespace orbitjob-system -f "$values_file" > "$rendered_manifest"
+helm template "$release_name" ./charts/orbitjob \
+  --namespace "$release_namespace" -f "$values_file" > "$rendered_manifest"
 printf 'Rendered manifests: %s\n' "$rendered_manifest"
 BASH
 ```
@@ -59,7 +70,14 @@ for application use.
 | Log archive | `RUNTIME_DSN` is required |
 | Migrator | `MIGRATION_MODE=owner-init` uses owner initialization inputs; `migrate` requires `MIGRATOR_DSN`. See the database guide for role and checksum-channel constraints. |
 
-For a process running outside Helm, start with an [environment example](../../deploy/env/).
+For a process running outside Helm, use the [environment variable references](../../deploy/env/).
+Local Admin API and Scheduler processes can load `.env` from their working
+directory or a parent directory; a file under another name is not loaded
+automatically. The log archive reads the environment supplied by Helm or its Pod
+and does not load `.env`. Supply generated
+installation values through the process environment for direct production use.
+The references list variables; they do not create credentials or select database
+TLS settings.
 The [database configuration resolver](../../internal/platform/config/) applies
 the role and DSN selection rules above.
 

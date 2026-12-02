@@ -158,6 +158,7 @@ type Schema struct {
 	Items                *Schema           `json:"items,omitempty"`
 	Required             []string          `json:"required,omitempty"`
 	Enum                 []string          `json:"enum,omitempty"`
+	AnyOf                []Schema          `json:"anyOf,omitempty"`
 	Default              any               `json:"default,omitempty"`
 	Nullable             bool              `json:"nullable,omitempty"`
 	AdditionalProperties any               `json:"additionalProperties,omitempty"`
@@ -461,7 +462,7 @@ func adminAPIRoutes() []routeDefinition {
 			spec: operationDefinition{
 				id:              "listAttempts",
 				summary:         "List run attempts",
-				description:     "List the per-attempt trail for one run. Each attempt is one Kubernetes Job, so the trail answers \"how many times\" with the Job that carried each try. The trail is bounded by the definition's retry policy, so it takes no page parameters.",
+				description:     "List the Attempts for one Run. Each Attempt corresponds to one Kubernetes Job. The definition's retry policy bounds the number of Attempts, so this operation has no pagination parameters.",
 				tags:            []string{"Instances"},
 				parameterModels: []any{instanceRunIDURI{}},
 				responses: []responseDefinition{
@@ -1506,7 +1507,7 @@ func buildOpenAPIDocument(h *Handler, includeAllAdminRoutes bool) OpenAPIDocumen
 		OpenAPI: "3.0.3",
 		Info: OpenAPIInfo{
 			Title:       "OrbitJob API",
-			Version:     "0.1.0",
+			Version:     "0.3.0",
 			Description: "Use the OrbitJob Admin API to manage access and workload definitions, request executions, and read their results. Fetch /openapi.json from your installation to see its enabled routes.",
 		},
 		Paths: map[string]PathItem{},
@@ -1869,6 +1870,10 @@ func (r *schemaRegistry) applySchemaDefaults(name string, schema *Schema) {
 			string(apperror.CodeRateLimited),
 			string(apperror.CodeInternal),
 			string(apperror.CodeServiceUnavailable),
+			"recent_auth_required",
+			"password_link_unavailable",
+			"member_access_changed",
+			"last_workspace_admin",
 		}
 		schema.Properties["code"] = property
 	}

@@ -6,6 +6,7 @@ import { stringify } from 'yaml';
 import { chineseReferenceText } from './localize.mjs';
 import { schemaConstraints } from './schema-constraints.mjs';
 import { alignHeadingIDs } from './translation.mjs';
+import { documentationBanner, documentationSourceBranch } from './site-config.mjs';
 
 export const apiSlug = (name) => name.toLowerCase();
 const cell = (value = '') => String(value).replaceAll('|', '\\|').replaceAll('\n', ' ');
@@ -25,8 +26,71 @@ const tagNotes = {
   'SLO Budgets': ['Read the budget calculated for an SLO after its observations have been evaluated.', '查看 Scheduler 根据观测结果计算出的 SLO 预算。'],
 };
 
+export function requestInputInstructions(id, zh = false) {
+  const text = {
+    createCheck: [
+      'Obtain the actual endpoint, HTTP method and expected status from the service owner. Set `check_config.url` to that endpoint. Ask the installation operator to confirm that probe Pods for this workspace can pull their image and reach the endpoint. Set the schedule and timeout for the service being checked.',
+      '向服务负责人获取实际端点、HTTP 方法和预期状态码，并将 `check_config.url` 设为该端点。请安装运维人员确认此工作区的探测 Pod 可以拉取镜像并访问端点。按所检查服务的要求设置调度和超时。',
+    ],
+    createSLI: [
+      'Select an existing observation source in the authorized workspace and resource group. For a Check, use `check-` followed by its actual numeric ID. For a Job, copy `source_uid` from `GET /api/v1/jobs/{id}`. For a Function, use `function-` followed by its actual definition ID. Set `source_type` to `job_run` and choose criteria supported by that source. A display name or revision ID is not a source UID.',
+      '选择已授权工作区和资源组内实际存在的观测来源。Check 使用 `check-` 加其实际数字 ID；Job 从 `GET /api/v1/jobs/{id}` 复制 `source_uid`；Function 使用 `function-` 加其实际定义 ID。将 `source_type` 设为 `job_run`，并选择该来源支持的条件。显示名称和修订版本 ID 不能代替源 UID。',
+    ],
+    createSLO: [
+      'List and read an accessible SLI in the same workspace, then use its returned ID as `sli_id`. Group-scoped callers must select an SLI in the same group. Set the target and evaluation window from the service objective you intend to measure.',
+      '列出并读取同一工作区内可访问的 SLI，再将返回的 ID 用作 `sli_id`。限定资源组的调用者必须选择同组 SLI。按需要衡量的服务目标设置目标比例和评估窗口。',
+    ],
+    createPolicy: [
+      'Choose the policy name and review every action and resource before submission. The read-only example grants Job definition reads within the selected tenant; `self` resolves to that tenant. The caller must be allowed to delegate those grants under its effective permissions and boundary.',
+      '选择策略名称，提交前逐项审核操作和资源。只读示例授予所选租户内的 Job 定义读取权限，`self` 解析为该租户。调用者的有效权限和边界必须允许委派这些授权。',
+    ],
+    createTenant: [
+      'Choose the actual workspace name and an unused slug, using the workspace-creation grants listed above. A workspace name does not establish permissions or an execution namespace.',
+      '指定实际工作区名称和未使用的 slug，并使用上方列出的工作区创建授权。工作区名称不会授予权限，也不会建立执行命名空间。',
+    ],
+    createResourceGroup: [
+      'Select the authorized target workspace, then choose the actual group name and an unused slug within it. A group label does not grant access to its resources.',
+      '选择已授权的目标工作区，再指定其中的实际资源组名称和未使用的 slug。资源组标签不会授予资源访问权限。',
+    ],
+    createAPIKey: [
+      'Read and review the actual policies in the target workspace before supplying their returned IDs in `policies`. Choose a label for this client and, when required, an existing boundary and resource group that you may delegate. A key name does not grant permissions.',
+      '填写 `policies` 前，先读取并审核目标工作区内的实际策略，再使用返回的 ID。为客户端指定标签；需要边界和资源组时，使用调用者可以委派的已有资源。密钥名称不会授予权限。',
+    ],
+    renameAPIKey: [
+      'Select the actual key by its ID and provide the label to save. Renaming a key does not change its permissions.',
+      '通过实际 ID 选择密钥，并提供要保存的标签。重命名不会改变密钥权限。',
+    ],
+    previewWorkflowSchedule: [
+      'Set the cron expression and IANA time zone for the schedule you intend to inspect. The example previews weekday mornings in UTC. Previewing does not save a Workflow or promise that execution will occur at the returned times.',
+      '设置需要检查的 cron 表达式和 IANA 时区。示例预览 UTC 工作日上午的计划时间。预览不会保存 Workflow，也不保证在返回的时刻执行。',
+    ],
+    createFunction: [
+      'Choose the Function name and an image approved for the workspace execution namespace. The example runs `df -P /` inside a container; use an image that supplies that command and can be pulled by the workload. Saving the definition does not invoke it.',
+      '指定 Function 名称，并选择工作区执行命名空间获准使用的镜像。示例在容器内运行 `df -P /`；实际镜像必须提供该命令，且工作负载能够拉取它。保存定义不会触发调用。',
+    ],
+    updateFunction: [
+      'Read the actual Function before editing. Copy its saved `version` into `expected_version`, and supply the complete mutable definition with the settings you intend to retain. Omitted optional settings resolve to creation defaults. Reload and review after a conflict before submitting a new update.',
+      '编辑前先读取实际 Function，将已保存的 `version` 填入 `expected_version`，并提供包含所有需保留设置的完整可修改定义。省略可选设置时使用创建默认值。发生冲突后，先重新读取并审核，再提交新的更新。',
+    ],
+    applyjobDefinition: [
+      'Select an authorized execution namespace and the actual ScheduledJob name. For a new definition, replace the example `request_id` with a UUID generated once for this exact write intent; retain it on retries. Use an approved image supplying the command, start with `dry_run` set to `true`, and review the returned checked definition before saving. For an update, first read the live definition and supply its UID and resourceVersion.',
+      '选择已授权的执行命名空间和实际 ScheduledJob 名称。新建时，为本次精确写入生成一次 UUID，替换示例中的 `request_id`，重试时沿用。使用获准且提供所需命令的镜像，先将 `dry_run` 设为 `true`，再审核返回的检查结果后保存。更新时，先读取实时定义并提供其 UID 和 resourceVersion。',
+    ],
+    applyworkflowDefinition: [
+      'Read the actual ScheduledJobs in the Workflow namespace and use their names in `tasks[].jobRef.name`. A new version 1 Workflow requires each referenced Job to have a ready active revision with version 1 execution settings and an immutable image digest. Generate a request UUID for the exact write intent and retain it on retries. Start with a dry run; for an update, obtain the live UID and resourceVersion before preparing the write.',
+      '读取 Workflow 命名空间内实际存在的 ScheduledJob，并将其名称填入 `tasks[].jobRef.name`。新建版本 1 Workflow 时，每个引用的 Job 都必须有已就绪的活动修订版本，且使用版本 1 执行设置和不可变镜像摘要。为本次精确写入生成请求 UUID，重试时沿用。先执行 dry run；更新时，在准备写入前获取实时 UID 和 resourceVersion。',
+    ],
+  };
+  const versioned = ['pauseCheck', 'resumeCheck', 'deleteCheck', 'deleteSLI', 'pauseSLO', 'resumeSLO', 'deleteSLO'];
+  if (versioned.includes(id)) return zh
+    ? '先读取目标资源详情，将返回的当前 `version` 填入请求体。发生版本冲突后，重新读取并审核目标；不要自行递增版本或使用假定值。'
+    : 'Read the target resource detail first and copy its returned current `version` into the request body. After a version conflict, reload and review the target; do not increment the version yourself or use an assumed value.';
+  const canonical = { createTenantPolicy: 'createPolicy', createTenantResourceGroup: 'createResourceGroup' }[id] || id;
+  return text[canonical]?.[zh ? 1 : 0] || '';
+}
+
 // Every page is derived from the same contract; no second hand-authored API.
-export async function generateAPI({ spec, operations, output, base, locale = '', englishOutput }) {
+export async function generateAPI({ spec, operations, output, base, locale = '', sourceBranch = documentationSourceBranch(), englishOutput }) {
   const zh = locale === 'zh-cn';
   const schemaHref = (name) => `${base}/docs/reference/http/schemas/${apiSlug(name)}/`;
   const opHref = (id) => `${base}/docs/reference/http/operations/${apiSlug(id)}/`;
@@ -48,10 +112,8 @@ export async function generateAPI({ spec, operations, output, base, locale = '',
       const english = await readFile(path.join(englishOutput, `${id}.md`), 'utf8');
       body = alignHeadingIDs(english.replace(/^---\n[\s\S]*?\n---\n/, '').trim(), body);
     }
-    const banner = zh
-      ? '当前开发版本的 API 参考。实际安装开放的接口以该环境的 /openapi.json 为准。'
-      : 'Development API reference. Read /openapi.json from your installation for its enabled routes.';
-    await writeFile(file, `---\ntitle: ${JSON.stringify(title)}\nslug: ${locale ? `${locale}/` : ''}docs/${id.replace(/\/index$/, '')}\nbanner: ${JSON.stringify({ content: banner })}\neditUrl: https://github.com/s3loy/orbitjob/blob/dev/api/openapi.yaml\n---\n\n${body.trim()}\n`);
+    const banner = documentationBanner(locale, sourceBranch, true);
+    await writeFile(file, `---\ntitle: ${JSON.stringify(title)}\nslug: ${locale ? `${locale}/` : ''}docs/${id.replace(/\/index$/, '')}\n${banner ? `banner: ${JSON.stringify({ content: banner })}\n` : ''}editUrl: https://github.com/s3loy/orbitjob/blob/${sourceBranch}/api/openapi.yaml\n---\n\n${body.trim()}\n`);
     pages.push({ route: `${base}/docs/${id.replace(/\/index$/, '')}/`, title });
   }
   function refs(value) {
@@ -115,9 +177,11 @@ export async function generateAPI({ spec, operations, output, base, locale = '',
     const request = op.requestBody;
     if (request) {
       body += `\n### Request body\n\n${request.required ? 'Required' : 'Optional'}. ${request.description || ''}\n`;
+      const instructions = requestInputInstructions(entry.id, zh);
+      if (instructions) body += `\n${instructions}\n`;
       for (const [media, content] of Object.entries(request.content || {})) {
         body += `\n#### ${media}\n\n${schemaSummary(content.schema)}\n`;
-        if (content.example !== undefined) body += '\nExample body (replace sample resource IDs with your own):' + jsonExample(content.example);
+        if (content.example !== undefined) body += '\nIllustrative request body. Review the input requirements above before preparing your request:' + jsonExample(content.example);
         if (content.examples) body += '\nExamples:\n' + fence(content.examples);
       }
     } else body += '\nThis operation has no request body.\n';

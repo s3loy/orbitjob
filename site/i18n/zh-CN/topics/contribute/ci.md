@@ -38,7 +38,7 @@ Go 工作流从 [go.mod](../go.mod) 读取工具链版本。Govulncheck 如果�
 | 工作流 | 触发条件 | 验收通过后的产物 |
 |---|---|---|
 | [Pre-release Images](../.github/workflows/prerelease.yml) | 推送到 `dev` 或手动触发 | 发布带 `rc-<run>-<attempt>-<sha>` 标签的 GHCR 镜像，并记录同一次尝试的七个镜像摘要。该流程不创建 Git 标签。 |
-| [Release](../.github/workflows/release.yml) | 推送 `v*` 标签 | 要求标签与 Chart 版本一致，并指向仓库默认分支的当前提交。目标镜像仓库中已存在相应版本标签时拒绝发布。向 GHCR 发布版本化镜像，并在配置后向 Docker Hub 发布；上传安装包和独立 Chart。 |
+| [Release](../.github/workflows/release.yml) | 推送 `v*` 标签 | 要求标签与 Chart、OpenAPI 和 Console 的产品版本一致，并指向仓库默认分支的当前提交。目标镜像仓库中已存在相应版本标签时拒绝发布。向 GHCR 发布版本化镜像，并在配置后向 Docker Hub 发布；上传安装包和独立 Chart。 |
 
 使用候选版本清单及该清单所指提交的安装或升级指南。如果一次尝试失败，重新运行全部作业，让所有组件以新标签发布。正式发布禁止覆盖现有版本镜像。如果已有某个组件的版本镜像发布成功，后续步骤却失败了，准备一个新版本。工作流不发布 `latest` 别名，也不会创建 GitHub Release。
 

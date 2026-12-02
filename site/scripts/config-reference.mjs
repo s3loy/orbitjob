@@ -3,9 +3,10 @@ import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { schemaConstraints } from './schema-constraints.mjs';
 import { alignHeadingIDs } from './translation.mjs';
+import { documentationBanner, documentationSourceBranch, documentationSourceRef } from './site-config.mjs';
 const cell = value => String(value ?? '').replaceAll('|','\\|').replaceAll('\n',' ');
 
-export async function generateConfiguration({ repo, output, base, locale = '', sourceRef = 'dev', englishOutput = path.join(repo, 'site/src/content/docs/generated') }) {
+export async function generateConfiguration({ repo, output, base, locale = '', sourceRef = documentationSourceRef(), sourceBranch = documentationSourceBranch(), englishOutput = path.join(repo, 'site/src/content/docs/generated') }) {
   const zh = locale === 'zh-cn';
   const pages = [];
   async function write(id,title,body) {
@@ -32,10 +33,8 @@ export async function generateConfiguration({ repo, output, base, locale = '', s
     }
     const file = path.join(output,`${id}.md`);
     await mkdir(path.dirname(file),{recursive:true});
-    const banner = zh
-      ? '当前开发版本文档。安装时，请使用与所选源码版本对应的 Chart 和组件镜像。'
-      : 'Development documentation. Match the chart and component images to the source revision you install.';
-    await writeFile(file,`---\ntitle: ${JSON.stringify(title)}\nslug: ${zh ? 'zh-cn/' : ''}docs/${id}\nbanner: ${JSON.stringify({ content: banner })}\n---\n\n${body}\n`);
+    const banner = documentationBanner(locale, sourceBranch);
+    await writeFile(file,`---\ntitle: ${JSON.stringify(title)}\nslug: ${zh ? 'zh-cn/' : ''}docs/${id}\n${banner ? `banner: ${JSON.stringify({ content: banner })}\n` : ''}---\n\n${body}\n`);
     pages.push({route:`${base}/docs/${id}/`,title});
   }
   const chart = parse(await readFile(path.join(repo,'charts/orbitjob/values.yaml'),'utf8'));

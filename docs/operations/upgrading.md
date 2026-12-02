@@ -500,6 +500,11 @@ service and an account with `SELECT` on `public.schema_migrations`. Confirm the
 service selects the intended PostgreSQL database and TLS settings. Use a
 password-file or service-profile connection as in the
 [PostgreSQL backup procedure](backup-and-recovery.md#back-up-postgresql).
+Set `PGSERVICE` to the administrator-provided service name in this Bash session.
+The migration query below requires that name and selects it explicitly; a
+service selected only inside a backup subshell does not remain selected here.
+Check its target with `psql --dbname="service=$PGSERVICE" -X -w -c '\conninfo'`
+before collecting the ledger.
 
 Use the verified package's `orbitjob-configure` when it provides
 `check-migrations`. If the candidate archive predates that command, set
@@ -514,11 +519,12 @@ migration_checker=(go run ./cmd/configure)
 if [[ -n ${ORBITJOB_MIGRATION_CHECKER:-${ORBITJOB_CONFIGURE:-}} ]]; then
   migration_checker=("${ORBITJOB_MIGRATION_CHECKER:-$ORBITJOB_CONFIGURE}")
 fi
-if test -s "${CANDIDATE_MANIFEST:?Render the candidate first}" &&
+if test -n "${PGSERVICE:?Set the approved installation libpq service name first}" &&
+  test -s "${CANDIDATE_MANIFEST:?Render the candidate first}" &&
   CANDIDATE_MIGRATION_LEDGER=$(mktemp "${TMPDIR:-/tmp}/orbitjob-migration-ledger.XXXXXXXX") &&
   CANDIDATE_MIGRATION_MANIFEST=$(mktemp "${TMPDIR:-/tmp}/orbitjob-migrations.XXXXXXXX") &&
   PGOPTIONS="${PGOPTIONS:+$PGOPTIONS }-c default_transaction_read_only=on" \
-    psql -X -w --csv -v ON_ERROR_STOP=1 \
+    psql --dbname="service=$PGSERVICE" -X -w --csv -v ON_ERROR_STOP=1 \
       -c 'SELECT version, name, checksum FROM public.schema_migrations ORDER BY version;' \
       > "$CANDIDATE_MIGRATION_LEDGER" &&
   helm template "${RELEASE_NAME:?Select the existing release first}" "$CANDIDATE_CHART" \
@@ -633,8 +639,8 @@ This needs `check:Get` and `check:Pause`. Preserve the original status, tenant,
 ID, creation time, definition version and acknowledged pause response. Keep
 Check definition versions separate from source-control versions. An already
 read batch can still accept a late occurrence, and an older paused Check loop
-may not repair an accepted but unpublished run. A few quiet intervals do not
-prove that such work is drained.
+may not repair an accepted but unpublished run. Observing no activity for
+several intervals does not prove that such work is drained.
 
 ### Upgrades from v0.2.1
 
@@ -671,8 +677,8 @@ following steps before stopping all old writers:
    These reads need `workflow:List` and `workflow:Get`. The v0.2.1 cancel
    endpoint, `POST /api/v1/workflows/<id>/runs/<run_id>/cancel`, needs
    `workflow:Trigger`. Keep the old Operator until existing Workflow runs
-   reach confirmed terminal results or cancellation completes: its walker
-   advances existing runs without checking the task Job's `spec.suspend`.
+   reach confirmed terminal results or cancellation completes: it advances
+   existing runs without checking the task Job's `spec.suspend`.
 
 If clients that submit through the Admin API cannot be isolated separately,
 save its specification and replica count and stop its entry point after the
