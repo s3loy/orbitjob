@@ -17,8 +17,8 @@
     },
     "concepts/security": {
       "source": "SECURITY.md",
-      "englishSha256": "3a9e6220b73f868b118facdae83a508f9e478f5d6724027068e86127484dc5bc",
-      "chineseSha256": "5b4bc0c02fb9ee151fe53e823db827da6990955b52d22bc68ca56a688af63b21"
+      "englishSha256": "b70d3c1018d576fd5cf52752c69d99c12dc07b638b5f2a57639500334f2631b9",
+      "chineseSha256": "2e5d5691e6ed40ddf55767d654ba8a8189485cb0b86f7e971d95fa038844ce62"
     },
     "tasks/manage-jobs": {
       "source": "docs/tasks/manage-jobs.md",
@@ -142,8 +142,8 @@
     },
     "operations/limitations": {
       "source": "docs/known-issues.md",
-      "englishSha256": "039c702717f534d52398b2e7cf7ea80c3c9cfb7a833d20cac94f94850c382408",
-      "chineseSha256": "9bd9cc8973cb442c515fe0625c23da739a3e714f7297a5e4d0433316054d2a65"
+      "englishSha256": "70d69c516a3165bd1f2a612403fd444a64aeaba6a1d6c538b7c99618bca69654",
+      "chineseSha256": "ed1e6293ab6f36b8323d7d76c9f35a1adca21a99f7dbd5d9d99b4854437ecf0c"
     },
     "operations/maintenance": {
       "source": "docs/local-maintenance.md",

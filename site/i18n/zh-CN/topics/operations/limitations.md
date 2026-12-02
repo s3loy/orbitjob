@@ -4,6 +4,14 @@
 
 ## 当前实现缺口
 
+### 数据库尚未完整约束监控派生数据的完整性
+
+审计记录的仅追加缺陷已修复，`orbitjob_admin` 对核心执行台账仅具有读取权限。但 `sli_snapshots` 到 `slis`、`budgets` 到 `slos`，以及 `budget_alerts` 到 SLO 和预算记录的单 ID 外键尚未完整约束租户及父记录的一致性。`orbitjob_admin` 还保留对 `check_runs`、`sli_snapshots`、`budgets` 和 `budget_alerts` 的 `INSERT`、`UPDATE` 及 `DELETE` 权限。因此，直接数据库访问、SQL 注入或遭入侵的内部写入方可以修改这些监控派生数据，或创建不一致的关联。这一限制不能证明普通 HTTP 请求可绕过租户隔离。参阅[问题 #79](https://github.com/s3loy/orbitjob/issues/79)。
+
+### CLI get 命令尚未校验返回资源的 ID
+
+CLI 为 `jobs get`、`checks get` 和 `runs get` 发送请求的 ID，但普通输出和 `--json` 均接受任意正值响应 `id`，不检查其是否与请求的 ID 一致。HTTP 和网络错误处理的修复未覆盖这一身份校验。应将响应 `id` 与目标 ID 比较，或使用显式校验两者相等的 API 客户端。参阅[问题 #83](https://github.com/s3loy/orbitjob/issues/83)。
+
 ### Chart 未提供 Admin 镜像仓库策略配置项
 
 Admin 进程接受 `IMAGE_APPROVED_REGISTRIES` 和 `IMAGE_PRIVATE_REGISTRIES`，但当前 Chart 既没有对应配置项，也没有通用环境变量覆盖项。仅通过 Helm `--set` 无法配置这些进程选项。工作负载仓库需要扩展策略时，应维护经过审查的 Deployment 定制，并单独验证 Admin 的仓库访问与节点镜像拉取。节点级镜像站不会配置 Admin 解析器。参阅[镜像站配置](operations/registry-mirrors.md)。

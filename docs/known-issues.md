@@ -7,6 +7,28 @@ The [project status](status.md) describes the capabilities available in source.
 
 ## Current implementation gaps
 
+### Monitoring derivative integrity is not fully enforced in the database
+
+The audit append-only defect is fixed, and `orbitjob_admin` has read-only access
+to the core execution ledger. However, the single-ID foreign keys from
+`sli_snapshots` to `slis`, from `budgets` to `slos`, and from `budget_alerts`
+to SLO and budget records do not fully enforce tenant and parent consistency.
+`orbitjob_admin` also retains `INSERT`, `UPDATE` and `DELETE` privileges on
+`check_runs`, `sli_snapshots`, `budgets` and `budget_alerts`. Direct database
+access, SQL injection or a compromised internal writer can therefore alter
+these monitoring derivatives or create inconsistent associations. This limit
+does not establish a cross-tenant bypass through ordinary HTTP requests. See
+[issue #79](https://github.com/s3loy/orbitjob/issues/79).
+
+### CLI get commands do not verify the returned resource ID
+
+The CLI sends the requested ID for `jobs get`, `checks get` and `runs get`,
+but regular output and `--json` both accept any positive response `id` without
+checking that it matches the requested ID. The HTTP and network error-handling
+fixes do not address this identity check. Compare the response `id` with the
+intended ID, or use an API client that explicitly checks their equality. See
+[issue #83](https://github.com/s3loy/orbitjob/issues/83).
+
 ### Admin registry policy has no Helm configuration values
 
 The Admin process accepts `IMAGE_APPROVED_REGISTRIES` and
