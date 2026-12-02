@@ -204,9 +204,15 @@ inaccessible references return not-found.
 |---|---|
 | `orbitjob_table_owner` | NOLOGIN owner of schema objects and reviewed security functions |
 | `orbitjob_migrator` | Migration login allowed to assume the table owner |
-| `orbitjob_admin` | Management writes, reviewed account-security calls and read-only execution history |
+| `orbitjob_admin` | Management writes, reviewed account-security calls and reads of the authoritative run ledgers |
 | `orbitjob_runtime` | Operator/scheduler/admission/archive login with required runtime writes |
 | `orbitjob_operator` | NOLOGIN execution grants; not a separately deployed login |
+
+Admin has SELECT-only access to Job definition revisions, Runs, Attempts,
+Workflow Runs and Function invocation history. This boundary does not cover
+all monitoring history: `orbitjob_admin` retains `INSERT`, `UPDATE` and `DELETE`
+on `check_runs`, `sli_snapshots`, `budgets` and `budget_alerts`. Direct application
+database access therefore remains a trusted boundary for those derived records.
 
 Runtime processes must not use installation-owner, table-owner or superuser
 credentials. Operator resolves `OPERATOR_DSN` before its Runtime fallback.

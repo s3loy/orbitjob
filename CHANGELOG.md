@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-Changes prepared for v0.3.0. Release artifacts are not yet published.
+## [0.3.0] - 2026-12-03
 
 ### Upgrade requirements
 
@@ -93,7 +93,8 @@ Changes prepared for v0.3.0. Release artifacts are not yet published.
 - Retain the authenticated actor and persist Check, SLI and SLO mutations with
   their audit records in one transaction. Preserve complete namespaced resource
   identities in audit records through migration 0028 and enforce append-only audit
-  permissions and same-tenant references.
+  permissions. Add tenant-qualified foreign keys from `slos` and
+  `sli_snapshot_events` to `slis`.
 - Accept whole-second SLO windows from 1 second through 8760 hours, inclusive,
   and preserve the accepted value. Advance stale Check plans without
   overwriting newer pause or version changes.
@@ -114,6 +115,18 @@ Changes prepared for v0.3.0. Release artifacts are not yet published.
 
 - `bootstrap.secretName` is ignored. Remove overrides for this value. Bootstrap
   API key delivery uses the fixed `bootstrap-api-key` Secret.
+
+### Known issues
+
+- The CLI commands `jobs get`, `checks get` and `runs get` accept a positive
+  response ID without comparing it with the requested ID. Both default and
+  `--json` output can therefore report success for a mismatched response.
+  See [#83](https://github.com/s3loy/orbitjob/issues/83).
+- Some monitoring derivative tables retain Admin write privileges and lack
+  tenant-qualified foreign keys. Direct database access or an internal writer
+  defect can therefore alter monitoring history or create inconsistent
+  references. Audit history remains append-only.
+  See [#79](https://github.com/s3loy/orbitjob/issues/79).
 
 ## [0.2.1] - 2026-09-21
 
@@ -160,5 +173,6 @@ Changes prepared for v0.3.0. Release artifacts are not yet published.
 - The smoke test's SLI payload names the `job_run` source the ledger cutover
   kept, not the retired `check_run` (`scripts/smoke-test.sh`).
 
-[Unreleased]: https://github.com/s3loy/orbitjob/compare/v0.2.1...main
+[Unreleased]: https://github.com/s3loy/orbitjob/compare/v0.3.0...main
+[0.3.0]: https://github.com/s3loy/orbitjob/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/s3loy/orbitjob/releases/tag/v0.2.1

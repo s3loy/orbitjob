@@ -146,9 +146,13 @@ CheckRun 和告警集合权限必须覆盖整个请求查询域。相关的逐 I
 |---|---|
 | `orbitjob_table_owner` | schema 对象及已审核安全函数的 NOLOGIN 所有者 |
 | `orbitjob_migrator` | 允许切换为表所有者的迁移登录身份 |
-| `orbitjob_admin` | 管理写入、已审核账户安全调用和只读执行历史 |
+| `orbitjob_admin` | 管理写入、已审核账户安全调用和核心执行台账读取 |
 | `orbitjob_runtime` | Operator、Scheduler、准入和归档使用的登录身份，具有所需运行时写入权限 |
 | `orbitjob_operator` | NOLOGIN 执行授权角色；不是独立部署的登录身份 |
+
+Admin 对 Job 定义修订版本、Run、Attempt、Workflow Run 和 Function 调用历史仅有 SELECT 权限。
+该边界不覆盖全部监控历史：`orbitjob_admin` 仍可对 `check_runs`、`sli_snapshots`、`budgets`
+和 `budget_alerts` 执行 `INSERT`、`UPDATE` 和 `DELETE`。因此，对应用数据库的直接访问仍是这些派生记录的信任边界。
 
 运行时进程不得使用安装所有者、表所有者或超级用户凭据。Operator 优先解析
 `OPERATOR_DSN`，随后才使用 Runtime 回退。使用安装实例已配置的 Secret 名称、
