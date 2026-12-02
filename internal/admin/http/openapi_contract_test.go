@@ -99,8 +99,8 @@ func TestOpenAPISchemasDescribeValidatedInputs(t *testing.T) {
 	if min := slo.Properties["target"].Minimum; min == nil || *min != slodomain.MinTarget {
 		t.Errorf("SLO target minimum lost its fractional bound: %+v", min)
 	}
-	if min := slo.Properties["alert_fast_burn_rate"].Minimum; min == nil || *min != 0.1 {
-		t.Errorf("burn rate minimum lost its fractional bound: %+v", min)
+	if alternatives := slo.Properties["alert_fast_burn_rate"].AnyOf; len(alternatives) != 2 || alternatives[1].Minimum == nil || *alternatives[1].Minimum != 0.1 {
+		t.Errorf("burn rate alternatives lost their positive fractional bound: %+v", alternatives)
 	}
 	check := schemas["CreateCheckRequest"]
 	config := check.Properties["check_config"]
@@ -132,7 +132,7 @@ func TestOpenAPIRequestExamplesPassDomainValidation(t *testing.T) {
 		}
 		media := op.RequestBody.Content["application/json"]
 		if media.Example == nil {
-			t.Fatalf("missing runnable request example for %s", path)
+			t.Fatalf("missing technical request example for %s", path)
 		}
 		raw, err := json.Marshal(media.Example)
 		if err != nil {
@@ -142,8 +142,12 @@ func TestOpenAPIRequestExamplesPassDomainValidation(t *testing.T) {
 			t.Fatalf("example does not match request DTO: %v", err)
 		}
 	}
+	// Monitoring inputs here are isolated domain-validation fixtures. The public
+	// contract does not provide endpoints, source identities or SLI IDs for a reader.
 	var check CreateCheckRequest
-	example("/checks", &check)
+	if err := json.Unmarshal([]byte(`{"name":"Probe fixture","check_type":"http_health","check_config":{"url":"http://127.0.0.1:8080/health","method":"GET","expected_status":200},"schedule_type":"interval","interval_sec":60}`), &check); err != nil {
+		t.Fatal(err)
+	}
 	in := check.ToCreateInput()
 	in.TenantID = "01J00000000000000000000000"
 	if _, err := checkdomain.NormalizeCreate(time.Now().UTC(), checkdomain.CreateInput{
@@ -153,12 +157,16 @@ func TestOpenAPIRequestExamplesPassDomainValidation(t *testing.T) {
 		t.Fatalf("check example is unusable: %v", err)
 	}
 	var sli CreateSLIRequest
-	example("/slis", &sli)
+	if err := json.Unmarshal([]byte(`{"name":"Indicator fixture","sli_type":"availability","source_type":"job_run","source_config":{"source_uid":"fixture-source"},"aggregation":"ratio","good_event_criteria":{"status":"success"}}`), &sli); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := slidomain.NormalizeCreate(slidomain.CreateInput{Name: sli.Name, SLIType: sli.SLIType, SourceType: sli.SourceType, SourceConfig: sli.SourceConfig, GoodEventCriteria: sli.GoodEventCriteria}); err != nil {
 		t.Fatalf("SLI example is unusable: %v", err)
 	}
 	var slo CreateSLORequest
-	example("/slos", &slo)
+	if err := json.Unmarshal([]byte(`{"name":"Objective fixture","sli_id":1,"target":0.99,"window_type":"rolling","window_duration":"24h"}`), &slo); err != nil {
+		t.Fatal(err)
+	}
 	sloIn, err := slo.ToCreateInput()
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +187,11 @@ func TestOpenAPIRequestExamplesPassDomainValidation(t *testing.T) {
 	for _, kind := range []string{"jobs", "workflows"} {
 		op := doc.Paths[adminAPIPrefix+"/definitions/"+kind+"/{namespace}/{name}"].Put
 		var request definition.ApplyRequest
-		raw, err := json.Marshal(op.RequestBody.Content["application/json"].Example)
+		input := op.RequestBody.Content["application/json"].Example
+		if kind == "workflows" {
+			input = workflowCreationFixture()
+		}
+		raw, err := json.Marshal(input)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,6 +204,32 @@ func TestOpenAPIRequestExamplesPassDomainValidation(t *testing.T) {
 		if _, _, err := definition.CanonicalSpec(kind, request.SpecJSON); err != nil {
 			t.Fatalf("%s typed example is unusable: %v", kind, err)
 		}
+	}
+}
+
+func TestOpenAPIRequestExamplesDoNotInventExistingInputs(t *testing.T) {
+	want := map[string]bool{
+		"createPolicy": true, "createTenantPolicy": true,
+		"previewWorkflowSchedule": true, "createFunction": true,
+		"applyjobDefinition": true,
+	}
+	doc := ServiceOpenAPIDocument()
+	seen := map[string]bool{}
+	for _, route := range adminAPIRoutes() {
+		op := contractOperation(doc.Paths[toOpenAPIPath(adminAPIPrefix+route.path)], route.method)
+		if op.RequestBody == nil {
+			continue
+		}
+		media := op.RequestBody.Content["application/json"]
+		if (media.Example != nil) != want[op.OperationID] {
+			t.Errorf("%s: public request example must not supply unestablished endpoint, resource or version inputs", op.OperationID)
+		}
+		if media.Example != nil {
+			seen[op.OperationID] = true
+		}
+	}
+	if len(seen) != len(want) {
+		t.Errorf("retained technical examples = %v, want %v", seen, want)
 	}
 }
 

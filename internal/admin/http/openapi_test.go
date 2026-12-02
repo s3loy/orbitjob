@@ -127,6 +127,10 @@ func TestOpenAPIDocument_ErrorCodeEnum(t *testing.T) {
 		"RATE_LIMITED",
 		"INTERNAL_ERROR",
 		"SERVICE_UNAVAILABLE",
+		"recent_auth_required",
+		"password_link_unavailable",
+		"member_access_changed",
+		"last_workspace_admin",
 	}
 	if len(codeSchema.Enum) != len(want) {
 		t.Fatalf("expected code enum length %d, got %d: %v", len(want), len(codeSchema.Enum), codeSchema.Enum)

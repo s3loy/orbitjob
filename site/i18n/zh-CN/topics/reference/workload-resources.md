@@ -21,7 +21,7 @@ OrbitJob 的 Kubernetes 资源使用 `workloads.orbitjob.io/v1alpha1`。通过 C
 | `jobTemplate.command`、`jobTemplate.args` | 字面参数数组。只有显式选择 shell 作为命令时才使用 shell。 |
 | `jobTemplate.backoffLimit` | 一个平台 Attempt 内的 Kubernetes Job 重试预算。 |
 | `jobTemplate.resources` | 执行策略支持的 CPU、内存和临时存储请求及限制。 |
-| `retryPolicy.maxAttempts` | 平台 Attempt 总数，包括首次。省略时只执行一次。 |
+| `retryPolicy.maxAttempts` | 平台 Attempt 数量上限，包括首次。省略时解析为一次；CRD 中显式提供的值必须至少为一。版本 1 在确认任务 OOM 终止后可以提前停止重试；参见[重试行为](../concepts/execution-model.md#retries-and-deadlines)。 |
 | `history.successfulRuns`、`history.failedRuns` | 按结果保留的终态运行。零值选择平台默认值，不表示无限历史。 |
 
 Operator 默认回查一小时内匹配 ScheduledJob cron 表达式的时间。当前 UTC 分钟
@@ -57,7 +57,7 @@ Operator 默认回查一小时内匹配 ScheduledJob cron 表达式的时间。�
 | `schedule`、`timeZone` | 可选 cron 调度和 IANA 时区。空调度表示仅手动；提供的时区仍必须有效。 |
 | `suspend` | 停止自动调度，同时保留手动启动。 |
 | `concurrencyPolicy` | `Allow` 或 `Forbid`；WorkflowJob 不支持 `Replace`。 |
-| `timeoutSeconds` | Workflow 按实际经过时间计算的截止时间，由 Operator 遍历器执行。Operator 故障会延迟超时处理。 |
+| `timeoutSeconds` | Workflow 按实际经过时间计算的截止时间，由 Operator 执行。Operator 故障会延迟超时处理。 |
 | `failPolicy` | `FailFast`（默认值）在步骤进入失败终态后停止创建新步骤；`Continue` 继续按依赖和条件评估其余任务。具体行为见下文。 |
 | `tasks` | 非空命名任务列表，引用同命名空间 ScheduledJob。任务引用的依赖必须存在，且依赖关系不能形成循环。 |
 | `history` | 按结果设置的终态工作流历史限制。零值选择默认值。 |

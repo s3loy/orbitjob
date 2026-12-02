@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { documentationSourceRef } from './site-config.mjs';
 
 export const groups = [
   ['getting-started', 'Getting started', 'Install OrbitJob locally and run your first container job.'],
@@ -64,7 +65,7 @@ export function validateGuides(entries = guides) {
   }
 }
 
-export function rewriteLinks(text, source, routes, base, sourceRef = 'dev') {
+export function rewriteLinks(text, source, routes, base, sourceRef = documentationSourceRef()) {
   let fence;
   const output = [], prose = [];
   const flush = () => {

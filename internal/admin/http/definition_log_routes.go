@@ -74,19 +74,21 @@ func definitionLogRoutes() []routeDefinition {
 		action := "instance:ReadLogs"
 		typ := "instance"
 		id := "getInstanceAttemptLogs"
+		description := "attempt is the positive ledger attempt_number, not the attempt row ID. run_id is the positive Run ledger ID returned by listInstances. Use an ungrouped credential. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. This endpoint does not provide durable log retention; Kubernetes garbage collection can make the snapshot unavailable."
 		var params any = instanceLogPath{}
 		if function {
 			path = "/functions/:id/runs/:run_id/attempts/:attempt/logs"
 			action = "function:ReadLogs"
 			typ = "function"
 			id = "getFunctionAttemptLogs"
+			description = "attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. This endpoint does not provide durable log retention; Kubernetes garbage collection can make the snapshot unavailable."
 			params = functionLogPath{}
 		}
 		resolver := tenantScoped(typ)
 		if !function {
 			resolver = instanceLogARN
 		}
-		routes = append(routes, routeDefinition{method: http.MethodGet, path: path, permission: action, resource: resolver, enabled: func(h *Handler) bool { return h != nil && h.logLocators != nil && h.workloadLogs != nil }, register: func(r gin.IRouter, h *Handler) { r.GET(path, h.readLogs(function)) }, spec: operationDefinition{id: id, summary: "Read bounded retained task logs", description: "attempt is the positive ledger attempt_number, not the attempt row ID. Function run_id is its history UUID, mapped exactly to a ledger execution under the authorized Function parent. No client Pod or namespace locator. Verifies immutable JobRun, Job and Pod ownership; non-streaming task-container snapshot with five-second deadline. A verified Pending Pod can include its reported scheduling condition. Absence is not a durability promise.", tags: []string{"Logs"}, parameterModels: []any{params, logs.Request{}}, responses: append([]responseDefinition{{statusCode: 200, description: "Bounded snapshot or explicit retention/start/availability state", model: logs.Result{}}}, errors...)}})
+		routes = append(routes, routeDefinition{method: http.MethodGet, path: path, permission: action, resource: resolver, enabled: func(h *Handler) bool { return h != nil && h.logLocators != nil && h.workloadLogs != nil }, register: func(r gin.IRouter, h *Handler) { r.GET(path, h.readLogs(function)) }, spec: operationDefinition{id: id, summary: "Read bounded retained task logs", description: description, tags: []string{"Logs"}, parameterModels: []any{params, logs.Request{}}, responses: append([]responseDefinition{{statusCode: 200, description: "Bounded snapshot or explicit retention/start/availability state", model: logs.Result{}}}, errors...)}})
 	}
 	return routes
 }

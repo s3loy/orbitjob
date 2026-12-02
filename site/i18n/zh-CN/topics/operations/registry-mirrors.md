@@ -244,8 +244,14 @@ raise SystemExit(0 if matches else 1)
     printf 'Enter a complete image reference ending in a SHA-256 digest.\n' >&2
     exit 1
   fi
-  if sudo crictl inspecti "$image" >/dev/null 2>&1; then
+  errors=$(mktemp)
+  trap 'rm -- "$errors"' EXIT
+  if sudo crictl inspecti "$image" >/dev/null 2>"$errors"; then
     printf '%s\n' 'This reference already resolves in the local image store. Use an uncached canary.' >&2
+    exit 1
+  elif ! grep -Fq 'rpc error: code = NotFound' "$errors" &&
+    ! { grep -Fq 'no such image ' "$errors" && grep -Fq -- "$image" "$errors"; }; then
+    printf '%s\n' 'The local cache state is unverified. Check node access and the CRI endpoint before pulling.' >&2
     exit 1
   fi
   sudo crictl pull "$image"
@@ -253,15 +259,24 @@ raise SystemExit(0 if matches else 1)
 import json
 import sys
 
-expected = sys.argv[1].rsplit("@", 1)[1]
+def repository_digest(reference):
+    repository, separator, digest = reference.partition("@")
+    if ":" in repository.rsplit("/", 1)[-1]:
+        repository = repository.rsplit(":", 1)[0]
+    return repository + separator + digest
+
+expected = repository_digest(sys.argv[1])
 matches = [ref for ref in json.load(sys.stdin)["status"].get("repoDigests", [])
-           if ref.endswith("@" + expected)]
+           if repository_digest(ref) == expected]
 if not matches:
     raise SystemExit("CRI did not report the expected repository digest.")
 print("\n".join(matches))
 ' "$image"
 )
 ```
+
+返回的摘要必须属于请求的仓库。仅在其他仓库下报告相同摘要，不能确认本次拉取引用。
+首次检查必须明确报告缓存缺失。连接或权限错误不能证明验证节点没有缓存该镜像。
 
 ## 推广或恢复节点路由
 

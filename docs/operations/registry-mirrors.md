@@ -304,8 +304,14 @@ approved registry's logs.
     printf 'Enter a complete image reference ending in a SHA-256 digest.\n' >&2
     exit 1
   fi
-  if sudo crictl inspecti "$image" >/dev/null 2>&1; then
+  errors=$(mktemp)
+  trap 'rm -- "$errors"' EXIT
+  if sudo crictl inspecti "$image" >/dev/null 2>"$errors"; then
     printf '%s\n' 'This reference already resolves in the local image store. Use an uncached canary.' >&2
+    exit 1
+  elif ! grep -Fq 'rpc error: code = NotFound' "$errors" &&
+    ! { grep -Fq 'no such image ' "$errors" && grep -Fq -- "$image" "$errors"; }; then
+    printf '%s\n' 'The local cache state is unverified. Check node access and the CRI endpoint before pulling.' >&2
     exit 1
   fi
   sudo crictl pull "$image"
@@ -313,15 +319,26 @@ approved registry's logs.
 import json
 import sys
 
-expected = sys.argv[1].rsplit("@", 1)[1]
+def repository_digest(reference):
+    repository, separator, digest = reference.partition("@")
+    if ":" in repository.rsplit("/", 1)[-1]:
+        repository = repository.rsplit(":", 1)[0]
+    return repository + separator + digest
+
+expected = repository_digest(sys.argv[1])
 matches = [ref for ref in json.load(sys.stdin)["status"].get("repoDigests", [])
-           if ref.endswith("@" + expected)]
+           if repository_digest(ref) == expected]
 if not matches:
     raise SystemExit("CRI did not report the expected repository digest.")
 print("\n".join(matches))
 ' "$image"
 )
 ```
+
+The returned digest must belong to the requested repository. A matching digest
+reported only under another repository does not confirm this pull reference.
+The initial inspection must report an explicit cache miss. A connection or
+permission error cannot establish that the canary is uncached.
 
 ## Roll out or restore node routes
 

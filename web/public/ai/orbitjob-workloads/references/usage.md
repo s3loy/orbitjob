@@ -5,8 +5,8 @@
 To install OrbitJob locally, start with [Getting started](docs/getting-started.md).
 If you already have workspace access, follow Run your first job (repository: `docs/tutorials/first-job.md`)
 at your installation's `/console/` address. For scripts, use the API address
-and a named key issued by your administrator. These guides describe the
-current source and its matching component images.
+and a named key issued by your administrator. Use documentation and component
+images that match the OrbitJob version you install.
 
 ## Getting started
 

@@ -87,23 +87,53 @@ func TestCheckedJobSchedulePreviewUsesCheckedSpec(t *testing.T) {
 }
 
 type fakeLogReader struct {
-	group  string
+	group   string
+	locator *logs.Locator
+	err     error
+	calls   []logLocatorCall
+}
+
+type logLocatorCall struct {
+	tenantID   string
+	runID      int64
+	functionID int64
+	historyID  string
+	attempt    int
+}
+
+func (r *fakeLogReader) Resolve(_ context.Context, tenant string, runID int64, attempt int) (logs.Locator, error) {
+	r.calls = append(r.calls, logLocatorCall{tenantID: tenant, runID: runID, attempt: attempt})
+	if r.locator != nil {
+		return *r.locator, r.err
+	}
+	return logs.Locator{TenantID: tenant, Attempt: attempt}, r.err
+}
+
+func (r *fakeLogReader) ResolveFunction(_ context.Context, tenant string, functionID int64, historyID string, attempt int) (logs.Locator, error) {
+	r.calls = append(r.calls, logLocatorCall{tenantID: tenant, functionID: functionID, historyID: historyID, attempt: attempt})
+	if r.locator != nil {
+		return *r.locator, r.err
+	}
+	return logs.Locator{TenantID: tenant, Attempt: attempt, GroupID: r.group}, r.err
+}
+
+type fakeLogBackend struct {
 	called bool
+	calls  []logSnapshotCall
+	result *logs.Result
 }
 
-func (r *fakeLogReader) Resolve(context.Context, string, int64, int) (logs.Locator, error) {
-	r.called = true
-	return logs.Locator{TenantID: usecaseTestTenant, Attempt: 1}, nil
-}
-func (r *fakeLogReader) ResolveFunction(context.Context, string, int64, string, int) (logs.Locator, error) {
-	r.called = true
-	return logs.Locator{TenantID: usecaseTestTenant, Attempt: 1, GroupID: r.group}, nil
+type logSnapshotCall struct {
+	locator logs.Locator
+	request logs.Request
 }
 
-type fakeLogBackend struct{ called bool }
-
-func (b *fakeLogBackend) Read(context.Context, logs.Locator, logs.Request) (logs.Result, error) {
+func (b *fakeLogBackend) Read(_ context.Context, locator logs.Locator, request logs.Request) (logs.Result, error) {
 	b.called = true
+	b.calls = append(b.calls, logSnapshotCall{locator: locator, request: request})
+	if b.result != nil {
+		return *b.result, nil
+	}
 	return logs.Result{State: "ready", Text: "bounded"}, nil
 }
 func TestDefinitionRoutesDenyWithoutApplyAndRefuseForeignTargets(t *testing.T) {
@@ -152,10 +182,19 @@ func TestLogRoutesAuthorizeActualFunctionParent(t *testing.T) {
 		{"missing independent grant", "/api/v1/instances/11/attempts/1/logs", "", "", "instance:Get", "orbitjob:*:*:*/*", false, 403},
 		{"group cannot tunnel instance", "/api/v1/instances/11/attempts/1/logs", "group", "group", "instance:ReadLogs", "orbitjob:*:*:*/*", false, 403},
 		{"own grouped function", "/api/v1/functions/7/runs/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/attempts/1/logs", "group", "group", "function:ReadLogs", "orbitjob:*:group:function/7", false, 200},
+		{"ungrouped credential with exact group grant", "/api/v1/functions/7/runs/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/attempts/1/logs", "", "group", "function:ReadLogs", "orbitjob:*:group:function/7", false, 200},
+		{"other exact function", "/api/v1/functions/7/runs/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/attempts/1/logs", "", "group", "function:ReadLogs", "orbitjob:*:group:function/8", false, 403},
+		{"function read does not imply logs", "/api/v1/functions/7/runs/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/attempts/1/logs", "", "group", "function:Get", "orbitjob:*:group:function/7", false, 403},
 		{"wrong grouped function", "/api/v1/functions/7/runs/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/attempts/1/logs", "group", "other", "function:ReadLogs", "orbitjob:*:*:*/*", false, 403},
 		{"actual group deny", "/api/v1/functions/7/runs/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/attempts/1/logs", "", "group", "function:ReadLogs", "orbitjob:*:*:*/*", true, 403},
 		{"no pod locator", "/api/v1/instances/11/attempts/1/logs?pod=foreign", "", "", "instance:ReadLogs", "orbitjob:*:*:*/*", false, 400},
 		{"limits bound", "/api/v1/instances/11/attempts/1/logs?limit_bytes=65537", "", "", "instance:ReadLogs", "orbitjob:*:*:*/*", false, 400},
+		{"zero limits select defaults", "/api/v1/instances/11/attempts/1/logs?tail_lines=0&limit_bytes=0", "", "", "instance:ReadLogs", "orbitjob:*:*:*/*", false, 200},
+		{"maximum limits accepted", "/api/v1/instances/11/attempts/1/logs?tail_lines=500&limit_bytes=65536", "", "", "instance:ReadLogs", "orbitjob:*:*:*/*", false, 200},
+		{"negative line limit refused", "/api/v1/instances/11/attempts/1/logs?tail_lines=-1", "", "", "instance:ReadLogs", "orbitjob:*:*:*/*", false, 400},
+		{"negative byte limit refused", "/api/v1/instances/11/attempts/1/logs?limit_bytes=-1", "", "", "instance:ReadLogs", "orbitjob:*:*:*/*", false, 400},
+		{"line limit bound", "/api/v1/instances/11/attempts/1/logs?tail_lines=501", "", "", "instance:ReadLogs", "orbitjob:*:*:*/*", false, 400},
+		{"function zero limits select defaults", "/api/v1/functions/7/runs/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/attempts/1/logs?tail_lines=0&limit_bytes=0", "group", "group", "function:ReadLogs", "orbitjob:*:group:function/7", false, 200},
 		{"own instance", "/api/v1/instances/11/attempts/1/logs", "", "", "instance:ReadLogs", "orbitjob:*:*:instance/11", false, 200},
 		{"other exact instance", "/api/v1/instances/12/attempts/1/logs", "", "", "instance:ReadLogs", "orbitjob:*:*:instance/11", false, 403},
 	} {

@@ -1219,8 +1219,8 @@ Admin Deployment, follow [Manual initialization](../accounts.md#manual-initializ
 For an initialized database with no usable administrator credential, follow
 [administrator recovery](../accounts.md#recover-installation-administration).
 
-Remove the private rendered manifest when review is complete. Removing a failed
-release does not authorize deleting database or archive data. For a disposable
+Remove the private rendered manifest when review is complete. Handle deletion
+of database or archive data separately from removing a failed release. For a disposable
 cluster, remove the whole isolated environment only after preserving any needed
 evidence; for a retained installation, follow backup, drain and recovery
 procedures before uninstalling.

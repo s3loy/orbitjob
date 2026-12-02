@@ -4,11 +4,13 @@
 
 ## 管理并调用 Function
 
+使用活动工作区，并确认 Operator 正在运行。请安装运维人员确认工作区的执行命名空间，以及该命名空间能够拉取获准镜像并访问命令所需的输入或目标。配置命名空间映射时，Function 调用使用该工作区所映射命名空间中按字典序排列的第一个。显式单租户回退模式使用 Operator Pod 所在命名空间。如果工作区没有执行命名空间，请先由安装运维人员[分配命名空间](../setup/installation.md#add-an-execution-namespace-for-another-workspace)，再等待已保存的 Function 就绪。
+
 创建、编辑和调用 Function 分别需要 `function:Create`、`function:Update` 和 `function:Invoke` 权限。列出 Function 或查询调用历史需要 `function:List`，查看定义或单次调用详情需要 `function:Get`，读取输出需要 `function:ReadLogs`。限定资源组的凭据只能在本组创建 Function。访问已有 Function 及其调用记录时，按已保存的 Function 所属资源组鉴权。显式 Deny 仍然生效。
 
 ### 在 Console 中创建并调用
 
-1. 打开 **Functions → Create a function**。输入名称，检查容器镜像、argv、资源、超时、重试设置及活动或暂停状态。如果准备调用，在 **Invocation state** 中使用 **Active**。
+1. 打开 **Functions → Create a function**。输入名称，检查容器镜像、命令和参数、资源、超时、重试设置及活动或暂停状态。如果准备调用，在 **Invocation state** 中使用 **Active**。
 2. 选择 **Review function**，核对拟保存的配置，再选择 **Confirm save**。
 3. 等待 **Saved version is ready**。调用前，活动执行修订版本必须与已保存的定义版本一致。如果保存时处于暂停状态，先核对状态再发起新调用。
 4. 选择 **Invoke**，核对定义版本，再选择 **Confirm invoke**。调用使用该版本保存的命令和参数。**Wait for an outcome (seconds)** 控制请求等待执行结果的时长。
@@ -20,7 +22,7 @@
 
 保留 JobRun 回执。调用历史仅包含已结束的执行，Operator 写入终态后，调用历史可能稍后才更新。暂时查不到记录不能说明调用失败。可以按以下方式找到本次调用：
 
-1. 在 Console 回执中展开 **Request identity and original response**，保留其 **Occurrence key**。选择 **Check execution history again** 恢复检查。选择 **Open live run**，使用 `instance:List` 和 `instance:Get` 观测活动执行。请求取消需要 `instance:Cancel`。匹配的终态调用出现时，选择 **Open this execution**。**Open invocation history** 打开 Function 的 **Invocations** 标签页，可分页查看较早记录。
+1. 在 Console 回执中展开 **Request identity and original response**，保留其 **Occurrence key**。选择 **Check execution history again** 恢复检查。选择 **Open live run**，使用 `instance:List` 和 `instance:Get` 观测活动执行。请求取消需要 `instance:Cancel`。这些执行台账操作要求使用不受资源组限制的凭据。使用限定资源组的凭据时，通过 Function 的终态调用历史继续查询。匹配的终态调用出现时，选择 **Open this execution**。**Open invocation history** 打开 Function 的 **Invocations** 标签页，可分页查看较早记录。
 2. 使用 API 请求 `GET /api/v1/functions/{id}/runs?occurrence_key=KEY`。将 `id` 设置为被调用 Function 的 ID，将 `KEY` 设置为回执中的确切键。保留历史与执行台账一致时，结果包含终态调用。安装实例的 OpenAPI 文档未列出此筛选项时，使用 `limit=20` 和 `offset` 读取连续页面，匹配返回的 `function_id` 和完整 `occurrence_key`。
 3. 将匹配记录中的 `run_id`（UUID）用于 `GET /api/v1/functions/{id}/runs/{run_id}`，查看结果和各次 Attempt。在 **Execution logs** 中查看保留的输出，也可以请求 `GET /api/v1/functions/{id}/runs/{run_id}/logs/archive`。历史记录的数字 ID 和实例数字 ID 都不能代替该 UUID。
 
@@ -44,9 +46,9 @@
 
 选择 **Copy configuration JSON** 共享已保存 Function 的可编辑字段。JSON 与 Function API 使用的定义请求体一致。在同一工作区创建独立 Function 时，使用新名称以及具有 `function:Create` 权限的账户或 key。
 
-更新将替换完整的可变定义，并要求提供 `expected_version`。编辑现有 Function 时，选择 **Review function**，将变更后的输入与草稿所依据的已保存版本对照。核查中还提供完整的拟议配置。**Keep editing** 保留本地草稿。如果用于比较的版本不可用，并且准备从当前已保存定义重新开始，则使用 **Discard edits and reload current version**。增加 **Retries after the first attempt** 可能允许符合重试条件的失败后启动额外 Attempt。打开核查不会修改已保存定义，也不会调用 Function。
+更新将替换完整的可变定义，并要求提供 `expected_version`。编辑现有 Function 时，选择 **Review function**，将变更后的输入与草稿所依据的已保存版本对照。核查中还提供完整的拟议配置。**Keep editing** 保留本地草稿。如果用于比较的版本不可用，并且准备从当前已保存定义重新开始，则使用 **Discard edits and reload current version**。增加 **Retries after the first attempt** 后，符合重试条件的失败可能触发额外 Attempt。打开核查不会修改已保存定义，也不会调用 Function。
 
-进行下一次更新前，应读取并核查并发版本；省略的可选设置解析为创建默认值。
+如果已保存版本发生变化，再次提交更新前，应读取并核对该版本。省略的可选设置解析为创建默认值。
 
 暂停 Function 阻止新调用。通过回执或 **Invocations** 继续观测已接受的调用。如果确认对话框打开期间其他作者暂停了 Function，请求将被拒绝。在同一对话框中选择 **Read current definition**，核查调用状态和版本。暂停的定义不允许确认。管理 API 不提供 Function 删除操作。
 

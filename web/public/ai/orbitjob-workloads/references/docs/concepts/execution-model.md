@@ -69,6 +69,12 @@ so Kubernetes does not restart a failed container in the same Pod. More Pods or
 another Attempt can still repeat the workload's external effects. Make repeated
 effects safe before enabling either retry mechanism.
 
+For a version 1 revision, a failed Attempt with verified `OOMKilled`
+termination evidence for the `task` container ends the Run as `Failed` without
+another platform Attempt, even if the retry budget has capacity remaining.
+Exit code 137 alone does not establish an OOM kill. Kubernetes backoff within
+the current Attempt remains a separate retry mechanism.
+
 Execution policy version 1 requires `retrySafe: true` when `backoffLimit > 0` or
 `maxAttempts > 1`. It resolves CPU, memory and ephemeral-storage requests/limits
 into the revision. Workload Pods use a non-root UID, RuntimeDefault seccomp,

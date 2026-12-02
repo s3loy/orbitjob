@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-12-01
+Changes prepared for v0.3.0. Release artifacts are not yet published.
 
 ### Upgrade requirements
 
@@ -160,6 +160,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The smoke test's SLI payload names the `job_run` source the ledger cutover
   kept, not the retired `check_run` (`scripts/smoke-test.sh`).
 
-[Unreleased]: https://github.com/s3loy/orbitjob/compare/v0.3.0...dev
-[0.3.0]: https://github.com/s3loy/orbitjob/compare/v0.2.1...v0.3.0
+[Unreleased]: https://github.com/s3loy/orbitjob/compare/v0.2.1...main
 [0.2.1]: https://github.com/s3loy/orbitjob/releases/tag/v0.2.1

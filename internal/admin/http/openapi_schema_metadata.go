@@ -39,6 +39,13 @@ func applyInputSchemaMetadata(t reflect.Type, mode schemaMode, schema *Schema) {
 		describeProperty(schema, "timezone", "IANA time zone used when evaluating the schedule.", checkdomain.DefaultTimezone)
 		describeProperty(schema, "timeout_sec", "Omitted or zero uses the domain default.", checkdomain.DefaultTimeoutSec)
 		describeProperty(schema, "retry_limit", "Omitted or zero uses the domain default.", checkdomain.DefaultRetryLimit)
+		// omitempty lets an explicit zero select the domain default.
+		timeout := schema.Properties["timeout_sec"]
+		timeout.Minimum = numberPointer(0)
+		schema.Properties["timeout_sec"] = timeout
+		retryLimit := schema.Properties["retry_limit"]
+		retryLimit.Maximum = numberPointer(10)
+		schema.Properties["retry_limit"] = retryLimit
 		describeProperty(schema, "priority", "Omitted or zero uses the domain default.", checkdomain.DefaultPriority)
 		describeProperty(schema, "assertion_rules", "Stored rule metadata. Current Kubernetes probes decide outcomes from their exit status; these rules do not add a response-body assertion engine.", nil)
 	case reflect.TypeOf(checkdomain.AssertionRule{}):
@@ -68,6 +75,14 @@ func applyInputSchemaMetadata(t reflect.Type, mode schemaMode, schema *Schema) {
 		describeProperty(schema, "window_duration", "Go duration that resolves to whole seconds, from 1s through 8760h; for example 24h or 720h. Values below 1s or with a fractional-second remainder are rejected with HTTP 400. The d suffix is not supported.", nil)
 		describeProperty(schema, "alert_fast_burn_rate", "Omitted or zero uses the default. Must exceed the effective slow burn rate.", slodomain.DefaultFastBurnRate)
 		describeProperty(schema, "alert_slow_burn_rate", "Omitted or zero uses the default. Must be less than the effective fast burn rate.", slodomain.DefaultSlowBurnRate)
+		for _, name := range []string{"alert_fast_burn_rate", "alert_slow_burn_rate"} {
+			property := schema.Properties[name]
+			positiveMinimum := property.Minimum
+			property.Minimum = numberPointer(0)
+			// Zero selects a default; other values still require the binding minimum.
+			property.AnyOf = []Schema{{Type: property.Type, Maximum: numberPointer(0)}, {Type: property.Type, Minimum: positiveMinimum}}
+			schema.Properties[name] = property
+		}
 	case reflect.TypeOf(CreatePolicyRequest{}):
 		statement := Schema{Type: "object", AdditionalProperties: false, Required: []string{"effect", "action", "resource"}, Properties: map[string]Schema{
 			"effect":   {Type: "string", Enum: []string{"Allow", "Deny"}},
@@ -101,6 +116,9 @@ func applyInputSchemaMetadata(t reflect.Type, mode schemaMode, schema *Schema) {
 	case reflect.TypeOf(WorkflowSchedulePreviewRequest{}):
 		describeProperty(schema, "time_zone", "IANA time zone; response instants are UTC.", "UTC")
 		describeProperty(schema, "count", "Omitted or zero uses the default.", workflowschedule.DefaultPreviewCount)
+		count := schema.Properties["count"]
+		count.Minimum = numberPointer(0)
+		schema.Properties["count"] = count
 	case reflect.TypeOf(VersionRequest{}), reflect.TypeOf(ChangeCheckStatusRequest{}), reflect.TypeOf(ChangeSLOStatusRequest{}):
 		describeProperty(schema, "version", "Current observed resource version. Stale Check/SLO writes return 409; the current SLI delete store returns 404 for either a stale version or an absent row. Reload and review before submitting a new intent.", nil)
 	case reflect.TypeOf(CreateAPIKeyRequest{}):

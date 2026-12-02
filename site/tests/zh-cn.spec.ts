@@ -17,8 +17,8 @@ test('Chinese entry, installation, benchmarks and language switching retain thei
   await expect(page.getByRole('link', { name: '运行第一个作业', exact: true })).toHaveAttribute('href', path('docs/tutorials/first-job/'));
   await page.screenshot({ path: testInfo.outputPath('documentation-zh-desktop.png') });
   await page.getByRole('link', { name: '获取对应的 Chart 和镜像', exact: true }).click();
-  await expect(page).toHaveURL(path('docs/contribute/ci/#installation-and-image-publication'));
-  await expect(page.locator('main #installation-and-image-publication')).toBeInViewport();
+  await expect(page).toHaveURL(path('docs/setup/installation/#use-a-packaged-release'));
+  await expect(page.locator('main #use-a-packaged-release')).toBeInViewport();
   await page.goBack();
   await page.getByRole('link', { name: '在 Workflow 中运行多个作业', exact: true }).click();
   await expect(page).toHaveURL(path('docs/tasks/functions-and-workflows/#create-and-run-a-workflow'));

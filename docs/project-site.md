@@ -56,12 +56,18 @@ complete or understandable.
 English uses the selected site base. Chinese is under `/zh-cn/` within that
 base. The language-specific `/docs/` routes redirect to their home pages.
 Cloudflare and the GitHub documentation workflow link to repository files at
-the build commit. Local builds default to `dev` unless you supply a source
-SHA. Edit links always open the source on `dev`.
+the build commit. Cloudflare's `CF_PAGES_BRANCH` and GitHub's `GITHUB_REF_NAME`
+select the documentation branch: `dev` uses the development preview; `main`
+and other refs use `main`. Local builds default to `main`. Set
+`ORBITJOB_DOCS_SOURCE_SHA` to a full commit SHA to pin repository links in a local
+build. Edit links open the selected documentation branch. Only `dev` builds
+show development-preview banners; official documentation has no source-branch
+label. Publishing documentation does not publish the corresponding release
+artifacts.
 
 ## Local checks
 
-Use Node.js compatible with [site/package.json](../site/package.json), currently
+Use a Node.js version supported by [site/package.json](../site/package.json):
 `>=22.23.4`. From the repository root:
 
 ```bash
@@ -199,10 +205,10 @@ canonical links. The script sets `SITE_BASE=/`, so the artifact is served from
 the domain root.
 
 With this configuration, Cloudflare deploys the production site after
-successful builds of the production branch. The current public
-[development documentation preview](https://dev.orbitjob.pages.dev/) is built
-from `dev`. After a successful preview deployment, use it to verify changes
-before merging them into `main`.
+successful builds of `main` at the [production documentation site](https://orbitjob.pages.dev/).
+The [development documentation preview](https://dev.orbitjob.pages.dev/) is
+built from `dev`. After a successful preview deployment, use it to verify
+changes before merging them into `main`.
 Cloudflare runs the site build and its artifact checks independently of GitHub
 Actions. Before announcing a public URL, confirm the deployment result on that
 host and open the published site.

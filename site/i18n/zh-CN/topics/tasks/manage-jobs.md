@@ -1,6 +1,6 @@
 # 创建和更新作业
 
-在 **Jobs** 中保存容器镜像、命令和运行策略，选择手动运行或添加 cron 调度。保存后，等 Operator 发布修订版本再触发执行。已经启动的运行继续使用各自原先的版本。
+在 **Jobs** 中配置作业的容器镜像、命令和执行策略，选择手动运行或添加 cron 调度。保存后，等待 Operator 发布修订版本再触发执行。已经启动的运行继续使用各自原先的版本。
 
 ## 开始前
 
@@ -16,7 +16,7 @@
 4. 选择 **Review and save**，再选择 **Check against cluster**。检查准确的准入后配置，包括 Kubernetes 准入所做的更改。
 5. 选择 **Save definition**，再选择 **Confirm save**。保留回执，等待 **Saved version is ready** 后再请求运行。
 
-集群检查使用预演请求。保存时，Console 提交已检查配置的摘要和对应请求 ID。看到 **Saved version is ready** 时，Operator 已发布该修订版本。手动作业还需要单独触发。[首个作业教程](../tutorials/first-job.md#create-a-job-as-an-author)用一个简单的 Shell 作业演示这套流程。
+集群检查使用预演请求。保存时，Console 提交已检查配置的摘要和对应请求 ID。看到 **Saved version is ready** 时，Operator 已发布该修订版本。手动作业还需要单独触发。按[首个作业教程](../tutorials/first-job.md#create-a-job-as-an-author)中的 Shell 示例完成这套流程。
 
 如果 **Jobs** 显示 **No execution namespace connected**，打开 **View workspace connection** 确认当前工作区。安装实例管理员可以使用 **Review workspace setup** 检查映射。工作区分配到命名空间后再重新连接。
 

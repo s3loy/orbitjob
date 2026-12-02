@@ -59,7 +59,9 @@ Bootstrap can retry delivery of a configured plaintext key after a committed
 key and failed delivery. It verifies the existing digest and refuses conflicting
 file/Secret contents; it cannot recover plaintext from the database or silently
 rotate it. Its Role permits namespaced Secret creation and a name-restricted
-get of `bootstrap-api-key`, without list/update/patch. The deprecated
+get of `bootstrap-api-key`. On a fresh Helm install, it can also get
+`orbitjob-initial-admin` to initialize the first Console account. The Role
+grants no list/update/patch permission. The deprecated
 `bootstrap.secretName` value does not change that fixed destination.
 
 ## Browser Console
@@ -122,7 +124,7 @@ and browser API-key/policy/group writes require password confirmation within
 15 minutes. User actor IDs remain separate from key IDs.
 
 The browser stores the non-secret selected workspace ID and unconfirmed
-source-control intent in `sessionStorage`. Retained source-control intent is
+changes to **Execution controls** in `sessionStorage`. Retained changes are
 scoped to the authenticated subject, workspace and source; the same subject can
 review it after reconnecting. Protected in-memory query and operation state
 clears on sign-out, a 401 or identity/workspace change.

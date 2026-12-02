@@ -19,8 +19,8 @@ outside the cluster/node storage being protected. Use encryption and access
 controls appropriate for Secrets, account data and raw workload output.
 
 Define the required recovery point, restoration window and original-workload
-reconciliation plan. The project does not establish an RPO or RTO for this
-procedure. A readable archive listing or a successful snapshot request is not
+reconciliation plan. The project does not establish a recovery point objective
+(RPO) or recovery time objective (RTO) for this procedure. A readable archive listing or a successful snapshot request is not
 a tested restoration.
 
 Back up the installation in this order:
@@ -118,6 +118,16 @@ Keep this reference in the maintenance record. Confirm the same release and
 revision when exporting the configuration and keep that release selected
 throughout collection.
 
+Before stopping a running installation for a standalone backup, complete
+[Confirm the upgrade target](upgrading.md#confirm-the-upgrade-target) in this
+same Bash session using the release selected above. That step defines
+`verify_upgrade_target`, which the linked drain and writer-stop commands use.
+Compare its recorded reference with `backup-source.txt`; both must identify
+the same cluster, release, revision and Chart version. The target check requires
+a deployed revision. For a pending or failed Helm operation, first establish
+its outcome through the [installation snapshot](troubleshooting.md#collect-an-installation-snapshot)
+and the existing maintenance record before changing writers.
+
 ## Save Kubernetes configuration and credentials
 
 Before pausing or stopping components, save Helm state and the live Kubernetes
@@ -156,9 +166,8 @@ administrator's protected storage.
 
 The configuration export contains plaintext or base64-encoded secrets; base64
 is not encryption. Store the export separately from reports and ordinary source
-control. Do not blindly apply this export to another cluster: it contains
-server-assigned fields, stored credentials and resource identities that require
-review.
+control. Before applying this export to another cluster, review its
+server-assigned fields, stored credentials and resource identities.
 
 ### Record archive and collector storage for the backup
 

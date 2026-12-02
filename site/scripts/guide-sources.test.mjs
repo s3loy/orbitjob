@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { guides, validateGuides, rewriteLinks } from './guide-sources.mjs';
-import { documentationSourceRef } from './site-config.mjs';
+import { documentationSourceBranch, documentationSourceRef } from './site-config.mjs';
 
 test('topics have distinct sources and structured identities', () => {
   validateGuides();
@@ -18,14 +18,32 @@ test('published source links respect the deployment base and keep fragments', ()
 
 test('published repository source references identify the exact build commit', () => {
   const cloudflare = '1'.repeat(40), actions = '2'.repeat(40);
-  assert.equal(documentationSourceRef({}), 'dev');
+  assert.equal(documentationSourceRef({}), 'main');
   assert.equal(documentationSourceRef({ CF_PAGES_COMMIT_SHA: cloudflare }), cloudflare);
   assert.equal(documentationSourceRef({ ORBITJOB_DOCS_SOURCE_SHA: actions }), actions);
+  assert.equal(documentationSourceRef({ ORBITJOB_DOCS_SOURCE_SHA: actions, CF_PAGES_COMMIT_SHA: cloudflare, CF_PAGES_BRANCH: 'dev' }), actions);
   assert.throws(() => documentationSourceRef({ CF_PAGES_COMMIT_SHA: 'main' }), /full commit SHA/);
   assert.equal(rewriteLinks('[Chart](charts/orbitjob/Chart.yaml)', 'README.md', new Map(), '', actions),
     `[Chart](https://github.com/s3loy/orbitjob/blob/${actions}/charts/orbitjob/Chart.yaml)`);
   assert.equal(rewriteLinks('[Code](internal/core/)', 'CONTRIBUTING.md', new Map(), '', actions),
     `[Code](https://github.com/s3loy/orbitjob/tree/${actions}/internal/core/)`);
+});
+
+test('source branches follow main production and dev preview deployments', () => {
+  for (const [env, branch] of [
+    [{}, 'main'],
+    [{ CF_PAGES_BRANCH: 'main' }, 'main'],
+    [{ CF_PAGES_BRANCH: 'dev' }, 'dev'],
+    [{ GITHUB_REF_NAME: 'dev' }, 'dev'],
+    [{ CF_PAGES_BRANCH: 'main', GITHUB_REF_NAME: 'dev' }, 'main'],
+    [{ GITHUB_REF_NAME: 'v0.3.0' }, 'main'],
+    [{ GITHUB_REF_NAME: '123/merge' }, 'main'],
+  ]) {
+    assert.equal(documentationSourceBranch(env), branch);
+    assert.equal(documentationSourceRef(env), branch);
+    const sha = '3'.repeat(40);
+    assert.equal(documentationSourceRef({ ...env, CF_PAGES_COMMIT_SHA: sha }), sha);
+  }
 });
 
 test('link rewriting preserves inline literals and CommonMark fences', () => {

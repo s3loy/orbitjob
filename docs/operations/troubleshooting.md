@@ -475,7 +475,8 @@ or filter problem.
 
 The Admin Service's `/healthz` does not check the database. Scheduler and
 Operator readiness include a database ping, but neither proves an accepted Job
-has completed. A quiet control plane can still have retained physical execution.
+has completed. Workloads can still be running when no control plane activity
+is observed.
 
 For `ExecutionUnknown` or `CancelUnknown`, inspect original attempt identity,
 unknown reason, first unknown time and stored stop evidence. Restore trustworthy

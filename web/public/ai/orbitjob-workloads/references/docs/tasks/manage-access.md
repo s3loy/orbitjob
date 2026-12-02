@@ -42,9 +42,9 @@ budgets and alerts. A grant for a parent definition does not imply every derived
 read. Explicit Deny and policy boundaries remain effective even when another
 policy allows an action.
 
-Job, Workflow and instance surfaces require credentials without a resource-group
+Job, Workflow and instance operations require credentials without a resource-group
 restriction when they cannot enforce group scope. Checks, Functions and monitoring
-surfaces resolve their persisted parent group. A request reference or guessed
+operations resolve their persisted parent group. A request reference or guessed
 resource ID grants no permission.
 
 ## Set up a workspace for a team

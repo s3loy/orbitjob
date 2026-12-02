@@ -12,10 +12,10 @@
 
 ## 安装到 kind
 
-1. 克隆仓库并运行快速安装脚本。如果你已经克隆仓库，在仓库根目录运行最后一条命令即可。
+1. 克隆仓库并运行快速安装脚本。已有源码目录时，在仓库根目录运行快速安装命令。
 
    ```bash
-   git clone --branch dev https://github.com/s3loy/orbitjob.git
+   git clone --branch main https://github.com/s3loy/orbitjob.git
    cd orbitjob
    bash scripts/quickstart.sh
    ```
@@ -78,7 +78,7 @@
 
 2. 选择 **Review and save**，然后选择 **Check against cluster**。Admin API 需要访问镜像仓库以解析标签，kind 节点需要能够拉取解析出的镜像。核对镜像摘要，选择 **Save definition**，再选择 **Confirm save**。
 3. 等待 **Saved version is ready**。选择 **Run once**，再选择 **Confirm run**。从回执打开 **View run**，等待 Run 进入 `Succeeded`。
-4. 在 **Execution logs** 中查看 `hello from OrbitJob`，需要时选择 **Refresh output**。这个作业没有定时计划，需要检查时可再次手动运行。完成后，在端口转发所在的终端按 Ctrl+C 停止转发。
+4. 在 **Execution logs** 中查看 `hello from OrbitJob`，需要时选择 **Refresh output**。该作业没有定时计划。需要复查时，再次手动触发执行。完成后，在端口转发所在的终端按 Ctrl+C 停止转发。
 
 ## 接下来
 

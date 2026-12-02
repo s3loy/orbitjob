@@ -123,9 +123,6 @@ The `RELEASE` file identifies the selected source revision and version.
 Keep the Chart, `release-images.yaml`, database configuration binary and
 `orbitjob` CLI from that same package.
 
-The local kind preview uses a separate bundle with its own instructions and
-image archives.
-
 For a new installation, start with the [prerequisites](docs/setup/prerequisites.md)
 and [installation guide](docs/setup/installation.md) included here.
 
@@ -146,6 +143,7 @@ printf '\nAdditional reference material is available at the [recorded repository
 
 # Include the reader's path from installation through the first Job and log check.
 installation_docs=(
+    CHANGELOG.md
     SECURITY.md
     api/openapi.yaml
     docs/setup/prerequisites.md
@@ -172,26 +170,22 @@ installation_docs=(
     docs/reference/workload-resources.md
     docs/tasks/call-api.md
     docs/tasks/cancel-a-run.md
+    docs/tasks/checks-and-slos.md
     docs/tasks/functions-and-workflows.md
     docs/tasks/manage-access.md
     docs/tasks/manage-jobs.md
     docs/tasks/read-logs.md
     docs/tasks/trigger-and-observe.md
     docs/tutorials/first-job.md
-    docs/verification.md
 )
 for doc in "${installation_docs[@]}"; do
     mkdir -p -- "$bundle/$(dirname -- "$doc")"
     cp -- "$root/$doc" "$bundle/$doc"
 done
 
-# Keep links to repository-only material at the revision recorded in RELEASE.
-source_revision_url="https://github.com/s3loy/orbitjob/blob/$revision"
-sed \
-    -e "s|](status\.md)|]($source_revision_url/docs/status.md)|g" \
-    -e "s|](\.\./CONTRIBUTING\.md#|]($source_revision_url/CONTRIBUTING.md#|g" \
-    -e "s|](tasks/checks-and-slos\.md#|]($source_revision_url/docs/tasks/checks-and-slos.md#|g" \
-    "$root/docs/verification.md" > "$bundle/docs/verification.md"
+# Keep repository-only references at the revision recorded in RELEASE and
+# reject missing files or Markdown fragments before producing an archive.
+python3 "$root/scripts/package_documentation.py" "$root" "$bundle" "$revision"
 
 (
     cd -- "$root"
