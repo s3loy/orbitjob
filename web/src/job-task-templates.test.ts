@@ -17,7 +17,6 @@ function compile(id: JobTaskTemplateId, values: JobTaskTemplateValues = {}) {
 describe('common Job task templates', () => {
   it.each([
     ['message', 'busybox:1.37.0', ['printf']],
-    ['http', 'python:3.14-slim', ['python', '-c']],
     ['json', 'python:3.14-slim', ['python', '-c']],
   ] as const)('compiles the %s defaults to a manual Job without retries', (id, image, command) => {
     const result = compile(id);
@@ -38,16 +37,18 @@ describe('common Job task templates', () => {
     expect(result.draft).not.toHaveProperty('sourceFormSpec');
   });
 
-  it('offers descriptions and complete editable defaults for every template', () => {
+  it('offers descriptions and editable input fields for every template', () => {
     expect(jobTaskTemplates.map(({ id }) => id)).toEqual(['message', 'http', 'json']);
     for (const template of jobTaskTemplates) {
       expect(template.title.length).toBeGreaterThan(0);
       expect(template.description.length).toBeGreaterThan(0);
-      expect(compileJobTaskTemplate(template.id, {}, '').draft?.namespace).toBe('');
+      const values: JobTaskTemplateValues =
+        template.id === 'http' ? { url: 'http://127.0.0.1:8080/health' } : {};
+      expect(compileJobTaskTemplate(template.id, values, '').draft?.namespace).toBe('');
     }
     expect(templateDefaults('message')).toEqual({ message: 'Hello from OrbitJob!' });
     expect(templateDefaults('http')).toEqual({
-      url: 'https://example.com',
+      url: '',
       expectedStatus: '200',
       requestTimeout: '10',
     });
@@ -56,6 +57,28 @@ describe('common Job task templates', () => {
       status: 'ok',
     });
     expect(templateDefaults('json')).toMatchObject({ operation: 'format', field: 'status' });
+  });
+
+  it('requires the supplied HTTP endpoint before producing an applicable task', () => {
+    for (const values of [{}, templateDefaults('http'), { url: '' }]) {
+      const result = compileJobTaskTemplate('http', values, 'workspace-jobs');
+      expect(result.draft).toBeUndefined();
+      expect(result.errors.url).toContain('absolute HTTP or HTTPS URL');
+      expect(result.behavior.join(' ')).not.toContain('example.com');
+    }
+    const url = 'http://127.0.0.1:8080/health';
+    const result = compile('http', { url });
+    expect(result.errors).toEqual({});
+    expect(result.draft).toMatchObject({
+      kind: 'ScheduledJob',
+      namespace: 'workspace-jobs',
+      image: 'python:3.14-slim',
+      command: ['python', '-c'],
+      schedule: '',
+      attempts: '1',
+      backoff: '0',
+      args: [HTTP_TASK_CODE, url, '200', '10'],
+    });
   });
 
   it.each([
@@ -141,7 +164,7 @@ describe('common Job task templates', () => {
     ['requestTimeout', '10\n'],
     ['requestTimeout', ''],
   ])('rejects %s=%j instead of clamping it', (field, value) => {
-    const result = compile('http', { [field]: value });
+    const result = compile('http', { url: 'http://127.0.0.1:8080/health', [field]: value });
     expect(result.draft).toBeUndefined();
     expect(result.errors[field]).toBeTruthy();
   });
@@ -150,11 +173,15 @@ describe('common Job task templates', () => {
     ['100', '1'],
     ['599', '120'],
   ])('accepts HTTP integer bounds %s and %s', (expectedStatus, requestTimeout) => {
-    expect(compile('http', { expectedStatus, requestTimeout }).errors).toEqual({});
+    expect(
+      compile('http', { url: 'http://127.0.0.1:8080/health', expectedStatus, requestTimeout })
+        .errors,
+    ).toEqual({});
   });
 
   it('compiles numeric values canonically without Python integer-string limits', () => {
     const result = compile('http', {
+      url: 'http://127.0.0.1:8080/health',
       expectedStatus: `${'0'.repeat(4400)}200`,
       requestTimeout: '00010',
     });
@@ -294,7 +321,7 @@ describe('common Job task templates', () => {
     defaults.message = 'changed';
     expect(templateDefaults('message').message).toBe('Hello from OrbitJob!');
 
-    const first = compile('http');
+    const first = compile('http', { url: 'http://127.0.0.1:8080/health' });
     first.draft!.command[0] = 'changed';
     first.draft!.args[1] = 'changed';
     first.draft!.tasks.push({
@@ -306,9 +333,9 @@ describe('common Job task templates', () => {
     });
     first.errors.url = 'changed';
     first.behavior.push('changed');
-    const next = compile('http');
+    const next = compile('http', { url: 'http://127.0.0.1:8080/health' });
     expect(next.draft?.command).toEqual(['python', '-c']);
-    expect(next.draft?.args[1]).toBe('https://example.com/');
+    expect(next.draft?.args[1]).toBe('http://127.0.0.1:8080/health');
     expect(next.draft?.tasks).toEqual([]);
     expect(next.errors).toEqual({});
     expect(next.behavior).not.toContain('changed');

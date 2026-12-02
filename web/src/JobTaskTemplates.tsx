@@ -137,7 +137,7 @@ export function JobTaskTemplates({
                   {field(
                     'url',
                     'URL',
-                    'The HTTP or HTTPS address to request when the Job runs.',
+                    'Use the HTTP or HTTPS endpoint supplied by the service owner. Confirm that workload Pods in this workspace can resolve and reach it.',
                     <input
                       {...fieldProps('url')}
                       type="text"
