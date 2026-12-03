@@ -378,26 +378,10 @@ before=$(psql_exec 'SELECT count(*) FROM tenants')
 helm upgrade "$release" "$root/charts/orbitjob" "${helm_args[@]}" --wait --wait-for-jobs --timeout 8m
 assert_eq "$(psql_exec 'SELECT count(*) FROM tenants')" "$before" 'a repeated upgrade leaves the tenant count unchanged'
 
-# The failing migration must sort after every real migration. A version that
-# already exists is skipped by the runner as applied, and a colliding name makes
-# the upgrade fail for the wrong reason, so the destination version is derived
-# as the one after the highest real migration.
-fail_version=$((expected_max + 1))
-fail_dest=$(printf '%04d_fail.up.sql' "$fail_version")
-fixture="$root/deploy/kind/fixtures/fail.up.sql"
-[[ -f $fixture ]] || { printf 'missing failure fixture: %s\n' "$fixture" >&2; exit 1; }
-
 if [[ -z $workdir ]]; then workdir=$(mktemp -d); fi
-cp -R "$root/charts/orbitjob" "$workdir/chart"
-cp "$fixture" "$workdir/chart/migrations/$fail_dest"
-if helm upgrade "$release" "$workdir/chart" "${helm_args[@]}" --wait --wait-for-jobs --timeout 3m; then
-  printf 'failure migration unexpectedly succeeded\n' >&2
-  exit 1
-fi
-assert_eq "$(psql_exec "SELECT count(*) FROM schema_migrations WHERE version=$fail_version")" 0 \
-  "failed migration $fail_version is not recorded"
-assert_eq "$(psql_exec "SELECT to_regclass('public.failure_probe') IS NULL")" t \
-  'failed migration rolled back its CREATE TABLE'
+# shellcheck source=verify-failed-migration.sh
+. "$root/deploy/kind/verify-failed-migration.sh"
+verify_failed_migration
 
 psql_exec "INSERT INTO tenants(id,slug,name,status) VALUES ('retain-marker','retain-marker','retain marker','active') ON CONFLICT DO NOTHING"
 helm uninstall "$release" -n "$namespace" --wait

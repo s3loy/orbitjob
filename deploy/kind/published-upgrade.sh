@@ -69,20 +69,38 @@ upgrade_api() {
 }
 
 run_upgrade_job() {
-  local revision=$1 identity=$2 receipt occurrence runs id details
+  local revision=$1 identity=$2 receipt occurrence runs expected id details source_uid
   local origin="http://127.0.0.1:$upgrade_port/api/v1"
+  source_uid=$(kubectl -n "$upgrade_namespace" get scheduledjob published-upgrade-history -o jsonpath='{.metadata.uid}')
+  [[ -n $source_uid ]] || { echo 'Upgrade fixture has no ScheduledJob UID' >&2; return 1; }
   if ! receipt=$(upgrade_api --data '{}' --header 'Content-Type: application/json' \
     --header "X-OrbitJob-Idempotency-Key: $identity" "$origin/jobs/$revision/trigger"); then
     printf 'Trigger failed for verification request %s: %s\n' "$identity" "$receipt" >&2
     return 1
   fi
-  occurrence=$(jq -er '.occurrence_key | select(length > 0)' <<<"$receipt")
+  occurrence=$(jq -er --arg ns "$upgrade_namespace" '
+    select(.created == true and .trigger == "Manual" and .namespace == $ns) |
+    .occurrence_key | select(type == "string" and length > 0)
+  ' <<<"$receipt") || { echo "Invalid trigger receipt for $identity" >&2; return 1; }
   for _ in $(seq 1 100); do
     runs=$(upgrade_api --get --data-urlencode "occurrence_key=$occurrence" "$origin/instances")
-    id=$(jq -er --arg key "$occurrence" '[.items[] | select(.occurrence_key == $key and .phase == "Succeeded")] | if length == 1 then .[0].id else empty end' <<<"$runs" || true)
-    if [[ -n $id ]]; then
+    # v0.2.1 returns the unfiltered page. Match the trigger locally on both versions.
+    expected=$(jq -c --arg key "$occurrence" --arg uid "$source_uid" --argjson rev "$revision" '
+      .items | if type != "array" then error("invalid upgrade run list") else . end |
+      map(select(.occurrence_key == $key)) |
+      if length == 0 then empty
+      elif length != 1 then error("duplicate upgrade occurrence")
+      else .[0] |
+        if .source_uid != $uid or .revision_id != $rev or (.id | type) != "number" or .id < 1 or .id != (.id | floor)
+        then error("upgrade run identity does not match the requested ScheduledJob revision")
+        elif .phase == "Succeeded" then {id, revision_id, occurrence_key, source_uid}
+        else empty end
+      end
+    ' <<<"$runs") || return 1
+    if [[ -n $expected ]]; then
+      id=$(jq -er '.id' <<<"$expected")
       details=$(upgrade_api "$origin/instances/$id")
-      upgrade_history <<<"$details"
+      upgrade_history "$expected" <<<"$details"
       return
     fi
     sleep 2
@@ -92,9 +110,14 @@ run_upgrade_job() {
 }
 
 upgrade_history() {
-  jq -ceS 'select(.phase == "Succeeded" and (.attempts | length) == 1 and
-    (.attempts[0].kubernetes_job_uid | length) > 0) |
-    {id, revision_id, occurrence_key, source_uid, phase, job_uid: .attempts[0].kubernetes_job_uid}'
+  jq -ceS --argjson expected "$1" '
+    if .id != $expected.id or .revision_id != $expected.revision_id or
+       .occurrence_key != $expected.occurrence_key or .source_uid != $expected.source_uid or
+       .phase != "Succeeded" or (.attempts | type) != "array" or (.attempts | length) != 1 or
+       .attempts[0].run_id != .id or .attempts[0].attempt_number != 1 or
+       (.attempts[0].kubernetes_job_uid | type != "string" or length == 0)
+    then error("upgrade run detail or attempt does not match the expected successful run")
+    else {id, revision_id, occurrence_key, source_uid, phase, job_uid: .attempts[0].kubernetes_job_uid} end'
 }
 
 verify_published_history() {
@@ -104,7 +127,8 @@ verify_published_history() {
   cmp "$workdir/published-ledger" "$workdir/candidate-ledger"
   old_id=$(jq -er '.id' "$workdir/published-run.json")
   start_upgrade_api
-  upgrade_api "http://127.0.0.1:$upgrade_port/api/v1/instances/$old_id" | upgrade_history >"$workdir/candidate-history.json"
+  upgrade_api "http://127.0.0.1:$upgrade_port/api/v1/instances/$old_id" |
+    upgrade_history "$(<"$workdir/published-run.json")" >"$workdir/candidate-history.json"
   cmp "$workdir/published-run.json" "$workdir/candidate-history.json"
   current_revision=$(kubectl -n "$upgrade_namespace" get scheduledjob published-upgrade-history -o jsonpath='{.status.activeRevision}')
   [[ $current_revision =~ ^[1-9][0-9]*$ ]]
@@ -114,12 +138,17 @@ verify_published_history() {
 
 record_published_upgrade() {
   local target=${ORBITJOB_UPGRADE_RECEIPT:-}
-  if [[ -n $target ]]; then
-    jq -n --arg publishedVersion "$published_version" --arg publishedRevision "$published_revision" \
-      --arg namespaceUID "$namespace_uid" --arg candidateImageTag "$tag" \
-      --argjson migrationsBefore "$old_migrations" --argjson migrationsAfter "$migration_count" \
-      --slurpfile preserved "$workdir/published-run.json" --slurpfile candidate "$workdir/candidate-run.json" \
-      '{ $publishedVersion, $publishedRevision, $candidateImageTag, $namespaceUID, $migrationsBefore,
-         $migrationsAfter, preservedRun: $preserved[0], candidateRun: $candidate[0] }' >"$target"
-  fi
+  jq -en --arg publishedVersion "$published_version" --arg publishedRevision "$published_revision" \
+    --arg namespaceUID "$namespace_uid" --arg candidateImageTag "$tag" \
+    --argjson migrationsBefore "$old_migrations" --argjson migrationsAfter "$migration_count" \
+    --slurpfile preserved "$workdir/published-run.json" --slurpfile candidate "$workdir/candidate-run.json" '
+      $preserved[0] as $old | $candidate[0] as $new |
+      if ($preserved | length) != 1 or ($candidate | length) != 1 or
+         $new.source_uid != $old.source_uid or $new.id == $old.id or
+         $new.occurrence_key == $old.occurrence_key or $new.job_uid == $old.job_uid
+      then error("expected distinct runs, occurrences and Kubernetes Jobs for the same upgrade fixture")
+      else { $publishedVersion, $publishedRevision, $candidateImageTag, $namespaceUID,
+             $migrationsBefore, $migrationsAfter, preservedRun: $old, candidateRun: $new } end
+    ' >"$workdir/verified-upgrade.json" || return 1
+  if [[ -n $target ]]; then cp "$workdir/verified-upgrade.json" "$target"; fi
 }
