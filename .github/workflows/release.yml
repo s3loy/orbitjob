@@ -109,13 +109,17 @@ jobs:
             # Docker Hub reports a repository that has never been pushed as
             # insufficient_scope even after a successful login. The first push
             # creates it; an existing readable manifest still succeeds above.
-            if ! grep -Eiq 'not found|manifest unknown|no such manifest|pull access denied|insufficient_scope' <<<"$output"; then
+            missing='not found|manifest unknown|no such manifest'
+            case "$reference" in
+              docker.io/*) missing="$missing|pull access denied|insufficient_scope" ;;
+            esac
+            if ! grep -Eiq "$missing" <<<"$output"; then
               printf '%s\n' "$output" >&2
               echo "could not prove release tag is unused: $reference" >&2
               exit 1
             fi
           }
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           for component in admin-api scheduler operator migrate bootstrap log-archive admission; do
             check_absent "ghcr.io/${owner}/orbitjob-${component}:${VERSION}"
             if [ "$HUB_ENABLED" = true ]; then
