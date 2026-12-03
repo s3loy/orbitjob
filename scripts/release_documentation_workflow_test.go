@@ -43,7 +43,10 @@ func TestReleaseDocumentationVerificationPolicy(t *testing.T) {
 			"include_benchmark_history": "true",
 			"verify_published_upgrade":  "true",
 		}},
-		{"prerelease.yml", nil},
+		{"prerelease.yml", map[string]string{
+			"include_benchmark_history": "${{ github.event_name == 'workflow_dispatch' && inputs.verify_release }}",
+			"verify_published_upgrade":  "${{ github.event_name == 'workflow_dispatch' && inputs.verify_release }}",
+		}},
 	} {
 		t.Run(tc.workflow, func(t *testing.T) {
 			workflow := readReleaseWorkflow(t, tc.workflow)
@@ -73,6 +76,27 @@ func TestReleaseDocumentationVerificationPolicy(t *testing.T) {
 		t.Fatal("release documentation must inherit the event source and honor the historical archive gate")
 	}
 	requireDocumentationReadOnly(t, docs.Permissions)
+}
+
+func TestPreReleaseCanVerifyFormalReleaseGatesBeforeTagging(t *testing.T) {
+	workflow := readReleaseWorkflow(t, "prerelease.yml")
+	var dispatch struct {
+		Inputs map[string]documentationCallInput `yaml:"inputs"`
+	}
+	trigger, ok := workflow.On["workflow_dispatch"]
+	if !ok {
+		t.Fatal("pre-release verification must be available before a formal tag exists")
+	}
+	if err := trigger.Decode(&dispatch); err != nil {
+		t.Fatal(err)
+	}
+	input := dispatch.Inputs["verify_release"]
+	if input.Type != "boolean" || input.Default != false {
+		t.Fatal("formal release checks must be an explicit manual pre-release option")
+	}
+	if _, ok := workflow.On["push"]; !ok {
+		t.Fatal("ordinary development pushes must retain pre-release verification")
+	}
 }
 
 func TestInstallationPrerequisitesFailClosed(t *testing.T) {

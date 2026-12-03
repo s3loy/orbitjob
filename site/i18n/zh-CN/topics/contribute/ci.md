@@ -33,6 +33,8 @@ Go 工作流从 [go.mod](../go.mod) 读取工具链版本。Govulncheck 如果�
 
 正式发布另用可丢弃的集群，从已发布的 v0.2.1 Chart 和按摘要固定的五个镜像执行升级验证。该检查核对原迁移台账和已完成的 Run，验证升级后能执行新的 Run，并确认卸载后仍保留执行命名空间及其中的定义。工作负载执行期间的恢复需要单独验证。
 
+创建正式标签前，针对候选引用手动运行 **Pre-release Images**，并设置 `verify_release=true`。这会启用已发布版本升级和历史基准检查。普通推送不启用这两项检查。该次运行仍发布 `rc-<run>-<attempt>-<sha>` 镜像。标签校验及正式镜像标签的发布仍由 **Release** 执行。
+
 按照[隔离安装流程](local-deployment.md#isolated-installation-and-console-checks)，在本地使用实际 API 和 Kubernetes 集群运行安装版 Console 浏览器测试。任何用例缺失、跳过、失败或重试都会使本地验证失败。验证程序会写入验证回执。
 
 | 工作流 | 触发条件 | 验收通过后的产物 |
@@ -74,6 +76,7 @@ PR 镜像构建和 `make docker-build` 由 Makefile 的 `DOCKER_COMPONENTS` 控�
 ```bash
 gh workflow run loadtest.yml -f profile=standard
 gh workflow run integration.yml
+gh workflow run prerelease.yml --ref dev -f verify_release=true
 gh workflow run docs.yml --ref main
 ```
 

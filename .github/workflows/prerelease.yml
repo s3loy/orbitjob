@@ -19,6 +19,11 @@ on:
     branches:
       - dev
   workflow_dispatch:
+    inputs:
+      verify_release:
+        description: Run the published-release upgrade and benchmark history checks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +40,9 @@ jobs:
   verify:
     name: Verify
     uses: ./.github/workflows/verification.yml
+    with:
+      include_benchmark_history: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_release }}
+      verify_published_upgrade: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_release }}
     permissions:
       contents: read
 

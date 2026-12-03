@@ -167,8 +167,8 @@
     },
     "contribute/ci": {
       "source": "docs/ci.md",
-      "englishSha256": "193bec60b8b8c58e402c2608f117920e2cad9ef4cbe1eb60f9e6b379cd0e9ae7",
-      "chineseSha256": "c130e856ac09fa9cd7c393af9b594e63961e742257954d7e54bb155e74d291de"
+      "englishSha256": "ebe87d4882d58af33999aed64cdb52ad27051a3de2ffc1ef8147dd4d04649438",
+      "chineseSha256": "7ab86cb0162eb6ad1595a7d43f1a807563bc6ee8426c586790a792aeff17506d"
     },
     "contribute/documentation": {
       "source": "docs/project-site.md",

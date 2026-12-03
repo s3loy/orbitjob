@@ -68,6 +68,12 @@ and that a new Run can execute afterward. It then confirms that uninstall
 preserves the execution namespace and its definition. Recovery while a
 workload is running requires separate verification.
 
+Before creating a formal tag, manually dispatch **Pre-release Images** for the
+candidate ref with `verify_release=true`. This enables the published-release
+upgrade and historical benchmark checks. Ordinary pushes leave both disabled.
+The run still publishes `rc-<run>-<attempt>-<sha>` images. Tag validation and
+publication to the formal image tags remain part of **Release**.
+
 Use the [isolated installation procedure](local-deployment.md#isolated-installation-and-console-checks)
 to run the installed Console browser suite locally against the real API and
 Kubernetes. The local verifier rejects missing, skipped, failed or retried
@@ -134,6 +140,7 @@ offer the same manual triggers.
 ```bash
 gh workflow run loadtest.yml -f profile=standard
 gh workflow run integration.yml
+gh workflow run prerelease.yml --ref dev -f verify_release=true
 gh workflow run docs.yml --ref main
 ```
 
