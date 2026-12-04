@@ -151,11 +151,16 @@ export function isAuthoringPath(path: string) {
   );
 }
 
-export function readWorkflowDraft(client: Client, part: string): unknown {
+export function workflowDraftStorageKey(client: Client, part: string) {
   const scope = bindings.get(client);
-  if (!scope) return;
+  return scope && scope + part;
+}
+
+export function readWorkflowDraft(client: Client, part: string): unknown {
+  const key = workflowDraftStorageKey(client, part);
+  if (!key) return;
   try {
-    const data = sessionStorage.getItem(scope + part);
+    const data = sessionStorage.getItem(key);
     return data === null
       ? undefined
       : parse(data, undefined, {
@@ -170,8 +175,8 @@ export function readWorkflowDraft(client: Client, part: string): unknown {
 }
 
 export function writeWorkflowDraft(client: Client, part: string, value: unknown) {
-  const scope = bindings.get(client);
-  if (!scope) return;
+  const key = workflowDraftStorageKey(client, part);
+  if (!key) return;
   if (isDraftPart(part)) {
     const drafts = inMemoryDrafts.get(client) ?? new Set<string>();
     if (hasAuthoringContent(part, value)) drafts.add(part);
@@ -179,10 +184,10 @@ export function writeWorkflowDraft(client: Client, part: string, value: unknown)
     inMemoryDrafts.set(client, drafts);
   }
   try {
-    if (value === undefined) sessionStorage.removeItem(scope + part);
+    if (value === undefined) sessionStorage.removeItem(key);
     else {
       const data = stringify(value);
-      if (data !== undefined) sessionStorage.setItem(scope + part, data);
+      if (data !== undefined) sessionStorage.setItem(key, data);
     }
   } catch {
     // The in-memory draft is still available for this page.

@@ -52,6 +52,20 @@ export const test = base.extend({
         signedIn = false;
         return route.fulfill({ status: 204 });
       }
+      if (path.endsWith('/sessions') && signedIn)
+        return route.fulfill({
+          json: {
+            items: [
+              {
+                id: 'fixture-browser-session',
+                current: true,
+                expires_at: fixtureAccount.expires_at,
+                created_at: '2026-11-15T00:00:00Z',
+                last_seen_at: '2026-11-15T00:00:00Z',
+              },
+            ],
+          },
+        });
       if (path.endsWith('/session'))
         return route.fulfill({
           json: signedIn

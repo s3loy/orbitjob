@@ -2,8 +2,9 @@ import { Button, Dialog, Flex, Text, Tooltip } from '@radix-ui/themes';
 import { Play } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { Job, RunDetail } from '../api/contracts';
+import { JobTriggerRecovery } from '../JobTriggerRecovery';
 import { ErrorState } from '../components';
-import { useOperations } from '../operation-state';
+import { jobTriggerTarget, useOperations } from '../operation-state';
 import { useSession } from '../session';
 import { useAdministrationAuthenticationError } from '../administration-state';
 
@@ -21,7 +22,7 @@ export function TriggerAction({
   const { mode, client } = useSession();
   const rejected = useAdministrationAuthenticationError(client);
   const operations = useOperations();
-  const intent = operations.intents[String(job.id)];
+  const intent = operations.intents[jobTriggerTarget(job)];
   const [open, setOpen] = useState(false);
   const keep = useRef<HTMLButtonElement>(null);
   const accepted = Boolean(intent?.receipt);
@@ -36,11 +37,13 @@ export function TriggerAction({
     >
       <Tooltip
         content={
-          rejected
-            ? 'Sign in again before triggering a run.'
-            : job.suspend
-              ? 'This definition is suspended. Edit definition to resume it before triggering.'
-              : `Request a manual run of ${job.name}`
+          operations.triggerRestoring
+            ? 'Restoring saved trigger requests.'
+            : rejected
+              ? 'Sign in again before triggering a run.'
+              : job.suspend
+                ? 'This definition is suspended. Edit definition to resume it before triggering.'
+                : `Request a manual run of ${job.name}`
         }
       >
         <span>
@@ -49,7 +52,7 @@ export function TriggerAction({
               size="1"
               variant={compact ? 'ghost' : 'solid'}
               color="gray"
-              disabled={job.suspend || Boolean(rejected)}
+              disabled={job.suspend || Boolean(rejected) || operations.triggerRestoring}
               aria-label={`${runOnce ? 'Run once' : 'Trigger'} ${job.name}`}
             >
               {!compact && <Play size={13} />}
@@ -86,7 +89,9 @@ export function TriggerAction({
         <Dialog.Description size="2">
           {accepted
             ? 'The accepted request is shown above. Check its run before starting another.'
-            : `Request a new manual run of ${job.name} in ${job.namespace} using Job revision #${job.id}.`}
+            : intent?.unknown
+              ? `Retry the original request for Job revision #${job.id} with its saved request key.`
+              : `Request a new manual run of ${job.name} in ${job.namespace} using Job revision #${job.id}.`}
         </Dialog.Description>
         {!accepted && relatedRun && (
           <Text as="p" size="2" mt="3">
@@ -107,6 +112,7 @@ export function TriggerAction({
             This action only changes the sample data.
           </Text>
         )}
+        {intent?.unknown && <JobTriggerRecovery intent={intent} />}
         {(rejected || intent?.error) && <ErrorState error={(rejected || intent?.error)!} />}
         <Flex justify="end" gap="3" mt="5" wrap="wrap">
           <Dialog.Close>
@@ -134,7 +140,7 @@ export function TriggerAction({
                 if (await operations.submit(job)) setOpen(false);
               }}
             >
-              {intent?.error
+              {intent?.unknown || intent?.error
                 ? runOnce
                   ? 'Retry same run request'
                   : 'Retry same trigger'

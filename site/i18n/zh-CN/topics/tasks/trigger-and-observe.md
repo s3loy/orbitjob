@@ -15,7 +15,9 @@
 3. 出现 **View run** 时选择该链接。如果从 Job 的 **Runs** 标签页打开记录，将 **Run identity & trigger** 下的 **Occurrence key** 与回执对照。
 4. 查看匹配 Run 的阶段及 Attempt。`Succeeded`、`Failed` 和 `Canceled` 为终态结果。如果 Run 仍在等待或结果未知，[继续跟踪已接受的请求](#follow-the-accepted-request)。
 
-Console 使用稳定的请求键关联操作，并在同一浏览器标签页、账户会话和工作区中跨导航及重新加载保留已接受的 Job 回执。
+发送 Job 触发请求前，Console 会在当前登录及工作区对应的 `sessionStorage` 中保存请求键、来源 UID 和修订版本。在同一浏览器标签页、登录会话和工作区中，已接受回执及未确认请求会跨导航和重新加载保留。重新加载不会发送触发请求。Console 无法验证会话，或无法保存并读回恢复记录时，会阻止新的触发请求。
+
+关闭标签页、清除浏览器存储或重新登录后，这些记录可能无法恢复。执行上述操作前，在浏览器外保留尚未解决的请求键。不同标签页之间不会持续同步这些记录。
 
 在 Run 中，**Run revision** 标识该次执行使用的定义。对于 Job Run，选择 **Recorded Job definition** 检查已保存的镜像、命令、参数、超时、计划，以及已保存的资源请求量和限制量。定义必须仍被保留，且需要对 Run 修订版本具有 `job:Get` 权限。具有访问权限时，**Open current job** 打开活动 Job 定义。使用其配置解释早期 Run 前，请对照修订版本号。
 
@@ -123,7 +125,36 @@ Operator 观察前，空阶段是有效状态。
 
 ## 恢复不确定的触发
 
-如果响应丢失，保留原始 Job 修订版本 ID 和请求键，同时保留其 `source_uid`。使用[只读 API 恢复流程](call-api.md#recover-a-trigger-without-its-receipt)从执行台账查找原始触发标识，包括 Job 活动修订版本改变后的情况。对于较早的安装版本，仅当原始修订版本仍处于活动状态并可核对保留请求时，才可使用原始键重新发出相同触发请求。新键或新修订版本可能启动独立的工作。仅对具有保留标识的请求配置自动重试。如果恢复结果仍未确认，请管理员先核对原始执行证据，再请求替代执行。
+在 Console 中打开 **Activity**，或重新打开原修订版本的 **Trigger**。未确认请求会显示 **Job revision**、**Source UID** 和 **Request key**。使用 **Copy request key** 保留原键。**Retry same trigger** 需要明确操作，并复用该键，包括重新加载之后的重试。
+
+原修订版本改变后，查找 Console 请求时，请保持原始用户登录同一安装实例。在该安装实例页面打开浏览器开发者控制台，执行以下只读请求。按提示输入原始工作区 ID、**Job revision**、**Source UID** 和 **Request key**。修订版本 ID 保持为字符串。
+
+```javascript
+{
+  const workspace = prompt('Original workspace ID');
+  const revision = prompt('Original Job revision');
+  const source = prompt('Original Source UID');
+  const key = prompt('Original Request key');
+  if (![workspace, revision, source, key].every(value => value?.trim())) {
+    throw new Error('All four original request identifiers are required');
+  }
+  const query = new URLSearchParams({ source_uid: source, tenant_id: workspace });
+  const response = await fetch(
+    '/api/v1/jobs/' + encodeURIComponent(revision) + '/trigger?' + query,
+    {
+      method: 'GET',
+      credentials: 'same-origin',
+      redirect: 'error',
+      headers: { 'X-OrbitJob-Idempotency-Key': key },
+    },
+  );
+  console.log(response.status, await response.json());
+}
+```
+
+成功查找会返回保留的 `source_uid` 和 `occurrence_key`。HTTP 404 表示当前没有匹配证据，不能证明未启动执行。HTTP 403 需要核查原始工作区中的 `job:Trigger` 权限。该请求使用当前登录的 Cookie，无需导出 Cookie，也不会提交触发请求。
+
+最初使用 API key 发送的请求，应使用相同密钥执行[API 恢复流程](call-api.md#recover-a-trigger-without-its-receipt)。API key 不能接管人类用户的 actor 身份来恢复其请求。对于较早的安装版本，仅当原始修订版本仍处于活动状态并可核对保留请求时，才可使用原始键重新发出相同触发请求。新键或新修订版本可能启动独立的工作。仅对具有保留标识的请求配置自动重试。如果恢复结果仍未确认，请管理员先核对原始执行证据，再请求替代执行。
 
 401 表示认证被拒绝；应重新登录或获取有效密钥。403 表示访问被拒绝，不能据此认定会话已过期。429 需要延迟且有界的重试，并复用原始请求身份。传输故障或 5xx 可能使操作结果不确定。发出新请求前，保留回执或请求身份，并观察或核对。
 

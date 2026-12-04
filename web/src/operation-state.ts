@@ -4,12 +4,17 @@ export type TriggerIntent = {
   key: string;
   job: Pick<Job, 'id' | 'name' | 'source_uid' | 'tenant_id'>;
   pending: boolean;
+  unknown?: boolean;
   receipt?: Receipt;
   error?: Error;
   acceptedAt?: number;
 };
+export function jobTriggerTarget(job: TriggerIntent['job']) {
+  return JSON.stringify([job.tenant_id, job.source_uid, String(job.id)]);
+}
 type Cancellation = { pending: boolean; acceptedAt?: number; error?: Error };
 type Operations = {
+  triggerRestoring: boolean;
   intents: Record<string, TriggerIntent>;
   receipts: Record<string, TriggerIntent>;
   cancellations: Record<string, Cancellation>;

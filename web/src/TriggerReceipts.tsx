@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { correlate } from './api/contracts';
 import { OBSERVATION_MS, observationDelay } from './api/transport';
+import { JobTriggerRecovery } from './JobTriggerRecovery';
 import { ErrorState } from './components';
 import { useOperations, type TriggerIntent } from './operation-state';
 import { useSession } from './session';
@@ -18,7 +19,7 @@ export function TriggerReceipts() {
   const visible = [
     ...Object.values(receipts),
     ...Object.values(intents).filter(
-      (intent) => !intent.receipt && (intent.pending || intent.error),
+      (intent) => !intent.receipt && (intent.pending || intent.unknown || intent.error),
     ),
   ].sort(
     (a, b) =>
@@ -138,7 +139,9 @@ function ReceiptObservation({ intent, latest }: { intent: TriggerIntent; latest:
               ? 'Trigger accepted for '
               : intent.pending
                 ? 'Submitting trigger for '
-                : 'Trigger not confirmed for '}
+                : intent.unknown
+                  ? 'Trigger not confirmed for '
+                  : 'Trigger unsuccessful for '}
             <strong>{job.name}</strong>
           </Text>
         </summary>
@@ -149,6 +152,7 @@ function ReceiptObservation({ intent, latest }: { intent: TriggerIntent; latest:
         </Flex>
         {receipt ? (
           <>
+            {intent.error && <ErrorState error={intent.error} />}
             {!observed && (
               <Text as="p" size="1" color="gray" mt="2">
                 This request is accepted and may be waiting for another run to finish. A start has
@@ -215,6 +219,7 @@ function ReceiptObservation({ intent, latest }: { intent: TriggerIntent; latest:
         ) : (
           <>
             {intent.error && <ErrorState error={intent.error} />}
+            {intent.unknown && <JobTriggerRecovery intent={intent} />}
             <Text as="p" size="1" color="gray" mt="1">
               Reopen this job’s trigger to retry the same request. Changing pages does not send
               another trigger.

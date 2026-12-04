@@ -32,7 +32,7 @@ function ConnectedActivity() {
   const monitoring = useMonitoringCreations(client);
   const events = [
     ...Object.values(jobs.receipts),
-    ...Object.values(jobs.intents).filter((i) => !i.receipt && (i.pending || i.error)),
+    ...Object.values(jobs.intents).filter((i) => !i.receipt && (i.pending || i.unknown || i.error)),
     ...Object.values(m4.intents).filter((i) => i.pending || i.receipt || i.error),
   ];
   const cancellations = Object.entries(m4.cancellations).filter(
@@ -50,7 +50,7 @@ function ConnectedActivity() {
     monitoring.length +
     Number(keyActive);
   const attention =
-    events.filter((i) => i.error).length +
+    events.filter((i) => i.error || i.unknown).length +
     cancellations.filter(([, request]) => request.error || request.unknown).length +
     definitions.filter((d) => d.unknown).length +
     Number(credential.stage === 'unknown');
