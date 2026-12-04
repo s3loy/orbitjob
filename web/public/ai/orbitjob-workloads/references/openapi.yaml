@@ -16567,6 +16567,8 @@ components:
             minimum: 0.1
           default: 14.4
           minimum: 0
+          maximum: 9999.99
+          multipleOf: 0.01
         alert_slow_burn_rate:
           type: number
           description: Omitted or zero uses the default. Must be less than the effective fast burn rate.
@@ -16577,6 +16579,8 @@ components:
             minimum: 0.1
           default: 2
           minimum: 0
+          maximum: 9999.99
+          multipleOf: 0.01
         description:
           type: string
           nullable: true
@@ -16591,6 +16595,7 @@ components:
           type: number
           minimum: 0.0001
           maximum: 1
+          multipleOf: 0.0001
         window_duration:
           type: string
           description: Go duration that resolves to whole seconds, from 1s through 8760h; for example 24h or 720h. Values below 1s or with a fractional-second remainder are rejected with HTTP 400. The d suffix is not supported.

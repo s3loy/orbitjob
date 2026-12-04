@@ -31,9 +31,16 @@ and timeout. See [execution model](../concepts/execution-model.md).
    `Canceled` are terminal outcomes. If the Run is still waiting or its
    outcome is unknown, [follow the accepted request](#follow-the-accepted-request).
 
-The Console associates the operation with a stable request key and retains
-accepted Job receipts across navigation and reloads in the same browser tab,
-account session and workspace.
+Before sending a Job trigger, the Console saves its request key, source UID
+and revision in `sessionStorage` for the current login and workspace. Accepted
+receipts and unconfirmed requests survive navigation and reloads in the same
+browser tab, login session and workspace. Reloading does not send a trigger.
+If the Console cannot verify the session or save and read back the recovery
+record, it blocks the new trigger.
+
+Closing the tab, clearing browser storage or signing in again can prevent
+recovery of these records. Keep an external copy of unresolved request keys
+before those actions. Other tabs do not continuously synchronize these records.
 
 On the Run, **Run revision** identifies the definition used for that execution.
 For a Job Run, choose **Recorded Job definition** to inspect the saved image,
@@ -231,11 +238,50 @@ the original request receipt.
 
 ## Recover an uncertain trigger
 
-If the response is lost, retain the original job revision ID and request key.
-Keep its `source_uid` as well. Use
-[the read-only API recovery](call-api.md#recover-a-trigger-without-its-receipt)
-to find the original occurrence in the ledger, including after the Job's
-active revision changes. On an earlier installation, reissue the same trigger
+In the Console, open **Activity** or reopen **Trigger** for the original
+revision. The unconfirmed request shows **Job revision**, **Source UID** and
+**Request key**. Use **Copy request key** to retain it. **Retry same trigger**
+requires an explicit action and reuses that key, including after a reload.
+
+To look up a Console request after its original revision changes, stay signed
+in as the original user at the same installation. Open the browser's developer
+console on that installation and run the following read-only request. Enter
+the original workspace ID, **Job revision**, **Source UID** and **Request key**
+when prompted. Keep revision IDs as strings.
+
+```javascript
+{
+  const workspace = prompt('Original workspace ID');
+  const revision = prompt('Original Job revision');
+  const source = prompt('Original Source UID');
+  const key = prompt('Original Request key');
+  if (![workspace, revision, source, key].every(value => value?.trim())) {
+    throw new Error('All four original request identifiers are required');
+  }
+  const query = new URLSearchParams({ source_uid: source, tenant_id: workspace });
+  const response = await fetch(
+    '/api/v1/jobs/' + encodeURIComponent(revision) + '/trigger?' + query,
+    {
+      method: 'GET',
+      credentials: 'same-origin',
+      redirect: 'error',
+      headers: { 'X-OrbitJob-Idempotency-Key': key },
+    },
+  );
+  console.log(response.status, await response.json());
+}
+```
+
+A successful lookup returns the retained `source_uid` and `occurrence_key`.
+HTTP 404 means no matching evidence is currently available; it does not prove
+that no work was started. HTTP 403 requires checking `job:Trigger` access in
+the original workspace. This request uses the current login's cookies without
+exporting them and does not submit a trigger.
+
+For a request originally sent with an API key, use the same key and
+[the API recovery procedure](call-api.md#recover-a-trigger-without-its-receipt).
+An API key cannot recover a human user's request by taking over its actor
+identity. On an earlier installation, reissue the same trigger
 with the original key only while the original revision is active and can
 reconcile the retained request. A new key or revision can start separate work.
 Configure automatic retries only for requests with a retained identity. If

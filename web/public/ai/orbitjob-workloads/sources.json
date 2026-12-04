@@ -3,8 +3,8 @@
   "files": {
     "references/openapi.yaml": {
       "source": "api/openapi.yaml",
-      "sourceSha256": "f95a39a582883e484e894e0aba74638b00b077b200c8e84e3c3abdbdae064143",
-      "generatedSha256": "f95a39a582883e484e894e0aba74638b00b077b200c8e84e3c3abdbdae064143"
+      "sourceSha256": "ffb1111ce82c6052a2793e8fda9701c38274ce58a6edfe2b479f3cc7d2a5e7ed",
+      "generatedSha256": "ffb1111ce82c6052a2793e8fda9701c38274ce58a6edfe2b479f3cc7d2a5e7ed"
     },
     "references/scheduledjob-crd.yaml": {
       "source": "charts/orbitjob/crds/workloads.orbitjob.io_scheduledjobs.yaml",
@@ -53,8 +53,8 @@
     },
     "references/docs/tasks/trigger-and-observe.md": {
       "source": "docs/tasks/trigger-and-observe.md",
-      "sourceSha256": "a8b888307cfeda3999079e195b7f6fbf10ba8139701f5734d454389d5f21d18c",
-      "generatedSha256": "26b4075c387c05f3fe4b28a268449681a17fc50ad174dc341ba2156c8fb3a4b9"
+      "sourceSha256": "554c3435d2b692f897d58cb33eba308caa8c57aad7da5439f7315671f76bf183",
+      "generatedSha256": "5b884eec5dca9d7e655271c39c7f5edf6bf2e36e4e50d8360b20f836413add37"
     },
     "references/docs/tasks/cancel-a-run.md": {
       "source": "docs/tasks/cancel-a-run.md",
@@ -68,8 +68,8 @@
     },
     "references/docs/tasks/manage-access.md": {
       "source": "docs/tasks/manage-access.md",
-      "sourceSha256": "4d914e0d56d9ade6eddc8fb6b52ddffb1d0a22391c4c3fb89ff85d2b0ce3450e",
-      "generatedSha256": "3b7d3c72d817a2f6835d627592b6c24b6ba8c1dc7601096c8cdd8c3e675d66f2"
+      "sourceSha256": "831ec6fc9e14939d1efe4a57ccced15aa09a23543d1d56101338c7c02ef8f5b5",
+      "generatedSha256": "df43d99f0d10626ec5eb69542a9b80391e10cf5d1c23a2de0c61144e272b17bc"
     },
     "references/docs/tasks/call-api.md": {
       "source": "docs/tasks/call-api.md",
@@ -78,8 +78,8 @@
     },
     "references/docs/tasks/checks-and-slos.md": {
       "source": "docs/tasks/checks-and-slos.md",
-      "sourceSha256": "cd56fd6dcf65c708ea0715e421ade56067318d76511efdacca5ace4002aad8c5",
-      "generatedSha256": "2c7caa33547d85b88efa44443fbf099eee5ef190fe599f282f93da18cde6b725"
+      "sourceSha256": "924f2a8d29970a4a8e211fd35481f160fe5175e0749464be95b2113b90e8011a",
+      "generatedSha256": "2491290039c5fa93c5b88e21cbe8173233d08729359eeba6cf262d592959d72c"
     },
     "references/docs/tasks/functions-and-workflows.md": {
       "source": "docs/tasks/functions-and-workflows.md",

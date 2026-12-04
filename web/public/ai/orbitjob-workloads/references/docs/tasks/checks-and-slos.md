@@ -113,8 +113,10 @@ Numeric duration conditions accept `==`, `!=`, `<`, `<=`, `>` and `>=` with
 finite, nonnegative thresholds. Latency requires a duration criterion.
 Availability and quality require a nonempty good-event criterion.
 
-The system aggregates outcome facts in five-minute buckets. Schedule adherence
-has no dedicated SLI producer. Choose criteria that the selected source
+The system aggregates outcome facts in five-minute buckets. Window evaluation
+uses those counters for complete buckets and timestamped facts for partially
+covered buckets, including the window start and excluding its end. Schedule
+adherence has no dedicated SLI producer. Choose criteria that the selected source
 actually produces.
 
 ## Create and inspect an SLO
@@ -141,6 +143,13 @@ Send `POST /api/v1/slos` with `name`, `sli_id`, `target` as a fraction and
 creation form supports rolling windows in whole hours. Use the API for
 calendar or quarterly windows or for rolling durations with finer precision.
 
+The parsed `target` must be from `0.0001` through `1`, with at most four decimal
+places. This corresponds to 0.01% through 100%, in increments of 0.01 percentage
+points. Each burn threshold accepts at most two decimal places and must be
+from `0.1` through `9999.99`; omission or zero selects its default. The effective
+fast threshold must exceed the effective slow threshold. Excess precision or
+out-of-range values return HTTP 400 instead of being rounded in storage.
+
 Supply `window_duration` for every window type as a Go duration from `1s` to
 `8760h`, in whole seconds. Use `24h` for one day or `720h` for 30 days. The API
 stores valid durations without rounding. Values below one second or with a
@@ -166,6 +175,11 @@ verify the source and its measurement start. **History** retains the state and
 recorded explanation for each returned window. Compare the displayed UTC
 window and evaluation timestamps. Older responses may omit the
 evaluation time or explanation.
+
+If a partially covered historical bucket lacks a complete timestamped event
+inventory, the budget is `unevaluated` with reason `dependency_unavailable`.
+The Scheduler preserves existing alerts for that evaluation. It does not
+estimate the missing portion from the whole bucket's counters.
 
 To hand off one retained evaluation, open its window from **History** and
 share the resulting address. Ask the recipient to open it in the same
