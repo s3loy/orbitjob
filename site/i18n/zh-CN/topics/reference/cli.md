@@ -95,7 +95,7 @@ orbitjob checks list --status active
 
 按[触发并观察运行](tasks/trigger-and-observe.md#use-the-cli)在触发前检查活动修订版本，
 并记录唯一的请求键。在请求身份仍被保留时，使用相同目标和请求键可核对同一请求。
-不带键的请求会创建独立的身份。响应丢失后，应使用原始身份核对，再请求替代运行。
+省略该标志的请求会创建独立的身份。显式设置为空串或仅含空白的 `--idempotency-key` 会在发送请求前被拒绝。响应丢失后，应使用原始身份核对，再请求替代运行。
 
 按[取消运行](tasks/cancel-a-run.md#job-run)核对台账 ID、请求停止并查询同一运行。
 只有确认进入 `Canceled` 阶段才能判定已停止。`CancelUnknown` 和 `ExecutionUnknown`

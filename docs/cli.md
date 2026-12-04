@@ -133,7 +133,9 @@ orbitjob checks list --status active
 Use [trigger and observe](tasks/trigger-and-observe.md#use-the-cli) to inspect
 the active revision before triggering and record a unique request key. Repeating
 the same retained target/request identity reconciles that occurrence. Requests
-without a key create independent identities. A lost response requires
+without the flag create independent identities. An explicitly empty or
+whitespace-only `--idempotency-key` is rejected before sending a request.
+A lost response requires
 reconciliation with the original identity before requesting replacement work.
 
 Follow [cancel a run](tasks/cancel-a-run.md#job-run) to verify the ledger ID,

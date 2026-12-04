@@ -86,3 +86,23 @@ func TestJobsTriggerWithoutIdempotencyOmitsHeader(t *testing.T) {
 		_ = jobsTrigger(context.Background(), []string{"3", "--api-url", server.URL, "--api-key", "k"})
 	})
 }
+
+func TestJobsTriggerRejectsExplicitEmptyIdempotencyKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("an explicit empty idempotency key must fail before sending a request")
+	}))
+	defer server.Close()
+	for _, args := range [][]string{
+		{"--idempotency-key", ""},
+		{"--idempotency-key", "   "},
+		{"--idempotency-key", "\t"},
+		{"--idempotency-key="},
+	} {
+		t.Run(strings.Join(args, "/"), func(t *testing.T) {
+			command := append([]string{"3", "--api-url", server.URL, "--api-key", "k"}, args...)
+			if err := jobsTrigger(context.Background(), command); err == nil || !strings.Contains(err.Error(), "idempotency-key") {
+				t.Fatalf("expected explicit invalid-key error, got %v", err)
+			}
+		})
+	}
+}

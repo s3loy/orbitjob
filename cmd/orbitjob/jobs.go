@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 const jobsUsage = "orbitjob jobs <list|get|trigger> [options]"
@@ -119,7 +120,13 @@ const jobTriggerUsage = "orbitjob jobs trigger ID [--idempotency-key KEY] [--api
 func jobsTrigger(ctx context.Context, args []string) error {
 	var idemKey string
 	parsed, err := parseIDCommand(args, jobTriggerUsage, "job id", func(fs *flag.FlagSet) {
-		fs.StringVar(&idemKey, "idempotency-key", "", "retry-safe key; the same key returns the same run")
+		fs.Func("idempotency-key", "retry-safe key; the same key returns the same run", func(value string) error {
+			if strings.TrimSpace(value) == "" {
+				return fmt.Errorf("must not be empty or whitespace")
+			}
+			idemKey = strings.TrimSpace(value)
+			return nil
+		})
 	})
 	if err != nil {
 		return err
