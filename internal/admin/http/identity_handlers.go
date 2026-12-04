@@ -90,6 +90,9 @@ func (h *Handler) GetIdentity(c *gin.Context) {
 			probeDocs = installationManagementDocuments(docs)
 		}
 		allowed := policy.Evaluate(probeDocs, policy.Request{Action: action, Resource: arn}) == policy.DecisionAllow
+		if allowed && strings.HasSuffix(action, ":List") && arn.ID == "*" {
+			allowed = middleware.PermitsCollection(probeDocs, action, arn)
+		}
 		// A group-bound credential cannot use explicit tenant management to
 		// cross its tenant, even when its document contains a broad Allow.
 		if management && arn.Tenant != "*" && p.ResourceGroupID != "" && arn.Tenant != p.TenantID {

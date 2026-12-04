@@ -125,6 +125,7 @@ func TestCheckCollectionKeepsTheAuthorizedGroupThroughTheRead(t *testing.T) {
 	allowEast := evidenceGrant(tenant, east, "check", "*", "check:List", policy.EffectAllow)
 	allowAll := evidenceGrant(tenant, "*", "check", "*", "check:List", policy.EffectAllow)
 	denyOne := evidenceGrant(tenant, east, "check", "7", "check:List", policy.EffectDeny)
+	denyWest := evidenceGrant(tenant, west, "check", "7", "check:List", policy.EffectDeny)
 	for _, tc := range []struct {
 		name, query, keyGroup, readGroup, reportedGroup string
 		docs                                            []policy.Document
@@ -132,6 +133,11 @@ func TestCheckCollectionKeepsTheAuthorizedGroupThroughTheRead(t *testing.T) {
 	}{
 		{name: "authorized named group", query: "&resource_group_id=" + east, docs: []policy.Document{allowEast}, readGroup: east, reportedGroup: east, status: 200},
 		{name: "unmodified group-bound key", keyGroup: east, docs: []policy.Document{allowEast}, readGroup: east, status: 200},
+		{name: "implicit group denies one row", keyGroup: east, docs: []policy.Document{allowEast, denyOne}, status: 403},
+		{name: "implicit group with workspace grant denies one row", keyGroup: east, docs: []policy.Document{allowAll, denyOne}, status: 403},
+		{name: "implicit workspace denies one row", docs: []policy.Document{allowAll, denyOne}, status: 403},
+		{name: "explicit credential group denies one row", query: "&resource_group_id=" + east, keyGroup: east, docs: []policy.Document{allowAll, denyOne}, status: 403},
+		{name: "deny outside implicit credential group", keyGroup: east, docs: []policy.Document{allowAll, denyWest}, readGroup: east, status: 200},
 		{name: "unmodified workspace list", docs: []policy.Document{allowAll}, status: 200},
 		{name: "different group", query: "&resource_group_id=" + west, docs: []policy.Document{allowEast}, status: 403},
 		{name: "workspace list exceeds group grant", docs: []policy.Document{allowEast}, status: 403},

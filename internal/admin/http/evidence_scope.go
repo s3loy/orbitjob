@@ -98,23 +98,8 @@ func evidenceARN(tenant, credentialGroup, kind string, id int64, group string) (
 	return policy.ARN{Tenant: tenant, Group: group, Type: kind, ID: strconv.FormatInt(id, 10)}, nil
 }
 
-// A collection has no single stored group or ID. Prove the caller covers the
-// complete query domain, including Deny and boundaries, before any rows/counts
-// are read. Budget exhaustion refuses the whole request rather than filtering
-// only an already paginated result or exposing an unfiltered count.
-func evidenceCollection(kind, action string) middleware.ResourceResolver {
-	return func(c *gin.Context) (policy.ARN, error) {
-		arn, err := tenantScoped(kind)(c)
-		if err != nil {
-			return policy.ARN{}, err
-		}
-		if err := requireCollectionScope(c, action, arn); err != nil {
-			return policy.ARN{}, err
-		}
-		return arn, nil
-	}
-}
-
+// Resolve the complete query scope before the collection authorization guard,
+// and retain an explicit group selector for the subsequent paginated read.
 func checkCollectionResource(c *gin.Context) (policy.ARN, error) {
 	arn, err := tenantScoped("check")(c)
 	if err != nil {
@@ -135,23 +120,6 @@ func checkCollectionResource(c *gin.Context) (policy.ARN, error) {
 		return arn, middleware.ErrResourceUnavailable
 	}
 	arn.Group = group
-	if err := requireCollectionScope(c, "check:List", arn); err != nil {
-		return arn, err
-	}
 	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), evidenceScopeContextKey{}, arn))
 	return arn, nil
-}
-
-func requireCollectionScope(c *gin.Context, action string, arn policy.ARN) error {
-	docs, ok := middleware.Documents(c)
-	if !ok {
-		return middleware.ErrAuthorizationLookup
-	}
-	requested := []policy.Document{{Statement: []policy.Statement{{
-		Effect: policy.EffectAllow, Action: []string{action}, Resource: []string{arn.String()},
-	}}}}
-	if !policy.Permits(requested, docs) {
-		return middleware.ErrResourceUnavailable
-	}
-	return nil
 }

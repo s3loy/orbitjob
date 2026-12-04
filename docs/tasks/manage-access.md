@@ -40,6 +40,12 @@ budgets and alerts. A grant for a parent definition does not imply every derived
 read. Explicit Deny and policy boundaries remain effective even when another
 policy allows an action.
 
+A collection list or summary requires its List action across the complete
+query scope. An item-level Deny of that List action refuses the whole request
+before reading rows or counts. A Deny of Get alone does not prohibit List.
+Policy, resource-group and API-key inventories cover the complete tenant;
+their List grants must cover that scope, including for group-bound credentials.
+
 Job, Workflow and instance operations require credentials without a resource-group
 restriction when they cannot enforce group scope. Checks, Functions and monitoring
 operations resolve their persisted parent group. A request reference or guessed
@@ -171,6 +177,8 @@ add `instance:ReadLogs` only when the script needs retained output. Follow
 The list requires `check:List` across the selected group. Opening a Check
 requires `check:Get`. For a grant limited to individual Checks, share their
 detail links. The ordinary **Checks** navigation requests the workspace list.
+A group-bound credential selects its group implicitly; the same complete-scope
+check applies to that request.
 
 ## Share a Job for review
 

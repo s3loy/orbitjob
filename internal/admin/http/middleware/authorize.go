@@ -3,6 +3,7 @@ package middleware
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -58,7 +59,11 @@ func Require(action string, resolve ResourceResolver) gin.HandlerFunc {
 			return
 		}
 
-		if policy.Evaluate(docs, policy.Request{Action: action, Resource: arn}) != policy.DecisionAllow {
+		allowed := policy.Evaluate(docs, policy.Request{Action: action, Resource: arn}) == policy.DecisionAllow
+		if allowed && strings.HasSuffix(action, ":List") && arn.ID == "*" {
+			allowed = PermitsCollection(docs, action, arn)
+		}
+		if !allowed {
 			apperror.Write(c, http.StatusForbidden, apperror.APIError{
 				Code:    apperror.CodeForbidden,
 				Message: "permission denied",
@@ -68,4 +73,14 @@ func Require(action string, resolve ResourceResolver) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// PermitsCollection proves permission for every potential row in a query's
+// resolved scope, including item-level Deny and policy boundaries. A wildcard
+// resource passed to Evaluate alone cannot establish this containment.
+func PermitsCollection(docs []policy.Document, action string, arn policy.ARN) bool {
+	requested := []policy.Document{{Statement: []policy.Statement{{
+		Effect: policy.EffectAllow, Action: []string{action}, Resource: []string{arn.String()},
+	}}}}
+	return policy.Permits(requested, docs)
 }

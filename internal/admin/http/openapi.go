@@ -612,7 +612,7 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodGet,
 			path:       "/check-runs",
 			permission: "checkrun:List",
-			resource:   evidenceCollection("checkrun", "checkrun:List"),
+			resource:   tenantScoped("checkrun"),
 			enabled:    func(h *Handler) bool { return h != nil && h.listCheckRunsUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/check-runs", h.ListCheckRuns) },
 			spec: operationDefinition{
@@ -916,7 +916,7 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodGet,
 			path:       "/slo-alerts",
 			permission: "sloalert:List",
-			resource:   evidenceCollection("sloalert", "sloalert:List"),
+			resource:   tenantScoped("sloalert"),
 			enabled:    func(h *Handler) bool { return h != nil && h.listAlertsUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/slo-alerts", h.ListSLOAlerts) },
 			spec: operationDefinition{
@@ -1126,7 +1126,7 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodGet,
 			path:       "/policies",
 			permission: "policy:List",
-			resource:   tenantScoped("policy"),
+			resource:   tenantWideCollection("policy"),
 			enabled:    func(h *Handler) bool { return h != nil && h.listPoliciesUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/policies", h.ListPolicies) },
 			spec: operationDefinition{
@@ -1212,7 +1212,7 @@ func adminAPIRoutes() []routeDefinition {
 			method:     stdhttp.MethodGet,
 			path:       "/resource_groups",
 			permission: "group:List",
-			resource:   tenantScoped("group"),
+			resource:   tenantWideCollection("group"),
 			enabled:    func(h *Handler) bool { return h != nil && h.listGroupsUC != nil },
 			register:   func(r gin.IRouter, h *Handler) { r.GET("/resource_groups", h.ListResourceGroups) },
 			spec: operationDefinition{

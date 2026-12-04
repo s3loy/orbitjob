@@ -35,6 +35,16 @@ func tenantScoped(resourceType string) middleware.ResourceResolver {
 	}
 }
 
+// Management inventories return all rows in the tenant, even for a group-bound
+// credential. Their authorization target must describe that complete scope.
+func tenantWideCollection(resourceType string) middleware.ResourceResolver {
+	return func(c *gin.Context) (policy.ARN, error) {
+		arn, err := credentialResource(c, resourceType, "*")
+		arn.Group = "*"
+		return arn, err
+	}
+}
+
 func tenantScopedNumeric(resourceType, parameter string) middleware.ResourceResolver {
 	return func(c *gin.Context) (policy.ARN, error) {
 		id, err := numericPathID(c, parameter)
