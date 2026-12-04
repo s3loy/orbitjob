@@ -3,13 +3,20 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ $taskNamespace }}
+  name: {{ $taskNamespace | quote }}
   annotations:
     helm.sh/resource-policy: keep
   labels:
     app.kubernetes.io/managed-by: Helm
     orbitjob.io/task-namespace: "true"
 {{- end }}
+{{- $namespaces := dict $taskNamespace true }}
+{{- if .Values.operator.enabled }}
+{{- range $entry := splitList "," (include "orbitjob.operatorNamespaceTenants" .) }}
+{{- $_ := set $namespaces (first (splitList "=" $entry)) true }}
+{{- end }}
+{{- end }}
+{{- range $namespace := keys $namespaces | sortAlpha }}
 ---
 # The identity a container job runs as. It deliberately has no API access:
 # a job is workload, not control plane, and automountServiceAccountToken is off
@@ -17,6 +24,7 @@ metadata:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ .Values.taskNamespace.serviceAccountName }}
-  namespace: {{ $taskNamespace }}
+  name: {{ $.Values.taskNamespace.serviceAccountName | quote }}
+  namespace: {{ $namespace | quote }}
 automountServiceAccountToken: false
+{{- end }}

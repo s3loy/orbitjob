@@ -179,6 +179,8 @@ bootstrap:
 taskNamespace:
   create: true
   name: orbitjob-tasks
-  # The identity container jobs run as. It has no API access on purpose: a job
-  # is workload, not control plane.
+  # Installation-owned identity for every task Pod, for both execution policy
+  # versions. The chart creates this account in taskNamespace.name and every
+  # mapped workload namespace. Other mapped namespaces must already exist.
+  # Tokens remain disabled; no API permissions are granted.
   serviceAccountName: orbitjob-task

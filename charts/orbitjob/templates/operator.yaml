@@ -28,6 +28,8 @@ spec:
                   key: {{ .Values.database.keys.runtime }}
             - name: OPERATOR_NAMESPACE_TENANTS
               value: {{ include "orbitjob.operatorNamespaceTenants" . | quote }}
+            - name: OPERATOR_TASK_SERVICE_ACCOUNT
+              value: {{ .Values.taskNamespace.serviceAccountName | quote }}
             - name: OPERATOR_SCHEDULE_INTERVAL_SEC
               value: {{ .Values.operator.scheduleIntervalSec | quote }}
             - name: OPERATOR_RETENTION_INTERVAL_MIN

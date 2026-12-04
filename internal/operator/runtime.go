@@ -71,6 +71,9 @@ type Runtime struct {
 	Runs         RunStore
 	ArchivedJobs ArchivedJobSource
 	Tenants      TenantResolver
+	// TaskServiceAccountName is installation configuration. The same dedicated
+	// identity must exist in every mapped workload namespace.
+	TaskServiceAccountName string
 	// Workflows, when set, is the workflow ledger the WorkflowRun reconcile
 	// materializes into and the workflow walker advances from. A runtime
 	// without one refuses workflow run reconciliation loudly rather than
@@ -381,7 +384,7 @@ func (r Runtime) ReconcileJobRun(ctx context.Context, obj unstructured.Unstructu
 		Args:                   declared.JobTemplate.Args,
 		BackoffLimit:           declared.JobTemplate.BackoffLimit,
 		ActiveDeadlineSeconds:  int64(spec.TimeoutSeconds),
-	})
+	}, execution.JobOptions{ServiceAccountName: r.TaskServiceAccountName})
 
 	if resuming && stored.AttemptJobName != "" {
 		desired.Name = stored.AttemptJobName

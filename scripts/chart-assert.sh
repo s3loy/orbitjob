@@ -22,6 +22,7 @@
 #
 # The manifest is parsed with awk: the repo has no yq dependency, and
 # `helm template` has no JSON output mode.
+# Typed identity checks use Go's Kubernetes YAML-to-JSON decoder and API types.
 #
 # Usage: scripts/chart-assert.sh [CHART_DIR]
 #   CHART_DIR defaults to charts/orbitjob next to the repository root.
@@ -41,6 +42,7 @@ if [[ ! -f $chart_dir/Chart.yaml ]]; then
   fail "chart-dir: $chart_dir does not contain a Chart.yaml"
   exit 1
 fi
+chart_dir=$(cd "$chart_dir" && pwd)
 ok "chart-dir: $chart_dir"
 
 workdir=$(mktemp -d)
@@ -110,15 +112,16 @@ fi
 #   SUBJ<TAB>index<TAB>kind<TAB>name<TAB>namespace                (RoleBinding subjects)
 extract_facts() {
   awk '
-    function trimq(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+    function trimq(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); gsub(/^"|"$/, "", s); return s }
     function norm(s) { gsub(/[[:space:]]/, "", s); return s }
     function reset() {
-      kind = ""; mname = ""; mns = ""; topkey = ""
+      kind = ""; mname = ""; mns = ""; topkey = ""; automount = ""
       nrules = 0; nsubj = 0; rrkind = ""; rrname = ""
       split("", rule); split("", subjkind); split("", subjname); split("", subjns)
     }
     function flush() {
       printf "DOC\t%d\t%s\t%s\t%s\n", docno, kind, mns, mname
+      if (kind == "ServiceAccount") printf "SA\t%d\t%s\n", docno, automount
       if (kind == "Role") {
         for (i = 1; i <= nrules; i++) printf "RULE\t%d\t%s\n", docno, rule[i]
       }
@@ -144,6 +147,7 @@ extract_facts() {
           topkey = substr(line, 1, colon - 1)
           toplevel_val = substr(line, colon + 1)
           if (topkey == "kind") kind = trimq(toplevel_val)
+          if (topkey == "automountServiceAccountToken") automount = trimq(toplevel_val)
           # A flow-style roleRef sits on the top-level line itself.
           if (kind == "RoleBinding" && topkey == "roleRef" && trimq(toplevel_val) != "") {
             flow = toplevel_val
@@ -310,6 +314,64 @@ else
 fi
 
 # --- rendered contract with the operator enabled ---------------------------
+
+assert_task_accounts() {
+  local rendered=$1 account=$2 label=$3 ns account_count automount env_value
+  local account_facts=$workdir/facts-task-account-$label.tsv
+  extract_facts "$rendered" "$account_facts"
+  env_value=$(awk '
+    /^---/ { kind = ""; name = "" }
+    /^kind:/ { kind = $2 }
+    /^  name:/ && name == "" { name = $2 }
+    kind == "Deployment" && name == "orbitjob-operator" && /name: OPERATOR_TASK_SERVICE_ACCOUNT$/ {
+      getline; sub(/^ *value: */, ""); gsub(/"/, ""); print
+    }
+  ' "$rendered")
+  if [[ $env_value == "$account" ]]; then
+    ok "task-account-config:$label operator selects $account"
+  else
+    fail "task-account-config:$label operator selects [$env_value], want [$account]"
+  fi
+  for ns in "${tenants[@]}"; do
+    ns=${ns%%=*}
+    account_count=$(awk -F'\t' -v ns="$ns" -v name="$account" '$1 == "DOC" && $3 == "ServiceAccount" && $4 == ns && $5 == name { c++ } END { print c+0 }' "$account_facts")
+    automount=$(awk -F'\t' -v ns="$ns" -v name="$account" '$1 == "DOC" && $3 == "ServiceAccount" && $4 == ns && $5 == name { id=$2 } $1 == "SA" && $2 == id { print $3 }' "$account_facts")
+    if [[ $account_count == 1 && $automount == false ]]; then
+      ok "task-account:$label:$ns account $account exists once without token mounting"
+    else
+      fail "task-account:$label:$ns count=$account_count automount=[$automount]"
+    fi
+  done
+}
+
+assert_task_accounts "$manifest" orbitjob-task default
+for create_namespace in true false; do
+  account_manifest=$workdir/manifest-task-account-$create_namespace.yaml
+  if helm template chart-assert "$chart_dir" --namespace "$release_ns" \
+    -f "$values_enabled" --set-string taskNamespace.serviceAccountName=private-registry-task \
+    --set taskNamespace.create="$create_namespace" >"$account_manifest"; then
+    assert_task_accounts "$account_manifest" private-registry-task "custom-$create_namespace"
+    namespace_count=$(awk -F'\t' '$1 == "DOC" && $3 == "Namespace" && $5 == "orbitjob-tasks" { c++ } END { print c+0 }' "$workdir/facts-task-account-custom-$create_namespace.tsv")
+    expected_namespace_count=0
+    [[ $create_namespace == true ]] && expected_namespace_count=1
+    if [[ $namespace_count == "$expected_namespace_count" ]]; then
+      ok "task-namespace:$create_namespace preserves namespace creation independently of the task account"
+    else
+      fail "task-namespace:$create_namespace namespace count=$namespace_count, want $expected_namespace_count"
+    fi
+  else
+    fail "task-account: render failed with custom account and taskNamespace.create=$create_namespace"
+  fi
+done
+for invalid_account in '' UPPERCASE 'namespace/account'; do
+  if helm template chart-assert "$chart_dir" --namespace "$release_ns" \
+    -f "$values_enabled" --set-string taskNamespace.serviceAccountName="$invalid_account" \
+    >"$workdir/manifest-invalid-account.yaml" 2>"$workdir/render-invalid-account.err"; then
+    fail "task-account-validation: accepted invalid account [$invalid_account]"
+  else
+    ok "task-account-validation: rejected invalid account [$invalid_account]"
+  fi
+done
 
 for name in orbitjob-admin-api orbitjob-scheduler orbitjob-operator; do
   c=$(awk -F'\t' -v n="$name" \
@@ -673,6 +735,13 @@ if [[ -n $leftover ]]; then
 fi
 
 # --- summary -----------------------------------------------------------------
+
+if ORBITJOB_CHART_UNDER_TEST="$chart_dir" go -C "$repo_root" test -count=1 ./scripts \
+  -run '^TestHelmTaskAccountNamesRemainKubernetesStrings$'; then
+  ok "task-account-types: numeric, boolean and null-like names decode as Kubernetes strings"
+else
+  fail "task-account-types: rendered task identities do not decode as Kubernetes strings"
+fi
 
 if [[ $failures -gt 0 ]]; then
   printf '[FAIL] chart-assert: %d assertion(s) failed\n' "$failures"

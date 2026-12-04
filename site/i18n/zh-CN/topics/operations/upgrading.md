@@ -230,6 +230,10 @@ fi
 
 检查渲染出的每个镜像的仓库及完整仓库路径、标签和摘要。采集器使用其独立的 `logs.collectorImage` 配置。进入维护窗口前，确认实际节点能够取得通过镜像站提供的候选镜像摘要，且所选拉取策略适用于这些节点。离线升级时，设置 `RENDERED_MANIFEST="$CANDIDATE_MANIFEST"`，使用[逐节点本地镜像检查](registry-mirrors.md#check-local-images-before-an-offline-change)，确认所有符合条件的调度位置。将渲染出的 Console 源、命名空间 RBAC、PVC 行为、Admission 配置及网络规则与已安装配置比较。Chart 的 pre-upgrade Hook 在更新 Deployment 前执行迁移，不会停止旧进程。即使 Helm 回滚成功，也不能撤销已提交的迁移或外部工作负载影响。
 
+核对候选版本的 `taskNamespace.serviceAccountName`，以及每个映射执行命名空间中的任务 ServiceAccount。新任务 Pod 使用该账户，默认名称为 `orbitjob-task`；已有 Job 保留原 Pod 身份。新 Pod 从所选账户继承镜像拉取凭据。旧安装仅在 `default` 账户上配置私有仓库凭据时，应在任何受控执行或恢复的工作负载启动前，将对应引用配置到所选任务账户。
+
+Chart 也会在其他映射命名空间管理该任务账户。命名空间中已有同名账户时，升级前检查其 Helm 所有权。优先使用专用于该安装、尚未占用的名称。接管现有账户需要单独审查其所有者、使用方及拉取凭据；不要为使升级成功而接管无关资源。
+
 审查维护写入如何通过候选版本的准入策略。`admission.nativeWriters` 默认为 `[]`；此前使用 `kubectl` 的主体在升级后可能无法恢复工作负载 CR。资源受支持时，使用获授权的已检查定义 API；否则，应在停机前审查并配置实际原生写入方身份。不要为了使恢复通过而将 `kubernetes-admin` 广泛加入原生写入方允许范围。兼容旧版 v0 执行配置，不代表已检查 v1 定义 API 能够替代所有历史资源。
 
 ### 升级前检查归档存储

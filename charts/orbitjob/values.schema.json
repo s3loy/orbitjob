@@ -3,6 +3,15 @@
   "type": "object",
   "required": ["database"],
   "properties": {
+    "taskNamespace": {
+      "type": "object",
+      "required": ["serviceAccountName"],
+      "properties": {
+        "serviceAccountName": {
+          "$ref": "#/definitions/dnsName"
+        }
+      }
+    },
     "logs": {
       "type": "object",
       "properties": {

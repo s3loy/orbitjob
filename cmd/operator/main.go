@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	adminpostgres "orbitjob/internal/admin/store/postgres"
 	"orbitjob/internal/core/app/checkobserve"
 	"orbitjob/internal/core/app/checkschedule"
@@ -34,13 +36,14 @@ import (
 )
 
 const (
-	envAppEnv           = "APP_ENV"
-	envScheduleInterval = "OPERATOR_SCHEDULE_INTERVAL_SEC"
-	envRetention        = "OPERATOR_RETENTION_INTERVAL_MIN"
-	envOperatorTenant   = "OPERATOR_TENANT_DEFAULT"
-	envOperatorPort     = "OPERATOR_HEALTH_PORT"
-	envPodNamespace     = "POD_NAMESPACE"
-	envPodName          = "POD_NAME"
+	envAppEnv             = "APP_ENV"
+	envScheduleInterval   = "OPERATOR_SCHEDULE_INTERVAL_SEC"
+	envRetention          = "OPERATOR_RETENTION_INTERVAL_MIN"
+	envOperatorTenant     = "OPERATOR_TENANT_DEFAULT"
+	envTaskServiceAccount = "OPERATOR_TASK_SERVICE_ACCOUNT"
+	envOperatorPort       = "OPERATOR_HEALTH_PORT"
+	envPodNamespace       = "POD_NAMESPACE"
+	envPodName            = "POD_NAME"
 
 	defaultHealthPort        = "8082"
 	defaultScheduleInterval  = "5"
@@ -130,6 +133,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	taskServiceAccount, err := loadTaskServiceAccountName()
+	if err != nil {
+		return err
+	}
 
 	controller, err := inClusterFn(operator.Config{
 		Resync:     resyncInterval,
@@ -145,30 +152,8 @@ func run() error {
 
 	repository := corepostgres.NewControlPlaneRepository(db)
 	workflowRepo := corepostgres.NewWorkflowRunRepository(db)
-	functionRunRepo := corepostgres.NewFunctionRunRepository(db)
 	controller.Queue = operator.NewQueue()
-	runtime := operator.Runtime{
-		Enqueue: func(resource, namespace, name string) { controller.Queue.Add(resource + ":" + namespace + "/" + name) },
-		EnqueueAfter: func(resource, namespace, name string, after time.Duration) {
-			controller.Queue.AddAfter(resource+":"+namespace+"/"+name, after)
-		},
-		Dynamic:       controller.Dynamic,
-		Jobs:          execution.Adapter{Client: execution.KubernetesJobClient{Client: controller.Kubernetes.BatchV1(), Core: controller.Kubernetes.CoreV1()}},
-		Revisions:     repository,
-		Runs:          repository,
-		ArchivedJobs:  repository,
-		Tenants:       tenants,
-		Workflows:     workflowRepo,
-		Functions:     functionRunRepo,
-		OutcomeReader: repository,
-		Outcomes: checkobserve.NewRecorder(
-			repository,
-			corepostgres.NewCheckRunRepository(db),
-			corepostgres.NewCheckRepository(db),
-			corepostgres.NewSLIRepository(db),
-			corepostgres.NewSLISnapshotRepository(db),
-		),
-	}
+	runtime := buildRuntime(controller, db, tenants, taskServiceAccount)
 	controller.Reconcile = runtime.Handlers().Handle
 	controller.Log = logger
 
@@ -201,6 +186,44 @@ func run() error {
 	}
 	logger.Info("operator stopped")
 	return nil
+}
+
+func buildRuntime(controller operator.Controller, db *sql.DB, tenants tenantResolver, taskServiceAccount string) operator.Runtime {
+	repository := corepostgres.NewControlPlaneRepository(db)
+	return operator.Runtime{
+		Enqueue: func(resource, namespace, name string) { controller.Queue.Add(resource + ":" + namespace + "/" + name) },
+		EnqueueAfter: func(resource, namespace, name string, after time.Duration) {
+			controller.Queue.AddAfter(resource+":"+namespace+"/"+name, after)
+		},
+		Dynamic:                controller.Dynamic,
+		Jobs:                   execution.Adapter{Client: execution.KubernetesJobClient{Client: controller.Kubernetes.BatchV1(), Core: controller.Kubernetes.CoreV1()}},
+		Revisions:              repository,
+		Runs:                   repository,
+		ArchivedJobs:           repository,
+		Tenants:                tenants,
+		Workflows:              corepostgres.NewWorkflowRunRepository(db),
+		Functions:              corepostgres.NewFunctionRunRepository(db),
+		TaskServiceAccountName: taskServiceAccount,
+		OutcomeReader:          repository,
+		Outcomes: checkobserve.NewRecorder(
+			repository,
+			corepostgres.NewCheckRunRepository(db),
+			corepostgres.NewCheckRepository(db),
+			corepostgres.NewSLIRepository(db),
+			corepostgres.NewSLISnapshotRepository(db),
+		),
+	}
+}
+
+func loadTaskServiceAccountName() (string, error) {
+	name, configured := os.LookupEnv(envTaskServiceAccount)
+	if !configured {
+		return execution.DefaultTaskServiceAccount, nil
+	}
+	if problems := validation.IsDNS1123Subdomain(name); len(problems) != 0 {
+		return "", fmt.Errorf("%s must be a valid Kubernetes ServiceAccount name: %v", envTaskServiceAccount, problems)
+	}
+	return name, nil
 }
 
 // tenantResolver is the resolver contract including its tenant listing, which

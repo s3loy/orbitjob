@@ -18,7 +18,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: orbitjob-execution-restricted-v1
-  namespace: {{ $namespace }}
+  namespace: {{ $namespace | quote }}
   annotations:
     orbitjob.io/enforcement-verification: {{ ternary "administrator-declared" "unverified" $network.enforcementVerified | quote }}
     orbitjob.io/policy-digest: {{ toJson $network | sha256sum | quote }}

@@ -18,6 +18,7 @@ const (
 	LabelAttempt                 = "orbitjob.io/attempt"
 	LabelExecutionNetworkProfile = "orbitjob.io/execution-network-profile"
 	RestrictedNetworkProfile     = "restricted-v1"
+	DefaultTaskServiceAccount    = "orbitjob-task"
 	// TerminationEvidenceFinalizer retains workload exits until their durable
 	// attempt records authorize releasing this controller's evidence hold.
 	TerminationEvidenceFinalizer = "orbitjob.io/termination-evidence"
@@ -46,11 +47,21 @@ type Template struct {
 	ActiveDeadlineSeconds int64
 }
 
+// JobOptions contains installation-owned settings, separate from the pinned
+// workload definition. Workload authors cannot choose their Kubernetes identity.
+type JobOptions struct {
+	ServiceAccountName string
+}
+
 // BuildJob renders the Kubernetes Job for one attempt. It copies slices so a
 // caller mutating the revision cannot change the desired Job after the fact.
-func BuildJob(identity Identity, namespace string, template Template) *batchv1.Job {
+func BuildJob(identity Identity, namespace string, template Template, options ...JobOptions) *batchv1.Job {
 	backoff := template.BackoffLimit
 	automountServiceAccountToken := false
+	serviceAccountName := DefaultTaskServiceAccount
+	if len(options) > 0 && options[0].ServiceAccountName != "" {
+		serviceAccountName = options[0].ServiceAccountName
+	}
 	if backoff < 0 {
 		backoff = 0
 	}
@@ -79,6 +90,7 @@ func BuildJob(identity Identity, namespace string, template Template) *batchv1.J
 					// projected credential here protects every tenant namespace,
 					// including namespaces created after the chart was installed.
 					AutomountServiceAccountToken: &automountServiceAccountToken,
+					ServiceAccountName:           serviceAccountName,
 					// The platform owns retry. A Pod that fails is one failed
 					// attempt inside this Job, never a silent in-Pod restart.
 					RestartPolicy: corev1.RestartPolicyNever,

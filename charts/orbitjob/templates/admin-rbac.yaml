@@ -14,7 +14,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: orbitjob-admin-api
-  namespace: {{ $namespace }}
+  namespace: {{ $namespace | quote }}
 rules:
   - apiGroups: ["workloads.orbitjob.io"]
     resources: ["scheduledjobs", "workflowjobs"]
@@ -48,7 +48,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: orbitjob-admin-api
-  namespace: {{ $namespace }}
+  namespace: {{ $namespace | quote }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: orbitjob-admin-api}
 subjects:
   - kind: ServiceAccount

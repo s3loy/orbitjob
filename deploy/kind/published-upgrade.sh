@@ -100,6 +100,9 @@ run_upgrade_job() {
     if [[ -n $expected ]]; then
       id=$(jq -er '.id' <<<"$expected")
       details=$(upgrade_api "$origin/instances/$id")
+      if [[ $identity == upgrade-after ]]; then
+        verify_upgrade_task_identity "$details" || return 1
+      fi
       upgrade_history "$expected" <<<"$details"
       return
     fi
@@ -107,6 +110,26 @@ run_upgrade_job() {
   done
   printf 'No successful run found for verification request %s\n' "$identity" >&2
   return 1
+}
+
+verify_upgrade_task_identity() {
+  local details=$1 account job_name job_uid job pods
+  account=$(kubectl -n "$namespace" get deployment orbitjob-operator \
+    -o 'jsonpath={.spec.template.spec.containers[?(@.name=="operator")].env[?(@.name=="OPERATOR_TASK_SERVICE_ACCOUNT")].value}')
+  [[ -n $account ]] || { echo 'Candidate operator has no configured task ServiceAccount' >&2; return 1; }
+  job_name=$(jq -er '.attempts[0].kubernetes_job_name | select(type == "string" and length > 0)' <<<"$details") || return 1
+  job_uid=$(jq -er '.attempts[0].kubernetes_job_uid | select(type == "string" and length > 0)' <<<"$details") || return 1
+  job=$(kubectl -n "$upgrade_namespace" get job "$job_name" -o json) || return 1
+  jq -e --arg account "$account" --arg uid "$job_uid" '
+    .metadata.uid == $uid and .spec.template.spec.serviceAccountName == $account and
+    .spec.template.spec.automountServiceAccountToken == false
+  ' <<<"$job" >/dev/null || { echo 'Candidate Job does not use the configured task identity without tokens' >&2; return 1; }
+  pods=$(kubectl -n "$upgrade_namespace" get pods -l "batch.kubernetes.io/controller-uid=$job_uid" -o json) || return 1
+  jq -e --arg account "$account" --arg uid "$job_uid" '
+    (.items | type == "array" and length > 0) and
+    all(.items[]; .spec.serviceAccountName == $account and .spec.automountServiceAccountToken == false and
+      any(.metadata.ownerReferences[]?; .kind == "Job" and .uid == $uid and .controller == true))
+  ' <<<"$pods" >/dev/null || { echo 'Candidate execution Pods do not prove use of the configured task identity without tokens' >&2; return 1; }
 }
 
 upgrade_history() {

@@ -310,6 +310,21 @@ chart's pre-upgrade hooks run migrations before updating
 Deployments; they do not stop old processes. A successful Helm rollback cannot
 undo committed migrations or external workload effects.
 
+Review the candidate's `taskNamespace.serviceAccountName` and the task
+ServiceAccount in every mapped execution namespace. New task Pods use that
+account, which defaults to `orbitjob-task`; existing Jobs retain their original
+Pod identity. New Pods inherit image-pull credentials from the selected account.
+If the old installation kept private-registry credentials only on `default`,
+configure the corresponding references on the selected task account before any
+controlled or resumed workload starts.
+
+The Chart also manages this task account in additional mapped namespaces.
+If a namespace already contains an account with the same name, check its Helm
+ownership before upgrading. Prefer an unused name dedicated to this installation.
+Adopting an existing account requires a separate review of its owner, consumers
+and pull credentials; do not take ownership of unrelated resources to make an
+upgrade succeed.
+
 Review how maintenance writes will pass the candidate's admission policy.
 `admission.nativeWriters` defaults to `[]`; a principal that previously used
 `kubectl` may be unable to restore a workload CR after the upgrade. Use an

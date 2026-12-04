@@ -65,6 +65,7 @@ BASH
 | `CONSOLE_ALLOW_INSECURE_LOCALHOST` | 显式允许本地开发使用 HTTP 回环会话；不允许公开 HTTP origin。 |
 | `CONSOLE_RECOVERY_CONTACT` | 未登录状态下的密码恢复页面可选的公开 HTTPS 支持页面或单个 `mailto:` 地址。Helm 从 `adminapi.console.recoveryContact` 设置该值。 |
 | `OPERATOR_NAMESPACE_TENANTS` | Operator 和额外 Admin 路由使用的显式命名空间与租户映射。 |
+| `OPERATOR_TASK_SERVICE_ACCOUNT` | 各映射执行命名空间中新建任务 Pod 使用的 ServiceAccount。未设置时默认为 `orbitjob-task`；显式空值或无效名称会阻止 Operator 启动。Helm 根据 `taskNamespace.serviceAccountName` 设置该值，并在各映射命名空间创建账户。独立运行的 Operator 在接收工作前需要预先创建这些账户。任务 Pod 不会自动挂载 API 令牌。 |
 | `LOG_ARCHIVE_URL` | 内部归档端点。Admin 读取方使用挂载的读取方证书、密钥和 CA。 |
 | `IMAGE_APPROVED_REGISTRIES` | 额外允许的 OCI 镜像仓库主机，以逗号分隔，可包含端口。Admin 镜像解析器默认允许 Docker Hub 和 GHCR。每项填写主机，不填写 URL 或仓库路径；标签解析使用 HTTPS，且只连接公开地址。 |
 | `IMAGE_PRIVATE_REGISTRIES` | Admin 镜像解析器可以连接其私有地址或共享网络地址的 OCI 镜像仓库主机，以逗号分隔。这些主机同时被加入允许解析的列表。回环、链路本地和其他非全局单播地址仍被阻止。这是安装配置，不接受 API 调用方通过请求字段指定。 |

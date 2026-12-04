@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUN_CHECK = r"""
 source "$root/deploy/kind/published-upgrade.sh"
 upgrade_namespace=orbitjob-tasks
+namespace=orbitjob
 upgrade_port=1234
 namespace_uid=namespace-uid
 old_migrations=6
@@ -21,6 +22,16 @@ ORBITJOB_UPGRADE_RECEIPT="$workdir/receipt.json"
 assert_eq() { [[ -n $1 && $1 == "$2" ]] || exit 1; }
 kubectl() {
   case "$*" in
+    *'get deployment orbitjob-operator'*) echo private-registry-task ;;
+    *'get job job-name-12 -o json'*)
+      account=private-registry-task; [[ $scenario != wrong-job-account ]] || account=default
+      printf '{"metadata":{"uid":"job-12"},"spec":{"template":{"spec":{"serviceAccountName":"%s","automountServiceAccountToken":false}}}}\n' "$account" ;;
+    *'get pods -l batch.kubernetes.io/controller-uid=job-12 -o json'*)
+      account=private-registry-task; [[ $scenario != wrong-pod-account ]] || account=default
+      automount=false; [[ $scenario != pod-token-mounted ]] || automount=true
+      if [[ $scenario == missing-pods ]]; then echo '{"items":[]}'; else
+        printf '{"items":[{"metadata":{"ownerReferences":[{"kind":"Job","uid":"job-12","controller":true}]},"spec":{"serviceAccountName":"%s","automountServiceAccountToken":%s}}]}\n' "$account" "$automount"
+      fi ;;
     *'get namespace orbitjob-tasks'*) echo namespace-uid ;;
     *'get scheduledjob published-upgrade-history'*activeRevision*) echo 7 ;;
     *'get scheduledjob published-upgrade-history'*metadata.uid*) echo source-uid ;;
@@ -99,6 +110,7 @@ def run_detail(run_id, occurrence):
         "id": run_id, "revision_id": 7, "occurrence_key": occurrence,
         "source_uid": "source-uid", "phase": "Succeeded",
         "attempts": [{"run_id": run_id, "attempt_number": 1,
+                      "kubernetes_job_name": f"job-name-{run_id}",
                       "kubernetes_job_uid": f"job-{run_id}"}],
     }
 
@@ -106,7 +118,8 @@ def run_detail(run_id, occurrence):
 class PublishedUpgradeEvidenceTests(unittest.TestCase):
     def test_run_evidence(self):
         for scenario in ("normal", "old-detail", "wrong-source", "wrong-revision",
-                         "wrong-attempt", "wrong-occurrence", "same-job"):
+                         "wrong-attempt", "wrong-occurrence", "same-job",
+                         "wrong-job-account", "wrong-pod-account", "pod-token-mounted", "missing-pods"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
                 directory = Path(tmp)
                 old = run_detail(11, "before")
@@ -128,7 +141,7 @@ class PublishedUpgradeEvidenceTests(unittest.TestCase):
                 for key, value in (("before-list", {"items": [old]}), ("after-list", {"items": [new]}),
                                    ("detail-11", old), ("detail-12", new_detail)):
                     (directory / f"{key}.json").write_text(json.dumps(value))
-                result = run_check(RUN_CHECK, directory)
+                result = run_check(RUN_CHECK, directory, scenario)
                 receipt = directory / "receipt.json"
                 if scenario == "normal":
                     self.assertEqual(result.returncode, 0, result.stderr)

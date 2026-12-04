@@ -409,6 +409,7 @@ operator:
 taskNamespace:
   create: false
   name: "$EXECUTION_NAMESPACE"
+  serviceAccountName: "${TASK_SERVICE_ACCOUNT:-orbitjob-task}"
 EOF
   } > "$INSTALLATION_CONFIG_DIR/installation-values.yaml"
   printf 'Installation configuration: %s\n' "$INSTALLATION_CONFIG_DIR"
@@ -1177,18 +1178,23 @@ else
 fi
 ```
 
-Review only the execution mapping and RoleBindings from the private render.
+Review the execution mapping, task ServiceAccounts and RoleBindings from the private render.
 Confirm that the first workspace retains its original namespace and ID, the
 new workspace has its intended namespace, and both namespaces have the
 `orbitjob-admin-api` and `orbitjob-operator` RoleBindings. Check
 `orbitjob-log-archive` where log archiving is enabled. These RoleBindings
 must refer to service accounts in the release namespace.
+Each mapped execution namespace must also contain the task account selected by
+`taskNamespace.serviceAccountName`, which defaults to `orbitjob-task`. The Chart
+creates that account without API grants, including when Namespace creation is
+disabled. Configure private-image pull credentials on this task account in each
+namespace before starting workloads.
 
 ```bash
 (
   cd -- "${WORKSPACE_EXPANSION_DIR:?Prepare the workspace change first}" || exit 1
-  grep -A 1 '^[[:space:]]*- name: OPERATOR_NAMESPACE_TENANTS$' candidate-manifest.yaml &&
-    awk '/^---$/ { binding = 0 } /^kind: RoleBinding$/ { binding = 1 } binding' \
+  grep -E -A 1 '^[[:space:]]*- name: OPERATOR_(NAMESPACE_TENANTS|TASK_SERVICE_ACCOUNT)$' candidate-manifest.yaml &&
+    awk '/^---$/ { resource = 0 } /^kind: (RoleBinding|ServiceAccount)$/ { resource = 1 } resource' \
       candidate-manifest.yaml
 )
 ```

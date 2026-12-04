@@ -322,6 +322,7 @@ operator:
 taskNamespace:
   create: false
   name: "$EXECUTION_NAMESPACE"
+  serviceAccountName: "${TASK_SERVICE_ACCOUNT:-orbitjob-task}"
 EOF
   } > "$INSTALLATION_CONFIG_DIR/installation-values.yaml"
   printf 'Installation configuration: %s\n' "$INSTALLATION_CONFIG_DIR"
@@ -855,13 +856,14 @@ else
 fi
 ```
 
-从私有渲染结果中仅检查执行映射及 RoleBinding。确认原工作区保留原命名空间和 ID，新工作区使用目标命名空间，两个命名空间均具有 `orbitjob-admin-api` 和 `orbitjob-operator` RoleBinding。启用日志归档时，还应检查 `orbitjob-log-archive`。这些 RoleBinding 必须引用发行命名空间中的服务账户。
+从私有渲染结果中检查执行映射、任务 ServiceAccount 及 RoleBinding。确认原工作区保留原命名空间和 ID，新工作区使用目标命名空间，两个命名空间均具有 `orbitjob-admin-api` 和 `orbitjob-operator` RoleBinding。启用日志归档时，还应检查 `orbitjob-log-archive`。这些 RoleBinding 必须引用发行命名空间中的服务账户。
+每个映射执行命名空间还必须包含 `taskNamespace.serviceAccountName` 选择的任务账户，默认名称为 `orbitjob-task`。Chart 会创建不带 API 授权的该账户，即使已禁用 Namespace 创建。启动工作负载前，在各命名空间的任务账户上配置私有镜像拉取凭据。
 
 ```bash
 (
   cd -- "${WORKSPACE_EXPANSION_DIR:?Prepare the workspace change first}" || exit 1
-  grep -A 1 '^[[:space:]]*- name: OPERATOR_NAMESPACE_TENANTS$' candidate-manifest.yaml &&
-    awk '/^---$/ { binding = 0 } /^kind: RoleBinding$/ { binding = 1 } binding' \
+  grep -E -A 1 '^[[:space:]]*- name: OPERATOR_(NAMESPACE_TENANTS|TASK_SERVICE_ACCOUNT)$' candidate-manifest.yaml &&
+    awk '/^---$/ { resource = 0 } /^kind: (RoleBinding|ServiceAccount)$/ { resource = 1 } resource' \
       candidate-manifest.yaml
 )
 ```

@@ -16,6 +16,8 @@ import (
 
 	"github.com/lib/pq"
 	"gopkg.in/yaml.v3"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"orbitjob/internal/core/app/execution"
 )
 
 type kubeObject struct {
@@ -188,8 +190,12 @@ func Prepare(configPath, imagesPath, runID, runRoot, apiURL, bootstrapKey, profi
 	// One watched namespace per tenant, carrying the same capacity shape the
 	// shared task namespace has, because this is now where the rendered
 	// Kubernetes Jobs execute.
+	taskServiceAccount, err := currentTaskServiceAccount(ctx)
+	if err != nil {
+		return err
+	}
 	for _, tenantID := range cfg.Tenants {
-		if err := ensureTenantNamespace(ctx, tenantID); err != nil {
+		if err := ensureTenantNamespace(ctx, tenantID, taskServiceAccount); err != nil {
 			return fmt.Errorf("namespace for tenant %s: %w", tenantID, err)
 		}
 	}
@@ -384,9 +390,9 @@ func quotedList(values []string) string {
 // the 2026-09-18 smoke into deadline deaths (six expected-Succeeded runs in
 // one four-second window). Two concurrent 500m-limit pods per CPU of quota
 // absorbs a full cohort without changing what a single job may use.
-func ensureTenantNamespace(ctx context.Context, tenantID string) error {
+func ensureTenantNamespace(ctx context.Context, tenantID, taskServiceAccount string) error {
 	namespace := TenantNamespace(tenantID)
-	manifest := tenantNamespaceManifest(namespace, WorkloadNamespace())
+	manifest := tenantNamespaceManifest(namespace, WorkloadNamespace(), taskServiceAccount)
 	cmd := exec.CommandContext(ctx, "kubectl", "apply", "-f", "-")
 	cmd.Stdin = strings.NewReader(manifest)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -398,11 +404,11 @@ func ensureTenantNamespace(ctx context.Context, tenantID string) error {
 // tenantNamespaceManifest mirrors the chart's operator Role and RoleBinding.
 // Load-test namespaces are created after Helm installation, so their runtime
 // grant must exist before the operator restarts with those namespaces watched.
-func tenantNamespaceManifest(namespace, releaseNamespace string) string {
+func tenantNamespaceManifest(namespace, releaseNamespace, taskServiceAccount string) string {
 	return fmt.Sprintf(`apiVersion: v1
 kind: Namespace
 metadata:
-  name: %s
+  name: %q
   labels:
     %s: %s
 ---
@@ -410,7 +416,7 @@ apiVersion: v1
 kind: ResourceQuota
 metadata:
   name: %s-tasks
-  namespace: %s
+  namespace: %q
 spec:
   hard:
     requests.cpu: 10
@@ -422,7 +428,7 @@ apiVersion: v1
 kind: LimitRange
 metadata:
   name: %s-task-defaults
-  namespace: %s
+  namespace: %q
 spec:
   limits:
     - type: Container
@@ -430,11 +436,18 @@ spec:
       default: {cpu: 500m, memory: 256Mi}
       max: {cpu: 500m, memory: 256Mi}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: %q
+  namespace: %q
+automountServiceAccountToken: false
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: orbitjob-operator
-  namespace: %s
+  namespace: %q
 rules:
   - apiGroups: ["workloads.orbitjob.io"]
     resources: ["scheduledjobs"]
@@ -462,7 +475,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: orbitjob-operator
-  namespace: %s
+  namespace: %q
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -470,9 +483,9 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: orbitjob-operator
-    namespace: %s
+    namespace: %q
 `, namespace, loadManagedByLabelKey, loadManagedByLabelValue,
-		namespace, namespace, namespace, namespace,
+		namespace, namespace, namespace, namespace, taskServiceAccount, namespace,
 		namespace, namespace, releaseNamespace)
 }
 
@@ -528,10 +541,30 @@ func watchTenantNamespaces(ctx context.Context, tenants []string) error {
 // deployment. An absent variable reads as empty: the chart requires the value
 // at install time, but reading what is actually configured beats assuming it.
 func currentNamespaceTenants(ctx context.Context) (string, error) {
+	environment, err := currentOperatorEnvironment(ctx)
+	return environment["OPERATOR_NAMESPACE_TENANTS"], err
+}
+
+func currentTaskServiceAccount(ctx context.Context) (string, error) {
+	environment, err := currentOperatorEnvironment(ctx)
+	if err != nil {
+		return "", err
+	}
+	name, configured := environment["OPERATOR_TASK_SERVICE_ACCOUNT"]
+	if !configured {
+		name = execution.DefaultTaskServiceAccount
+	}
+	if problems := validation.IsDNS1123Subdomain(name); len(problems) != 0 {
+		return "", fmt.Errorf("operator task ServiceAccount is invalid: %v", problems)
+	}
+	return name, nil
+}
+
+func currentOperatorEnvironment(ctx context.Context) (map[string]string, error) {
 	out, err := exec.CommandContext(ctx, "kubectl", "get", "deployment", "orbitjob-operator",
 		"-n", WorkloadNamespace(), "-o", "json").CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("read operator deployment: %s", strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("read operator deployment: %s", strings.TrimSpace(string(out)))
 	}
 	var deployment struct {
 		Spec struct {
@@ -548,16 +581,15 @@ func currentNamespaceTenants(ctx context.Context) (string, error) {
 		} `json:"spec"`
 	}
 	if err := json.Unmarshal(out, &deployment); err != nil {
-		return "", fmt.Errorf("decode operator deployment: %w", err)
+		return nil, fmt.Errorf("decode operator deployment: %w", err)
 	}
+	environment := map[string]string{}
 	for _, container := range deployment.Spec.Template.Spec.Containers {
 		for _, env := range container.Env {
-			if env.Name == "OPERATOR_NAMESPACE_TENANTS" {
-				return env.Value, nil
-			}
+			environment[env.Name] = env.Value
 		}
 	}
-	return "", nil
+	return environment, nil
 }
 
 // waitRevisions polls every tenant namespace until each declared ScheduledJob
