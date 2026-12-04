@@ -241,6 +241,12 @@ jobs:
           test -z "$(git status --porcelain)"
           bash scripts/package-installation.sh "$VERSION" "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" \
             "$RUNNER_TEMP/release-image-digests" dist
+          release_metadata=$(tar -xOf "dist/orbitjob-install-$VERSION.tar.gz" "orbitjob-install-$VERSION/RELEASE")
+          expected_metadata=$(printf 'version=%s\nrevision=%s\nsource=clean\n' "$VERSION" "$RELEASE_SHA")
+          if [[ $release_metadata != "$expected_metadata" ]]; then
+            echo 'Installation package does not identify the verified clean release source' >&2
+            exit 1
+          fi
           printf "Install from artifact **orbitjob-install-%s** for source revision \`%s\`.\n" \
             "$VERSION" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
 

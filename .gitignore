@@ -83,6 +83,7 @@ bench-*.err
 /test/load/runs/
 
 # Local build artifacts
+/dist/
 /operator
 /orbitjob
 /smoke-test-results.md

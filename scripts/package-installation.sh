@@ -8,18 +8,24 @@ if (( $# < 4 || $# > 5 )) || { (( $# == 5 )) && [[ $5 != --host-only ]]; }; then
     exit 2
 fi
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 version=$1
 registry=$2
 receipts=$(cd -- "$3" && pwd)
-mkdir -p -- "$4"
-output=$(cd -- "$4" && pwd)
-
 bash "$root/scripts/validate-release-version.sh" "$version"
 if [[ ! $registry =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]]; then
     printf 'Invalid image registry prefix: %s\n' "$registry" >&2
     exit 1
 fi
+
+# Record the selected source before creating any packaging output.
+revision=$(git -C "$root" rev-parse HEAD)
+source_state=clean
+if [[ -n $(git -C "$root" status --porcelain) ]]; then
+    source_state=working-tree
+fi
+mkdir -p -- "$4"
+output=$(cd -- "$4" && pwd -P)
 
 name="orbitjob-install-$version"
 archive="$name.tar.gz"
@@ -45,8 +51,14 @@ for file in "${artifacts[@]}"; do
     fi
 done
 
-work=$(mktemp -d "$output/.package-installation.XXXXXXXX")
+# Staging and child build temporaries must not change the source's Git status.
+temporary_parent=$(cd -- "${TMPDIR:-/tmp}" && pwd -P)
+case "$temporary_parent/" in
+    "$root/"*) temporary_parent=$(cd -- /tmp && pwd -P) ;;
+esac
+work=$(mktemp -d "$temporary_parent/orbitjob-package.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
+export TMPDIR="$work"
 bundle="$work/$name"
 mkdir -- "$bundle" "$bundle/bin"
 
@@ -91,11 +103,6 @@ admission:
   image: {repository: orbitjob-admission, tag: "$version", digest: "$admission"}
 EOF
 
-revision=$(git -C "$root" rev-parse HEAD)
-source_state=clean
-if [[ -n $(git -C "$root" status --porcelain) ]]; then
-    source_state=working-tree
-fi
 printf 'version=%s\nrevision=%s\nsource=%s\n' "$version" "$revision" "$source_state" > "$bundle/RELEASE"
 
 helm package "$root/charts/orbitjob" --destination "$bundle"
