@@ -49,8 +49,8 @@ func validSLOInput() CreateInput {
 		Name: "slo-1", TenantID: sloCreateFixtureTenantID, SLIID: 1, Target: 0.99,
 		WindowType:        slo.WindowTypeRolling,
 		WindowDuration:    30 * 24 * time.Hour,
-		AlertFastBurnRate: 0.1,
-		AlertSlowBurnRate: 0.02,
+		AlertFastBurnRate: 0.2,
+		AlertSlowBurnRate: 0.1,
 	}
 }
 
@@ -86,12 +86,13 @@ func TestCreateSLO_NormalizeError(t *testing.T) {
 }
 
 func TestCreateSLO_RepoError(t *testing.T) {
-	repo := &stubSLOWriter{err: errors.New("write failed")}
+	writeErr := errors.New("write failed")
+	repo := &stubSLOWriter{err: writeErr}
 	uc := NewCreateSLOUseCase(repo)
 
 	_, err := uc.Create(context.Background(), validSLOInput())
-	if err == nil {
-		t.Fatal("expected repo error")
+	if !errors.Is(err, writeErr) {
+		t.Fatalf("expected repository error, got %v", err)
 	}
 }
 
