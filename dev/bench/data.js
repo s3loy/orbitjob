@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796362005380,
+  "lastUpdate": 1796366577659,
   "repoUrl": "https://github.com/s3loy/orbitjob",
   "entries": {
     "Benchmark": [
@@ -7392,6 +7392,678 @@ window.BENCHMARK_DATA = {
             "value": 0,
             "unit": "allocs/op",
             "extra": "16359768 times\n4 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "1915276056@qq.com",
+            "name": "s3loy",
+            "username": "s3loy"
+          },
+          "committer": {
+            "email": "1915276056@qq.com",
+            "name": "s3loy",
+            "username": "s3loy"
+          },
+          "distinct": true,
+          "id": "6e5af016da61b0e47a8e55e62c51f99fd2c4db4a",
+          "message": "fix(release): preserve clean source metadata during packaging",
+          "timestamp": "2026-12-04T14:39:46+08:00",
+          "tree_id": "1c8e5ccd40d5a03dd128e61489227d39df8cc4f3",
+          "url": "https://github.com/s3loy/orbitjob/commit/6e5af016da61b0e47a8e55e62c51f99fd2c4db4a"
+        },
+        "date": 1796366576838,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkOccurrenceKey/check-source-uid (orbitjob/internal/core/domain/coordination)",
+            "value": 1370,
+            "unit": "ns/op\t     288 B/op\t       7 allocs/op",
+            "extra": "1000000 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/check-source-uid (orbitjob/internal/core/domain/coordination) - ns/op",
+            "value": 1370,
+            "unit": "ns/op",
+            "extra": "1000000 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/check-source-uid (orbitjob/internal/core/domain/coordination) - B/op",
+            "value": 288,
+            "unit": "B/op",
+            "extra": "1000000 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/check-source-uid (orbitjob/internal/core/domain/coordination) - allocs/op",
+            "value": 7,
+            "unit": "allocs/op",
+            "extra": "1000000 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/kubernetes-cr-uid (orbitjob/internal/core/domain/coordination)",
+            "value": 1624,
+            "unit": "ns/op\t     352 B/op\t       7 allocs/op",
+            "extra": "858633 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/kubernetes-cr-uid (orbitjob/internal/core/domain/coordination) - ns/op",
+            "value": 1624,
+            "unit": "ns/op",
+            "extra": "858633 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/kubernetes-cr-uid (orbitjob/internal/core/domain/coordination) - B/op",
+            "value": 352,
+            "unit": "B/op",
+            "extra": "858633 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/kubernetes-cr-uid (orbitjob/internal/core/domain/coordination) - allocs/op",
+            "value": 7,
+            "unit": "allocs/op",
+            "extra": "858633 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/long-namespaced-name (orbitjob/internal/core/domain/coordination)",
+            "value": 1774,
+            "unit": "ns/op\t     384 B/op\t       7 allocs/op",
+            "extra": "625381 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/long-namespaced-name (orbitjob/internal/core/domain/coordination) - ns/op",
+            "value": 1774,
+            "unit": "ns/op",
+            "extra": "625381 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/long-namespaced-name (orbitjob/internal/core/domain/coordination) - B/op",
+            "value": 384,
+            "unit": "B/op",
+            "extra": "625381 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkOccurrenceKey/long-namespaced-name (orbitjob/internal/core/domain/coordination) - allocs/op",
+            "value": 7,
+            "unit": "allocs/op",
+            "extra": "625381 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/valid/single-edge (orbitjob/internal/core/domain/jobrun)",
+            "value": 26.89,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "37975831 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/valid/single-edge (orbitjob/internal/core/domain/jobrun) - ns/op",
+            "value": 26.89,
+            "unit": "ns/op",
+            "extra": "37975831 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/valid/single-edge (orbitjob/internal/core/domain/jobrun) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "37975831 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/valid/single-edge (orbitjob/internal/core/domain/jobrun) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "37975831 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/invalid/terminal-rewrite (orbitjob/internal/core/domain/jobrun)",
+            "value": 21.84,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "56651478 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/invalid/terminal-rewrite (orbitjob/internal/core/domain/jobrun) - ns/op",
+            "value": 21.84,
+            "unit": "ns/op",
+            "extra": "56651478 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/invalid/terminal-rewrite (orbitjob/internal/core/domain/jobrun) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "56651478 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/invalid/terminal-rewrite (orbitjob/internal/core/domain/jobrun) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "56651478 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/valid/full-lifecycle (orbitjob/internal/core/domain/jobrun)",
+            "value": 193.7,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "6720524 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/valid/full-lifecycle (orbitjob/internal/core/domain/jobrun) - ns/op",
+            "value": 193.7,
+            "unit": "ns/op",
+            "extra": "6720524 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/valid/full-lifecycle (orbitjob/internal/core/domain/jobrun) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "6720524 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/valid/full-lifecycle (orbitjob/internal/core/domain/jobrun) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "6720524 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/can-transition/full-matrix (orbitjob/internal/core/domain/jobrun)",
+            "value": 641.2,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "1813540 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/can-transition/full-matrix (orbitjob/internal/core/domain/jobrun) - ns/op",
+            "value": 641.2,
+            "unit": "ns/op",
+            "extra": "1813540 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/can-transition/full-matrix (orbitjob/internal/core/domain/jobrun) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "1813540 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/can-transition/full-matrix (orbitjob/internal/core/domain/jobrun) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "1813540 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/terminal/all-phases (orbitjob/internal/core/domain/jobrun)",
+            "value": 37.81,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "31325292 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/terminal/all-phases (orbitjob/internal/core/domain/jobrun) - ns/op",
+            "value": 37.81,
+            "unit": "ns/op",
+            "extra": "31325292 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/terminal/all-phases (orbitjob/internal/core/domain/jobrun) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "31325292 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTransition/terminal/all-phases (orbitjob/internal/core/domain/jobrun) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "31325292 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/valid/cron-schedule (orbitjob/internal/core/domain/check)",
+            "value": 17649,
+            "unit": "ns/op\t    6466 B/op\t      63 allocs/op",
+            "extra": "58906 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/valid/cron-schedule (orbitjob/internal/core/domain/check) - ns/op",
+            "value": 17649,
+            "unit": "ns/op",
+            "extra": "58906 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/valid/cron-schedule (orbitjob/internal/core/domain/check) - B/op",
+            "value": 6466,
+            "unit": "B/op",
+            "extra": "58906 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/valid/cron-schedule (orbitjob/internal/core/domain/check) - allocs/op",
+            "value": 63,
+            "unit": "allocs/op",
+            "extra": "58906 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/valid/interval-schedule (orbitjob/internal/core/domain/check)",
+            "value": 2431,
+            "unit": "ns/op\t     472 B/op\t      17 allocs/op",
+            "extra": "468120 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/valid/interval-schedule (orbitjob/internal/core/domain/check) - ns/op",
+            "value": 2431,
+            "unit": "ns/op",
+            "extra": "468120 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/valid/interval-schedule (orbitjob/internal/core/domain/check) - B/op",
+            "value": 472,
+            "unit": "B/op",
+            "extra": "468120 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/valid/interval-schedule (orbitjob/internal/core/domain/check) - allocs/op",
+            "value": 17,
+            "unit": "allocs/op",
+            "extra": "468120 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/invalid/malformed-cron (orbitjob/internal/core/domain/check)",
+            "value": 2783,
+            "unit": "ns/op\t    1080 B/op\t      36 allocs/op",
+            "extra": "409106 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/invalid/malformed-cron (orbitjob/internal/core/domain/check) - ns/op",
+            "value": 2783,
+            "unit": "ns/op",
+            "extra": "409106 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/invalid/malformed-cron (orbitjob/internal/core/domain/check) - B/op",
+            "value": 1080,
+            "unit": "B/op",
+            "extra": "409106 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeCreate/invalid/malformed-cron (orbitjob/internal/core/domain/check) - allocs/op",
+            "value": 36,
+            "unit": "allocs/op",
+            "extra": "409106 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/valid/full-config (orbitjob/internal/core/domain/check)",
+            "value": 339.9,
+            "unit": "ns/op\t     152 B/op\t       2 allocs/op",
+            "extra": "3528847 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/valid/full-config (orbitjob/internal/core/domain/check) - ns/op",
+            "value": 339.9,
+            "unit": "ns/op",
+            "extra": "3528847 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/valid/full-config (orbitjob/internal/core/domain/check) - B/op",
+            "value": 152,
+            "unit": "B/op",
+            "extra": "3528847 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/valid/full-config (orbitjob/internal/core/domain/check) - allocs/op",
+            "value": 2,
+            "unit": "allocs/op",
+            "extra": "3528847 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/valid/url-only-defaults (orbitjob/internal/core/domain/check)",
+            "value": 264.1,
+            "unit": "ns/op\t     144 B/op\t       1 allocs/op",
+            "extra": "4643574 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/valid/url-only-defaults (orbitjob/internal/core/domain/check) - ns/op",
+            "value": 264.1,
+            "unit": "ns/op",
+            "extra": "4643574 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/valid/url-only-defaults (orbitjob/internal/core/domain/check) - B/op",
+            "value": 144,
+            "unit": "B/op",
+            "extra": "4643574 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/valid/url-only-defaults (orbitjob/internal/core/domain/check) - allocs/op",
+            "value": 1,
+            "unit": "allocs/op",
+            "extra": "4643574 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/invalid/bad-scheme (orbitjob/internal/core/domain/check)",
+            "value": 256.1,
+            "unit": "ns/op\t     192 B/op\t       2 allocs/op",
+            "extra": "4649313 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/invalid/bad-scheme (orbitjob/internal/core/domain/check) - ns/op",
+            "value": 256.1,
+            "unit": "ns/op",
+            "extra": "4649313 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/invalid/bad-scheme (orbitjob/internal/core/domain/check) - B/op",
+            "value": 192,
+            "unit": "B/op",
+            "extra": "4649313 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/invalid/bad-scheme (orbitjob/internal/core/domain/check) - allocs/op",
+            "value": 2,
+            "unit": "allocs/op",
+            "extra": "4649313 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/invalid/relative-url (orbitjob/internal/core/domain/check)",
+            "value": 154.3,
+            "unit": "ns/op\t     192 B/op\t       2 allocs/op",
+            "extra": "7764816 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/invalid/relative-url (orbitjob/internal/core/domain/check) - ns/op",
+            "value": 154.3,
+            "unit": "ns/op",
+            "extra": "7764816 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/invalid/relative-url (orbitjob/internal/core/domain/check) - B/op",
+            "value": 192,
+            "unit": "B/op",
+            "extra": "7764816 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkNormalizeProbeConfig/invalid/relative-url (orbitjob/internal/core/domain/check) - allocs/op",
+            "value": 2,
+            "unit": "allocs/op",
+            "extra": "7764816 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkBuildJob/name-within-dns-limit (orbitjob/internal/core/app/execution)",
+            "value": 1574,
+            "unit": "ns/op\t    2824 B/op\t      14 allocs/op",
+            "extra": "692610 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkBuildJob/name-within-dns-limit (orbitjob/internal/core/app/execution) - ns/op",
+            "value": 1574,
+            "unit": "ns/op",
+            "extra": "692610 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkBuildJob/name-within-dns-limit (orbitjob/internal/core/app/execution) - B/op",
+            "value": 2824,
+            "unit": "B/op",
+            "extra": "692610 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkBuildJob/name-within-dns-limit (orbitjob/internal/core/app/execution) - allocs/op",
+            "value": 14,
+            "unit": "allocs/op",
+            "extra": "692610 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkBuildJob/long-name-hashed (orbitjob/internal/core/app/execution)",
+            "value": 2885,
+            "unit": "ns/op\t    3512 B/op\t      23 allocs/op",
+            "extra": "397686 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkBuildJob/long-name-hashed (orbitjob/internal/core/app/execution) - ns/op",
+            "value": 2885,
+            "unit": "ns/op",
+            "extra": "397686 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkBuildJob/long-name-hashed (orbitjob/internal/core/app/execution) - B/op",
+            "value": 3512,
+            "unit": "B/op",
+            "extra": "397686 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkBuildJob/long-name-hashed (orbitjob/internal/core/app/execution) - allocs/op",
+            "value": 23,
+            "unit": "allocs/op",
+            "extra": "397686 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/availability-default (orbitjob/internal/core/app/checkobserve)",
+            "value": 14.13,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "81543354 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/availability-default (orbitjob/internal/core/app/checkobserve) - ns/op",
+            "value": 14.13,
+            "unit": "ns/op",
+            "extra": "81543354 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/availability-default (orbitjob/internal/core/app/checkobserve) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "81543354 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/availability-default (orbitjob/internal/core/app/checkobserve) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "81543354 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/latency-threshold (orbitjob/internal/core/app/checkobserve)",
+            "value": 160.5,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "7509433 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/latency-threshold (orbitjob/internal/core/app/checkobserve) - ns/op",
+            "value": 160.5,
+            "unit": "ns/op",
+            "extra": "7509433 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/latency-threshold (orbitjob/internal/core/app/checkobserve) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "7509433 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/latency-threshold (orbitjob/internal/core/app/checkobserve) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "7509433 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/status-criterion (orbitjob/internal/core/app/checkobserve)",
+            "value": 99.54,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "11628913 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/status-criterion (orbitjob/internal/core/app/checkobserve) - ns/op",
+            "value": 99.54,
+            "unit": "ns/op",
+            "extra": "11628913 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/status-criterion (orbitjob/internal/core/app/checkobserve) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "11628913 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/status-criterion (orbitjob/internal/core/app/checkobserve) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "11628913 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/unknown-producer-key (orbitjob/internal/core/app/checkobserve)",
+            "value": 249.8,
+            "unit": "ns/op\t      96 B/op\t       3 allocs/op",
+            "extra": "5102364 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/unknown-producer-key (orbitjob/internal/core/app/checkobserve) - ns/op",
+            "value": 249.8,
+            "unit": "ns/op",
+            "extra": "5102364 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/unknown-producer-key (orbitjob/internal/core/app/checkobserve) - B/op",
+            "value": 96,
+            "unit": "B/op",
+            "extra": "5102364 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/is-good/unknown-producer-key (orbitjob/internal/core/app/checkobserve) - allocs/op",
+            "value": 3,
+            "unit": "allocs/op",
+            "extra": "5102364 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/occurrence-run-id (orbitjob/internal/core/app/checkobserve)",
+            "value": 67.76,
+            "unit": "ns/op\t      48 B/op\t       1 allocs/op",
+            "extra": "17687157 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/occurrence-run-id (orbitjob/internal/core/app/checkobserve) - ns/op",
+            "value": 67.76,
+            "unit": "ns/op",
+            "extra": "17687157 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/occurrence-run-id (orbitjob/internal/core/app/checkobserve) - B/op",
+            "value": 48,
+            "unit": "B/op",
+            "extra": "17687157 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTerminalOutcomeDerivation/occurrence-run-id (orbitjob/internal/core/app/checkobserve) - allocs/op",
+            "value": 1,
+            "unit": "allocs/op",
+            "extra": "17687157 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkCampaign (orbitjob/internal/platform/election)",
+            "value": 1016,
+            "unit": "ns/op\t     341 B/op\t       7 allocs/op",
+            "extra": "1000000 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkCampaign (orbitjob/internal/platform/election) - ns/op",
+            "value": 1016,
+            "unit": "ns/op",
+            "extra": "1000000 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkCampaign (orbitjob/internal/platform/election) - B/op",
+            "value": 341,
+            "unit": "B/op",
+            "extra": "1000000 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkCampaign (orbitjob/internal/platform/election) - allocs/op",
+            "value": 7,
+            "unit": "allocs/op",
+            "extra": "1000000 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLock (orbitjob/internal/platform/election)",
+            "value": 2850,
+            "unit": "ns/op\t     256 B/op\t       7 allocs/op",
+            "extra": "557316 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLock (orbitjob/internal/platform/election) - ns/op",
+            "value": 2850,
+            "unit": "ns/op",
+            "extra": "557316 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLock (orbitjob/internal/platform/election) - B/op",
+            "value": 256,
+            "unit": "B/op",
+            "extra": "557316 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLock (orbitjob/internal/platform/election) - allocs/op",
+            "value": 7,
+            "unit": "allocs/op",
+            "extra": "557316 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=2 (orbitjob/internal/platform/election)",
+            "value": 124.9,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "23977351 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=2 (orbitjob/internal/platform/election) - ns/op",
+            "value": 124.9,
+            "unit": "ns/op",
+            "extra": "23977351 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=2 (orbitjob/internal/platform/election) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "23977351 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=2 (orbitjob/internal/platform/election) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "23977351 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=4 (orbitjob/internal/platform/election)",
+            "value": 76.99,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "15129349 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=4 (orbitjob/internal/platform/election) - ns/op",
+            "value": 76.99,
+            "unit": "ns/op",
+            "extra": "15129349 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=4 (orbitjob/internal/platform/election) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "15129349 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=4 (orbitjob/internal/platform/election) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "15129349 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=8 (orbitjob/internal/platform/election)",
+            "value": 147,
+            "unit": "ns/op\t       0 B/op\t       0 allocs/op",
+            "extra": "10826911 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=8 (orbitjob/internal/platform/election) - ns/op",
+            "value": 147,
+            "unit": "ns/op",
+            "extra": "10826911 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=8 (orbitjob/internal/platform/election) - B/op",
+            "value": 0,
+            "unit": "B/op",
+            "extra": "10826911 times\n4 procs"
+          },
+          {
+            "name": "BenchmarkTryLockContention/concurrency=8 (orbitjob/internal/platform/election) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "10826911 times\n4 procs"
           }
         ]
       }
