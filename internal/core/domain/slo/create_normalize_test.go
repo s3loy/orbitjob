@@ -1,12 +1,46 @@
 package slo
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
 
 	"orbitjob/internal/domain/validation"
 )
+
+func TestNormalizeCreateStoredPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		target, fast, slow float64
+		invalidField       string
+	}{
+		{"four-place target and two-place rates", 0.9999, 14.41, 1.15, ""},
+		{"storage and API boundaries", 0.0001, 9999.99, 0.10, ""},
+		{"target rounds up to one", 0.99999, 0, 0, "target"},
+		{"thresholds collapse at storage precision", 0.99, 2.002, 2.001, "alert_fast_burn_rate"},
+		{"slow rate loses precision", 0.99, 3, 2.001, "alert_slow_burn_rate"},
+		{"fast rate overflows", 0.99, 10000, 2, "alert_fast_burn_rate"},
+		{"slow rate overflows", 0.99, 9999.99, 10000, "alert_slow_burn_rate"},
+		{"slow rate below minimum", 0.99, 2, 0.09, "alert_slow_burn_rate"},
+		{"nonfinite rate", 0.99, 14.4, math.NaN(), "alert_slow_burn_rate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := NormalizeCreate(CreateInput{Name: "availability", SLIID: 1, WindowDuration: time.Hour,
+				Target: tc.target, AlertFastBurnRate: tc.fast, AlertSlowBurnRate: tc.slow})
+			if tc.invalidField == "" {
+				if err != nil || spec.Target != tc.target || spec.AlertFastBurnRate != tc.fast || spec.AlertSlowBurnRate != tc.slow {
+					t.Fatalf("stored values changed: spec=%+v err=%v", spec, err)
+				}
+				return
+			}
+			var fieldErr *validation.Error
+			if !validation.As(err, &fieldErr) || fieldErr.Field != tc.invalidField {
+				t.Fatalf("error=%v; want validation for %s", err, tc.invalidField)
+			}
+		})
+	}
+}
 
 func TestNormalizeCreate_Valid(t *testing.T) {
 	spec, err := NormalizeCreate(CreateInput{

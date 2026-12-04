@@ -93,13 +93,19 @@ func TestOpenAPICheckNumericBoundsMatchRuntime(t *testing.T) {
 
 func TestOpenAPISLOBurnBoundsMatchBinding(t *testing.T) {
 	properties := ServiceOpenAPIDocument().Components.Schemas["CreateSLORequest"].Properties
+	if step := properties["target"].MultipleOf; step == nil || *step != 0.0001 {
+		t.Fatalf("target step=%v, want 0.0001", step)
+	}
 	for _, field := range []string{"alert_fast_burn_rate", "alert_slow_burn_rate"} {
+		if step := properties[field].MultipleOf; step == nil || *step != 0.01 {
+			t.Fatalf("%s step=%v, want 0.01", field, step)
+		}
 		for _, alternative := range properties[field].AnyOf {
 			if alternative.Type != "number" {
 				t.Fatalf("%s alternative loses its numeric type for generated clients: %+v", field, alternative)
 			}
 		}
-		for _, value := range []float64{-1, -0.01, 0, 0.01, 0.099, 0.1, 0.2, 14.4} {
+		for _, value := range []float64{-1, -0.01, 0, 0.01, 0.099, 0.1, 0.2, 14.4, 9999.99, 10000} {
 			t.Run(fmt.Sprintf("%s=%g", field, value), func(t *testing.T) {
 				var request CreateSLORequest
 				payload := fmt.Sprintf(`{"name":"Availability","sli_id":1,"target":0.99,"window_duration":"24h","%s":%g}`, field, value)
@@ -107,7 +113,7 @@ func TestOpenAPISLOBurnBoundsMatchBinding(t *testing.T) {
 					t.Fatal(err)
 				}
 				bindingValid := binding.Validator.ValidateStruct(&request) == nil
-				want := value == 0 || value >= 0.1
+				want := value == 0 || (value >= 0.1 && value <= 9999.99)
 				if bindingValid != want {
 					t.Fatalf("binding acceptance=%v, want %v", bindingValid, want)
 				}

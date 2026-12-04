@@ -34,8 +34,47 @@ func (s *durationValidationSLOWriter) Create(_ context.Context, _ string, spec s
 	}, nil
 }
 
-func TestCreateSLO_HTTPWindowDurationPrecision(t *testing.T) {
+func sloCreationRouter(repo *durationValidationSLOWriter) *gin.Engine {
 	tenantID := scan.GenerateID()
+	h := NewHandler(nil, nil, nil)
+	h.SetCreateSLOUseCase(slocommand.NewCreateSLOUseCase(repo))
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		ctx := middleware.WithTenantID(c.Request.Context(), tenantID, middleware.TenantSourceAPIKey)
+		c.Request = c.Request.WithContext(ctx)
+		middleware.SetPrincipal(c, middleware.Principal{TenantID: tenantID, Kind: middleware.KindTenant})
+		c.Next()
+	})
+	router.POST("/api/v1/slos", h.CreateSLO)
+	return router
+}
+
+func TestCreateSLO_HTTPStoredPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		target, fast, slow string
+		status             int
+	}{
+		{"0.99990", "9999.99", "2.01", http.StatusCreated},
+		{"1e-4", "14.4", "0.1", http.StatusCreated},
+		{"0.99999", "14.4", "2", http.StatusBadRequest},
+		{"0.99", "2.002", "2.001", http.StatusBadRequest},
+		{"0.99", "10000", "2", http.StatusBadRequest},
+	} {
+		t.Run(strings.Join([]string{tc.target, tc.fast, tc.slow}, "_"), func(t *testing.T) {
+			repo := &durationValidationSLOWriter{}
+			body := fmt.Sprintf(`{"name":"availability","sli_id":1,"target":%s,"window_duration":"24h","alert_fast_burn_rate":%s,"alert_slow_burn_rate":%s}`, tc.target, tc.fast, tc.slow)
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/slos", strings.NewReader(body))
+			request.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			sloCreationRouter(repo).ServeHTTP(response, request)
+			if response.Code != tc.status || (repo.calls == 1) != (tc.status == http.StatusCreated) {
+				t.Fatalf("status=%d calls=%d body=%s", response.Code, repo.calls, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestCreateSLO_HTTPWindowDurationPrecision(t *testing.T) {
 	for _, tc := range []struct {
 		input string
 		valid bool
@@ -56,16 +95,7 @@ func TestCreateSLO_HTTPWindowDurationPrecision(t *testing.T) {
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			repo := &durationValidationSLOWriter{}
-			h := NewHandler(nil, nil, nil)
-			h.SetCreateSLOUseCase(slocommand.NewCreateSLOUseCase(repo))
-			router := gin.New()
-			router.Use(func(c *gin.Context) {
-				ctx := middleware.WithTenantID(c.Request.Context(), tenantID, middleware.TenantSourceAPIKey)
-				c.Request = c.Request.WithContext(ctx)
-				middleware.SetPrincipal(c, middleware.Principal{TenantID: tenantID, Kind: middleware.KindTenant})
-				c.Next()
-			})
-			router.POST("/api/v1/slos", h.CreateSLO)
+			router := sloCreationRouter(repo)
 			body := fmt.Sprintf(`{"name":"availability","sli_id":1,"target":0.99,"window_duration":%q}`, tc.input)
 			request := httptest.NewRequest(http.MethodPost, "/api/v1/slos", strings.NewReader(body))
 			request.Header.Set("Content-Type", "application/json")

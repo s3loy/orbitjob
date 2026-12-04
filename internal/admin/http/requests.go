@@ -308,8 +308,8 @@ type CreateSLORequest struct {
 	Target            float64 `json:"target" binding:"required,min=0.0001,max=1"`
 	WindowType        string  `json:"window_type" binding:"omitempty,oneof=rolling calendar quarterly"`
 	WindowDuration    string  `json:"window_duration" binding:"required"`
-	AlertFastBurnRate float64 `json:"alert_fast_burn_rate" binding:"omitempty,min=0.1"`
-	AlertSlowBurnRate float64 `json:"alert_slow_burn_rate" binding:"omitempty,min=0.1"`
+	AlertFastBurnRate float64 `json:"alert_fast_burn_rate" binding:"omitempty,min=0.1,max=9999.99"`
+	AlertSlowBurnRate float64 `json:"alert_slow_burn_rate" binding:"omitempty,min=0.1,max=9999.99"`
 }
 
 // ToCreateInput converts the HTTP request into a domain command input.

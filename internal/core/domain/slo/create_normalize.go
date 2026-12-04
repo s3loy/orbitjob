@@ -25,6 +25,9 @@ func NormalizeCreate(in CreateInput) (CreateSpec, error) {
 	if math.IsNaN(in.Target) || math.IsInf(in.Target, 0) || in.Target < MinTarget || in.Target > MaxTarget {
 		return CreateSpec{}, validation.New("target", fmt.Sprintf("target must be in range [%.4f, %.1f]", MinTarget, MaxTarget))
 	}
+	if math.Round(in.Target*10000)/10000 != in.Target {
+		return CreateSpec{}, validation.New("target", "target must have at most four decimal places")
+	}
 
 	windowType := in.WindowType
 	if windowType == "" {
@@ -39,17 +42,13 @@ func NormalizeCreate(in CreateInput) (CreateSpec, error) {
 		return CreateSpec{}, err
 	}
 
-	if math.IsNaN(in.AlertFastBurnRate) || math.IsInf(in.AlertFastBurnRate, 0) || math.IsNaN(in.AlertSlowBurnRate) || math.IsInf(in.AlertSlowBurnRate, 0) {
-		return CreateSpec{}, validation.New("alert_fast_burn_rate", "burn thresholds must be finite")
+	fastBurn, err := normalizeBurnRate("alert_fast_burn_rate", in.AlertFastBurnRate, DefaultFastBurnRate)
+	if err != nil {
+		return CreateSpec{}, err
 	}
-	fastBurn := in.AlertFastBurnRate
-	if fastBurn <= 0 {
-		fastBurn = DefaultFastBurnRate
-	}
-
-	slowBurn := in.AlertSlowBurnRate
-	if slowBurn <= 0 {
-		slowBurn = DefaultSlowBurnRate
+	slowBurn, err := normalizeBurnRate("alert_slow_burn_rate", in.AlertSlowBurnRate, DefaultSlowBurnRate)
+	if err != nil {
+		return CreateSpec{}, err
 	}
 
 	if slowBurn >= fastBurn {
@@ -67,4 +66,14 @@ func NormalizeCreate(in CreateInput) (CreateSpec, error) {
 		AlertFastBurnRate: fastBurn,
 		AlertSlowBurnRate: slowBurn,
 	}, nil
+}
+
+func normalizeBurnRate(field string, rate, defaultRate float64) (float64, error) {
+	if rate == 0 {
+		return defaultRate, nil
+	}
+	if !(rate >= 0.1 && rate <= 9999.99) || math.Round(rate*100)/100 != rate {
+		return 0, validation.New(field, "burn rate must be between 0.1 and 9999.99 with at most two decimal places")
+	}
+	return rate, nil
 }

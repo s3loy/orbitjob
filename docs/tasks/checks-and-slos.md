@@ -141,6 +141,13 @@ Send `POST /api/v1/slos` with `name`, `sli_id`, `target` as a fraction and
 creation form supports rolling windows in whole hours. Use the API for
 calendar or quarterly windows or for rolling durations with finer precision.
 
+The parsed `target` must be from `0.0001` through `1`, with at most four decimal
+places. This corresponds to 0.01% through 100%, in increments of 0.01 percentage
+points. Each burn threshold accepts at most two decimal places and must be
+from `0.1` through `9999.99`; omission or zero selects its default. The effective
+fast threshold must exceed the effective slow threshold. Excess precision or
+out-of-range values return HTTP 400 instead of being rounded in storage.
+
 Supply `window_duration` for every window type as a Go duration from `1s` to
 `8760h`, in whole seconds. Use `24h` for one day or `720h` for 30 days. The API
 stores valid durations without rounding. Values below one second or with a

@@ -223,38 +223,48 @@ test('a confirmed monitoring write retains its ID when its detail read is forbid
   expect(writes).toBe(1);
 });
 
-test('SLO creation consumes its intent and Back restores the objective list filters', async ({
-  page,
-}) => {
-  const fixture = demoClient();
-  const sli = await fixture.sli('11');
-  const slo = await fixture.slo('21');
-  const budget = await fixture.budget('21');
-  fixture.dispose();
-  await page.route('**/api/v1/**', (route) => {
-    if (new URL(route.request().url()).pathname.startsWith('/api/v1/auth/'))
-      return route.fallback();
-    const path = new URL(route.request().url()).pathname;
-    if (path === '/api/v1/identity') return route.fallback();
-    if (path === '/api/v1/slis') return route.fulfill({ json: { items: [sli] } });
-    if (path === '/api/v1/slis/11') return route.fulfill({ json: sli });
-    if (path === '/api/v1/slos' && route.request().method() === 'POST')
-      return route.fulfill({ json: { id: 121 } });
-    if (path === '/api/v1/slos/121')
-      return route.fulfill({ json: { ...slo, id: 121, name: 'intent-once' } });
-    if (path === '/api/v1/slos/121/budget') return route.fulfill({ json: budget });
-    return route.fulfill({ json: { items: [] } });
+for (const [percent, target] of [
+  ['99.99', 0.9999],
+  ['0.07', 0.0007],
+] as const) {
+  test(`SLO creation at ${percent}% consumes its intent and Back restores the objective list filters`, async ({
+    page,
+  }) => {
+    const fixture = demoClient();
+    const sli = await fixture.sli('11');
+    const slo = await fixture.slo('21');
+    const budget = await fixture.budget('21');
+    fixture.dispose();
+    await page.route('**/api/v1/**', (route) => {
+      if (new URL(route.request().url()).pathname.startsWith('/api/v1/auth/'))
+        return route.fallback();
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/v1/identity') return route.fallback();
+      if (path === '/api/v1/slis') return route.fulfill({ json: { items: [sli] } });
+      if (path === '/api/v1/slis/11') return route.fulfill({ json: sli });
+      if (path === '/api/v1/slos' && route.request().method() === 'POST') {
+        expect(route.request().postDataJSON().target).toBe(target);
+        return route.fulfill({ json: { id: 121 } });
+      }
+      if (path === '/api/v1/slos/121')
+        return route.fulfill({ json: { ...slo, id: 121, name: 'intent-once' } });
+      if (path === '/api/v1/slos/121/budget') return route.fulfill({ json: budget });
+      return route.fulfill({ json: { items: [] } });
+    });
+    await connect(page, '/console/slos?create=1&sli_id=11&search=availability&offset=20');
+    await page.getByLabel('Name', { exact: true }).fill('intent-once');
+    await page.getByLabel('Target (%)').fill(percent);
+    await expect(page.getByLabel('Fast burn threshold')).toHaveAttribute('max', '9999.99');
+    await expect(page.getByLabel('Slow burn threshold')).toHaveAttribute('max', '9999.99');
+    await page.getByRole('button', { name: 'Create SLO', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'intent-once', exact: true })).toBeVisible();
+    await page.getByRole('link', { name: 'Back to Objectives', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByLabel('Search records')).toHaveValue('availability');
+    await expect(page).toHaveURL(/offset=20/);
+    await expect(page).not.toHaveURL(/create=1/);
   });
-  await connect(page, '/console/slos?create=1&sli_id=11&search=availability&offset=20');
-  await page.getByLabel('Name', { exact: true }).fill('intent-once');
-  await page.getByRole('button', { name: 'Create SLO', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'intent-once', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Back to Objectives', exact: true }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByLabel('Search records')).toHaveValue('availability');
-  await expect(page).toHaveURL(/offset=20/);
-  await expect(page).not.toHaveURL(/create=1/);
-});
+}
 
 test('Alerts rejects an invalid credential without pretending the collection is empty and guides replacement', async ({
   page,

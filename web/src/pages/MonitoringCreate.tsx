@@ -292,6 +292,10 @@ function CreateForm({
         };
       } else {
         if (!/^[1-9]\d*$/.test(values.sliId)) throw new Error('Enter a positive SLI ID.');
+        const percent = Number(values.target);
+        const hundredths = Math.round(percent * 100);
+        if (percent < 0.01 || percent > 100 || hundredths / 100 !== percent)
+          throw new Error('Enter a target from 0.01% to 100% with at most two decimal places.');
         if (!(
           Number.isInteger(Number(values.hours)) &&
           Number(values.hours) >= 1 &&
@@ -305,7 +309,7 @@ function CreateForm({
         payload = {
           ...shared,
           sli_id: values.sliId,
-          target: Number(values.target) / 100,
+          target: hundredths / 10000,
           window_type: 'rolling',
           window_duration: `${values.hours}h`,
           alert_fast_burn_rate: Number(values.fast),
@@ -590,12 +594,14 @@ function CreateForm({
                     {input('fast', 'Fast burn threshold', {
                       type: 'number',
                       min: 0.1,
+                      max: 9999.99,
                       step: '0.01',
                       required: true,
                     })}
                     {input('slow', 'Slow burn threshold', {
                       type: 'number',
                       min: 0.1,
+                      max: 9999.99,
                       step: '0.01',
                       required: true,
                     })}

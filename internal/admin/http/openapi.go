@@ -164,6 +164,7 @@ type Schema struct {
 	AdditionalProperties any               `json:"additionalProperties,omitempty"`
 	Minimum              *float64          `json:"minimum,omitempty"`
 	Maximum              *float64          `json:"maximum,omitempty"`
+	MultipleOf           *float64          `json:"multipleOf,omitempty"`
 	MinLength            *int              `json:"minLength,omitempty"`
 	MaxLength            *int              `json:"maxLength,omitempty"`
 	MinItems             *int              `json:"minItems,omitempty"`
