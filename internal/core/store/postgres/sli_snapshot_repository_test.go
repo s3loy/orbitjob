@@ -14,7 +14,7 @@ import (
 
 var sliAggregateColumns = []string{"good", "total", "last_event_at", "last_sample_at", "statistics_semantics", "source_available", "missing_reason", "source_uid"}
 
-const sliAggregateQuery = `SELECT COALESCE\(SUM\(good_events_count\), 0\), COALESCE\(SUM\(total_events_count\), 0\).* FROM slis s LEFT JOIN sli_snapshots p ON p.tenant_id=s.tenant_id AND p.sli_id=s.id AND p.window_start >= \$3 AND p.window_start < \$4.* WHERE s.tenant_id = \$1 AND s.id = \$2`
+const sliAggregateQuery = `WITH buckets AS .*window_start >= \$3 AND window_end <= \$4 AS whole.*event_time >= \$3 AND event_time < \$4 AS in_window.*WHERE tenant_id = \$1 AND sli_id = \$2 AND evaluation_state = 'evaluated'.*WHERE NOT b.whole`
 
 func newSLISnapshotRepoMock(t *testing.T) (*SLISnapshotRepository, sqlmock.Sqlmock) {
 	t.Helper()
@@ -203,7 +203,7 @@ func TestSLISnapshotRepository_AggregateWindow_Error(t *testing.T) {
 
 	mock.ExpectBegin()
 	expectSetConfig(mock, coreFixtureSliSnapshotRepositoryTenantID)
-	mock.ExpectQuery("SELECT COALESCE\\(SUM\\(good_events_count\\), 0\\)").
+	mock.ExpectQuery(sliAggregateQuery).
 		WithArgs(coreFixtureSliSnapshotRepositoryTenantID, int64(7), start, end).
 		WillReturnError(errors.New("aggregate failed"))
 	mock.ExpectRollback()

@@ -28,8 +28,8 @@ func expectRetirementPlanPredicate(mock sqlmock.Sqlmock, tenant string, before t
 	return mock.ExpectQuery("WITH boundary AS").WithArgs(tenant, c.runID, before, int64(slo.MaxWindowDuration/time.Second), c.source)
 }
 
-func planRetirementRows(hasRun, young, incomplete, missing bool) *sqlmock.Rows {
-	return sqlmock.NewRows([]string{"has_run", "young", "incomplete", "recent_missing"}).AddRow(hasRun, young, incomplete, missing)
+func planRetirementRows(hasRun, young, incomplete, missing, sample bool) *sqlmock.Rows {
+	return sqlmock.NewRows([]string{"has_run", "young", "incomplete", "recent_missing", "window_sample"}).AddRow(hasRun, young, incomplete, missing, sample)
 }
 
 func expectRetirementPlanLocks(mock sqlmock.Sqlmock, tenant string, c sliRetirementCandidate) {
@@ -40,12 +40,13 @@ func expectRetirementPlanLocks(mock sqlmock.Sqlmock, tenant string, c sliRetirem
 
 func TestSLIRetirementReliability_ProtectedPlansNeverDelete(t *testing.T) {
 	for _, tc := range []struct {
-		name, reason                       string
-		hasRun, young, incomplete, missing bool
+		name, reason                               string
+		hasRun, young, incomplete, missing, sample bool
 	}{
 		{name: "run still retained", reason: "run_present", hasRun: true, young: true, incomplete: true, missing: true},
 		{name: "unacknowledged members", reason: "incomplete_plan", incomplete: true},
 		{name: "replay horizon", reason: "replay_horizon", young: true},
+		{name: "partial bucket sample", reason: "queryable_sample_evidence", sample: true},
 		{name: "queryable missing evidence", reason: "queryable_missing_evidence", missing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,7 +54,7 @@ func TestSLIRetirementReliability_ProtectedPlansNeverDelete(t *testing.T) {
 			tenant, before := scan.GenerateID(), time.Now().UTC()
 			candidate := sliRetirementCandidate{runID: 91, source: "nightly"}
 			expectRetirementPlanLocks(mock, tenant, candidate)
-			expectRetirementPlanPredicate(mock, tenant, before, candidate).WillReturnRows(planRetirementRows(tc.hasRun, tc.young, tc.incomplete, tc.missing))
+			expectRetirementPlanPredicate(mock, tenant, before, candidate).WillReturnRows(planRetirementRows(tc.hasRun, tc.young, tc.incomplete, tc.missing, tc.sample))
 			mock.ExpectCommit()
 			removed, reason, err := NewSLIRepository(db).retireSLIPlan(context.Background(), tenant, before, candidate)
 			if err != nil || removed != -1 || reason != tc.reason {
@@ -71,7 +72,7 @@ func TestSLIRetirementReliability_PlanDeletionIsAtomic(t *testing.T) {
 			candidate := sliRetirementCandidate{runID: 91, source: "nightly"}
 			failure := errors.New("storage unavailable")
 			expectRetirementPlanLocks(mock, tenant, candidate)
-			expectRetirementPlanPredicate(mock, tenant, before, candidate).WillReturnRows(planRetirementRows(false, false, false, false))
+			expectRetirementPlanPredicate(mock, tenant, before, candidate).WillReturnRows(planRetirementRows(false, false, false, false, false))
 			events := mock.ExpectExec("DELETE FROM sli_snapshot_events WHERE tenant_id=\\$1 AND run_id=\\$2$").WithArgs(tenant, candidate.runID)
 			switch tc {
 			case "event delete fails":
@@ -118,14 +119,15 @@ func TestSLIRetirementReliability_PlanDeletionIsAtomic(t *testing.T) {
 
 func TestSLIRetirementReliability_LegacyProtectionAndDeletion(t *testing.T) {
 	for _, tc := range []struct {
-		name, reason                                string
-		hasRun, hasPlan, compatible, young, missing bool
-		deleteCount                                 int64
+		name, reason                                        string
+		hasRun, hasPlan, compatible, young, missing, sample bool
+		deleteCount                                         int64
 	}{
 		{name: "planned event", reason: "planned_event", hasPlan: true, compatible: true},
 		{name: "run still retained", reason: "run_present", hasRun: true, compatible: true},
 		{name: "unsupported version", reason: "unsupported_legacy_event"},
 		{name: "replay horizon", reason: "replay_horizon", compatible: true, young: true},
+		{name: "partial bucket sample", reason: "queryable_sample_evidence", compatible: true, sample: true},
 		{name: "missing evidence", reason: "queryable_missing_evidence", compatible: true, missing: true},
 		{name: "old compatible event", compatible: true, deleteCount: 1},
 		{name: "concurrent delete", compatible: true},
@@ -137,7 +139,7 @@ func TestSLIRetirementReliability_LegacyProtectionAndDeletion(t *testing.T) {
 			expectReliabilityTx(mock, tenant)
 			expectReliabilitySLIRunLock(mock, tenant, candidate.runID).WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectQuery("WITH boundary AS").WithArgs(tenant, candidate.runID, candidate.sliID, before, int64(slo.MaxWindowDuration/time.Second)).
-				WillReturnRows(sqlmock.NewRows([]string{"has_run", "has_plan", "compatible", "young", "missing"}).AddRow(tc.hasRun, tc.hasPlan, tc.compatible, tc.young, tc.missing))
+				WillReturnRows(sqlmock.NewRows([]string{"has_run", "has_plan", "compatible", "young", "missing", "window_sample"}).AddRow(tc.hasRun, tc.hasPlan, tc.compatible, tc.young, tc.missing, tc.sample))
 			if tc.reason == "" {
 				mock.ExpectExec("DELETE FROM sli_snapshot_events").WithArgs(tenant, candidate.runID, candidate.sliID).WillReturnResult(sqlmock.NewResult(0, tc.deleteCount))
 			}
@@ -195,13 +197,13 @@ func TestSLIRetirementReliability_PageMakesProgressAfterItemFailure(t *testing.T
 	expectReliabilitySLISourceLock(mock, tenant, failed.source).WillReturnError(storageErr)
 	mock.ExpectRollback()
 	expectRetirementPlanLocks(mock, tenant, success)
-	expectRetirementPlanPredicate(mock, tenant, before, success).WillReturnRows(planRetirementRows(false, false, false, false))
+	expectRetirementPlanPredicate(mock, tenant, before, success).WillReturnRows(planRetirementRows(false, false, false, false, false))
 	mock.ExpectExec("DELETE FROM sli_snapshot_events").WithArgs(tenant, success.runID).WillReturnResult(sqlmock.NewResult(0, 4))
 	mock.ExpectExec("DELETE FROM sli_event_plans").WithArgs(tenant, success.runID).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	expectReliabilityTx(mock, tenant)
 	expectReliabilitySLIRunLock(mock, tenant, 30).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery("WITH boundary AS").WithArgs(tenant, int64(30), int64(7), before, int64(slo.MaxWindowDuration/time.Second)).WillReturnRows(sqlmock.NewRows([]string{"run", "plan", "compatible", "young", "missing"}).AddRow(false, false, true, false, false))
+	mock.ExpectQuery("WITH boundary AS").WithArgs(tenant, int64(30), int64(7), before, int64(slo.MaxWindowDuration/time.Second)).WillReturnRows(sqlmock.NewRows([]string{"run", "plan", "compatible", "young", "missing", "window_sample"}).AddRow(false, false, true, false, false, false))
 	mock.ExpectExec("DELETE FROM sli_snapshot_events").WithArgs(tenant, int64(30), int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	page, err := NewSLIRepository(db).PruneRetiredEventsPage(context.Background(), tenant, before, slimaintenance.Cursor{}, 2)

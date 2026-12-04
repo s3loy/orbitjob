@@ -145,7 +145,7 @@ func (r *SLIRepository) retireSLIPlan(ctx context.Context, tenant string, before
 		if err := lockSLIEventRun(ctx, tx, tenant, c.runID); err != nil {
 			return err
 		}
-		var hasRun, young, incomplete, hasRecentMissing bool
+		var hasRun, young, incomplete, hasRecentMissing, hasWindowSample bool
 		err := tx.QueryRowContext(ctx, `WITH boundary AS (
  SELECT LEAST($3::timestamptz,clock_timestamp()-interval '30 days') AS replay,
  LEAST($3::timestamptz,clock_timestamp())-($4::bigint*interval '1 second') AS evidence)
@@ -157,8 +157,10 @@ func (r *SLIRepository) retireSLIPlan(ctx context.Context, tenant string, before
  AND (p.semantics='legacy_processing_v1' OR (e.event_time=p.event_time AND e.time_quality=p.time_quality))
  AND (e.plan_run_id=p.run_id OR (p.semantics='legacy_processing_v1' AND e.plan_run_id IS NULL)))),
  EXISTS(SELECT 1 FROM sli_snapshot_events e WHERE e.tenant_id=p.tenant_id AND e.run_id=p.run_id
- AND e.evaluation_state='unavailable' AND (e.event_time IS NULL OR e.event_time>=b.evidence))
- FROM sli_event_plans p CROSS JOIN boundary b WHERE p.tenant_id=$1 AND p.run_id=$2 AND p.source_uid=$5`, tenant, c.runID, before, int64(slo.MaxWindowDuration/time.Second), c.source).Scan(&hasRun, &young, &incomplete, &hasRecentMissing)
+ AND e.evaluation_state='unavailable' AND (e.event_time IS NULL OR e.event_time>=b.evidence)),
+ EXISTS(SELECT 1 FROM sli_snapshot_events e WHERE e.tenant_id=p.tenant_id AND e.run_id=p.run_id
+ AND e.evaluation_state='evaluated' AND e.event_time IS NOT NULL AND e.window_start + interval '5 minutes' > b.evidence)
+ FROM sli_event_plans p CROSS JOIN boundary b WHERE p.tenant_id=$1 AND p.run_id=$2 AND p.source_uid=$5`, tenant, c.runID, before, int64(slo.MaxWindowDuration/time.Second), c.source).Scan(&hasRun, &young, &incomplete, &hasRecentMissing, &hasWindowSample)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -174,6 +176,8 @@ func (r *SLIRepository) retireSLIPlan(ctx context.Context, tenant string, before
 			reason = "replay_horizon"
 		case hasRecentMissing:
 			reason = "queryable_missing_evidence"
+		case hasWindowSample:
+			reason = "queryable_sample_evidence"
 		}
 		if reason != "" {
 			return nil
@@ -212,7 +216,7 @@ func (r *SLIRepository) retireLegacySLIEvent(ctx context.Context, tenant string,
 		if err := lockSLIEventRun(ctx, tx, tenant, c.runID); err != nil {
 			return err
 		}
-		var hasRun, hasPlan, compatible, young, hasRecentMissing bool
+		var hasRun, hasPlan, compatible, young, hasRecentMissing, hasWindowSample bool
 		err := tx.QueryRowContext(ctx, `WITH boundary AS (
  SELECT LEAST($4::timestamptz,clock_timestamp()-interval '30 days') AS replay,
  LEAST($4::timestamptz,clock_timestamp())-($5::bigint*interval '1 second') AS evidence)
@@ -220,8 +224,9 @@ func (r *SLIRepository) retireLegacySLIEvent(ctx context.Context, tenant string,
  EXISTS(SELECT 1 FROM sli_event_plans p WHERE p.tenant_id=e.tenant_id AND p.run_id=e.run_id),
  e.plan_run_id IS NULL AND e.semantics='legacy_processing_v1' AND e.configuration_version=1,
  e.created_at>=b.replay,
- e.evaluation_state='unavailable' AND (e.event_time IS NULL OR e.event_time>=b.evidence)
- FROM sli_snapshot_events e CROSS JOIN boundary b WHERE e.tenant_id=$1 AND e.run_id=$2 AND e.sli_id=$3`, tenant, c.runID, c.sliID, before, int64(slo.MaxWindowDuration/time.Second)).Scan(&hasRun, &hasPlan, &compatible, &young, &hasRecentMissing)
+ e.evaluation_state='unavailable' AND (e.event_time IS NULL OR e.event_time>=b.evidence),
+ e.evaluation_state='evaluated' AND e.event_time IS NOT NULL AND e.window_start + interval '5 minutes' > b.evidence
+ FROM sli_snapshot_events e CROSS JOIN boundary b WHERE e.tenant_id=$1 AND e.run_id=$2 AND e.sli_id=$3`, tenant, c.runID, c.sliID, before, int64(slo.MaxWindowDuration/time.Second)).Scan(&hasRun, &hasPlan, &compatible, &young, &hasRecentMissing, &hasWindowSample)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -239,6 +244,8 @@ func (r *SLIRepository) retireLegacySLIEvent(ctx context.Context, tenant string,
 			reason = "replay_horizon"
 		case hasRecentMissing:
 			reason = "queryable_missing_evidence"
+		case hasWindowSample:
+			reason = "queryable_sample_evidence"
 		}
 		if reason != "" {
 			return nil

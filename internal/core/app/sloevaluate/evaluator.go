@@ -132,8 +132,9 @@ func (uc *EvaluateUseCase) evaluateSLO(ctx context.Context, tenantID string, s s
 		return fmt.Errorf("aggregate window for sli %d: %w", s.SLIID, err)
 	}
 
-	if aggregate.TotalEventsCount == 0 {
-		// An empty or disabled measurement source is unevaluated, not healthy.
+	if aggregate.TotalEventsCount == 0 || aggregate.MissingReason == slo.ReasonDependencyUnavailable {
+		// A partial historical bucket without a complete event inventory cannot
+		// establish a budget, even when other buckets have known samples.
 		budget := slo.Budget{
 			TenantID:            tenantID,
 			SLOID:               s.ID,
@@ -152,13 +153,15 @@ func (uc *EvaluateUseCase) evaluateSLO(ctx context.Context, tenantID string, s s
 		}
 		if aggregate.SourceAvailable != nil && !*aggregate.SourceAvailable {
 			budget.EvaluationReason = slo.ReasonSourceInactive
+		} else if aggregate.MissingReason == slo.ReasonDependencyUnavailable {
+			budget.EvaluationReason = slo.ReasonDependencyUnavailable
 		} else if aggregate.MissingReason == "task_timing_unavailable" {
 			budget.EvaluationReason = slo.ReasonMissingTiming
 		}
 		if _, err := uc.budgetWriter.Upsert(ctx, tenantID, budget); err != nil {
 			return fmt.Errorf("upsert budget: %w", err)
 		}
-		metrics.SLOBudgetStatus.WithLabelValues(tenantID, strconv.FormatInt(s.ID, 10)).Set(3)
+		observeBudget(budget)
 		return nil
 	}
 
@@ -209,19 +212,7 @@ func (uc *EvaluateUseCase) evaluateSLO(ctx context.Context, tenantID string, s s
 		return fmt.Errorf("upsert budget: %w", err)
 	}
 
-	// Emit metrics.
-	sloIDStr := strconv.FormatInt(s.ID, 10)
-	metrics.SLOBudgetBurnRate.WithLabelValues(tenantID, sloIDStr).Set(burnRate)
-	statusValue := 0.0
-	switch status {
-	case slo.BudgetUnevaluated:
-		statusValue = 3.0
-	case slo.BudgetAtRisk:
-		statusValue = 1.0
-	case slo.BudgetExhausted:
-		statusValue = 2.0
-	}
-	metrics.SLOBudgetStatus.WithLabelValues(tenantID, sloIDStr).Set(statusValue)
+	observeBudget(budget)
 	if status == slo.BudgetUnevaluated {
 		return nil
 	}
@@ -232,6 +223,24 @@ func (uc *EvaluateUseCase) evaluateSLO(ctx context.Context, tenantID string, s s
 	}
 
 	return nil
+}
+
+func observeBudget(budget slo.Budget) {
+	id := strconv.FormatInt(budget.SLOID, 10)
+	if budget.Status == slo.BudgetUnevaluated {
+		metrics.SLOBudgetBurnRate.DeleteLabelValues(budget.TenantID, id)
+		metrics.SLOBudgetStatus.WithLabelValues(budget.TenantID, id).Set(3)
+		return
+	}
+	metrics.SLOBudgetBurnRate.WithLabelValues(budget.TenantID, id).Set(budget.BurnRate)
+	status := 0.0
+	switch budget.Status {
+	case slo.BudgetAtRisk:
+		status = 1
+	case slo.BudgetExhausted:
+		status = 2
+	}
+	metrics.SLOBudgetStatus.WithLabelValues(budget.TenantID, id).Set(status)
 }
 
 func (uc *EvaluateUseCase) manageAlerts(ctx context.Context, tenantID string, s slo.Snapshot, budget slo.Budget) error {

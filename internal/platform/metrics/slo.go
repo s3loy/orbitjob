@@ -18,16 +18,16 @@ var (
 		Help: "Total number of SLI snapshot increment operations.",
 	}, []string{"tenant_id", "sli_id"})
 
-	// SLOBudgetBurnRate tracks the current burn rate for SLO budgets.
+	// SLOBudgetBurnRate tracks the current burn rate for evaluated SLO budgets.
 	SLOBudgetBurnRate = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "orbitjob_slo_budget_burn_rate",
-		Help: "Current burn rate for SLO budgets.",
+		Help: "Current burn rate for evaluated SLO budgets.",
 	}, []string{"tenant_id", "slo_id"})
 
-	// SLOBudgetStatus tracks budget status (0=healthy, 1=at_risk, 2=exhausted).
+	// SLOBudgetStatus tracks budget status (0=healthy, 1=at_risk, 2=exhausted, 3=unevaluated).
 	SLOBudgetStatus = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "orbitjob_slo_budget_status",
-		Help: "Current budget status: 0=healthy, 1=at_risk, 2=exhausted.",
+		Help: "Current budget status: 0=healthy, 1=at_risk, 2=exhausted, 3=unevaluated.",
 	}, []string{"tenant_id", "slo_id"})
 
 	// SLOBudgetAlertsTotal counts burn rate alerts triggered.

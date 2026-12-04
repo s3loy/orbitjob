@@ -196,9 +196,14 @@ for the separate live and terminal reads.
 The Operator retires replay details in bounded pages after the original Run is
 gone, all plan members have matching facts, and the plan and latest fact have
 passed the minimum 30-day replay horizon. Queryable `unavailable` facts remain
-for the longest supported SLO window, currently 8760 hours. A missing event time,
-incomplete projection or retained Run prevents automatic retirement. Aggregate
-snapshots and observation state remain.
+for the longest supported SLO window, currently 8760 hours. Evaluated samples
+and their associated plans remain until their five-minute bucket is wholly
+outside that window, so precise window edges can still be calculated after
+Run-history pruning. These details can remain for roughly a year plus one
+bucket; size PostgreSQL for this history rather than only the 30-day minimum.
+An unavailable observation without an event time, an incomplete projection or a
+retained Run prevents automatic retirement. Aggregate snapshots and observation
+state remain.
 
 Source and event-run locks serialize plan creation, fact recording and retirement;
 retired plans cannot authorize another counter increment. Maintenance includes

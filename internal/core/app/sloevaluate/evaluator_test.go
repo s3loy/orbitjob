@@ -7,11 +7,80 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"orbitjob/internal/core/domain/slo"
+	"orbitjob/internal/platform/metrics"
 	"orbitjob/internal/platform/scan"
 )
 
 var sloTenant = scan.GenerateID()
+
+func TestUnevaluatedBudgetRemovesBurnRateUntilRecovery(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(metrics.SLOBudgetStatus, metrics.SLOBudgetBurnRate)
+	now := time.Date(2026, 6, 4, 12, 0, 0, 0, time.UTC)
+	expired := now.Add(-time.Minute)
+	inactive := false
+	for _, tc := range []struct {
+		reason string
+		window WindowAggregate
+	}{
+		{slo.ReasonNoSamples, WindowAggregate{}},
+		{slo.ReasonMissingTiming, WindowAggregate{MissingReason: "task_timing_unavailable"}},
+		{slo.ReasonDependencyUnavailable, WindowAggregate{TotalEventsCount: 1, MissingReason: slo.ReasonDependencyUnavailable}},
+		{slo.ReasonSourceInactive, WindowAggregate{TotalEventsCount: 1, SourceAvailable: &inactive}},
+		{slo.ReasonStale, WindowAggregate{TotalEventsCount: 1, FreshUntil: &expired}},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			tenant := scan.GenerateID()
+			snapshot := slo.Snapshot{ID: 1, Target: 0.99, WindowType: slo.WindowTypeRolling,
+				WindowDuration: time.Hour, AlertFastBurnRate: 14.4, AlertSlowBurnRate: 2}
+			budgets := &stubBudgetWriter{}
+			alerts := &stubAlertWriter{activeAlerts: []AlertSnapshot{{AlertType: "fast_burn"}, {AlertType: "slow_burn"}}}
+			window := WindowAggregate{TotalEventsCount: 1}
+			uc := NewEvaluateUseCase(nil, &stubSnapshotAggregator{aggregateFunc: func(context.Context, string, int64, time.Time, time.Time) (WindowAggregate, error) {
+				return window, nil
+			}}, budgets, alerts)
+			uc.clock = func() time.Time { return now }
+			check := func(status float64, rateAvailable bool) {
+				t.Helper()
+				if err := uc.evaluateSLO(t.Context(), tenant, snapshot); err != nil {
+					t.Fatal(err)
+				}
+				families, err := registry.Gather()
+				if err != nil {
+					t.Fatal(err)
+				}
+				values := make(map[string]float64)
+				for _, family := range families {
+					for _, sample := range family.Metric {
+						for _, label := range sample.Label {
+							if label.GetName() == "tenant_id" && label.GetValue() == tenant {
+								values[family.GetName()] = sample.GetGauge().GetValue()
+							}
+						}
+					}
+				}
+				if got, ok := values["orbitjob_slo_budget_status"]; !ok || got != status {
+					t.Errorf("exposed status=%v, present=%t; want %v", got, ok, status)
+				}
+				rate, ok := values["orbitjob_slo_budget_burn_rate"]
+				if ok != rateAvailable || (ok && rate != budgets.budgets[len(budgets.budgets)-1].BurnRate) {
+					t.Errorf("exposed burn rate=%v, present=%t; want present=%t", rate, ok, rateAvailable)
+				}
+			}
+			check(2, true)
+			window = tc.window
+			check(3, false)
+			if budgets.budgets[1].EvaluationReason != tc.reason || len(alerts.resolved)+len(alerts.created) != 0 {
+				t.Fatalf("unevaluated budget changed alerts or reason: budget=%+v alerts=%+v", budgets.budgets[1], alerts)
+			}
+			window = WindowAggregate{TotalEventsCount: 1, GoodEventsCount: 1}
+			check(0, true)
+		})
+	}
+}
 
 // ---------------------------------------------------------------------------
 // Stubs
@@ -240,6 +309,7 @@ func TestEvaluateSLO_MeasurementEvidence(t *testing.T) {
 		reason    string
 	}{
 		{name: "inactive without samples", aggregate: WindowAggregate{SourceAvailable: &inactive}, status: slo.BudgetUnevaluated, reason: slo.ReasonSourceInactive},
+		{name: "partial historical bucket lacks timed facts", aggregate: WindowAggregate{GoodEventsCount: 1, TotalEventsCount: 2, MissingReason: slo.ReasonDependencyUnavailable}, status: slo.BudgetUnevaluated, reason: slo.ReasonDependencyUnavailable},
 		{name: "missing execution timing", aggregate: WindowAggregate{LastEventAt: &lastEventAt, MissingReason: "task_timing_unavailable"}, status: slo.BudgetUnevaluated, reason: slo.ReasonMissingTiming},
 		{name: "inactive with retained samples", aggregate: WindowAggregate{GoodEventsCount: 100, TotalEventsCount: 100, LastEventAt: &lastEventAt, LastSampleAt: &lastSampleAt, SourceAvailable: &inactive}, status: slo.BudgetUnevaluated, reason: slo.ReasonSourceInactive},
 		{name: "stale samples", aggregate: WindowAggregate{GoodEventsCount: 100, TotalEventsCount: 100, LastEventAt: &lastEventAt, LastSampleAt: &lastSampleAt, FreshUntil: &staleAt}, status: slo.BudgetUnevaluated, reason: slo.ReasonStale},

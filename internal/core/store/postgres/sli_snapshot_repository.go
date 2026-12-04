@@ -82,17 +82,51 @@ func (r *SLISnapshotRepository) AggregateWindow(ctx context.Context, tenantID st
 		return agg, fmt.Errorf("set tenant context: %w", err)
 	}
 
+	// Full buckets survive compaction and cutover. Only the two partial edges
+	// need timed facts. Compare their complete inventories with the counters:
+	// old snapshots can predate those facts or have already lost them.
 	err = tx.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(good_events_count), 0), COALESCE(SUM(total_events_count), 0),
-        max(o.last_event_at),max(o.last_sample_at),
-        CASE WHEN count(DISTINCT p.statistics_semantics)>1 OR bool_or(p.statistics_semantics='mixed') THEN 'mixed'
-        ELSE COALESCE(min(p.statistics_semantics),max(o.statistics_semantics),'event_time_v2') END,
-        count(s.id)>0 AND COALESCE(bool_and(s.deleted_at IS NULL),false),
-        COALESCE((SELECT missing_reason FROM sli_snapshot_events e WHERE e.tenant_id=$1 AND e.sli_id=$2
-        AND e.evaluation_state='unavailable' AND e.event_time>=$3 AND e.event_time<$4 ORDER BY e.event_time DESC LIMIT 1),''),
-        COALESCE(min(s.source_config->>'source_uid'),'')
-		FROM slis s LEFT JOIN sli_snapshots p ON p.tenant_id=s.tenant_id AND p.sli_id=s.id AND p.window_start >= $3 AND p.window_start < $4
-        LEFT JOIN sli_observation_state o ON o.tenant_id=s.tenant_id AND o.sli_id=s.id
+		WITH buckets AS (
+			SELECT window_start, window_end, good_events_count, total_events_count, statistics_semantics,
+			       window_start >= $3 AND window_end <= $4 AS whole
+			FROM sli_snapshots
+			WHERE tenant_id = $1 AND sli_id = $2 AND $3::timestamptz < $4
+			  AND window_start > $3::timestamptz - interval '5 minutes'
+			  AND window_start < $4 AND window_end > $3
+		), portions AS (
+			SELECT good_events_count AS good, total_events_count AS total, statistics_semantics, false AS incomplete
+			FROM buckets WHERE whole
+			UNION ALL
+			SELECT f.good, f.total,
+			       CASE WHEN f.known <> b.total_events_count THEN b.statistics_semantics
+			            WHEN f.first_semantics <> f.last_semantics THEN 'mixed' ELSE f.first_semantics END,
+			       f.known <> b.total_events_count
+			FROM buckets b CROSS JOIN LATERAL (
+				SELECT count(*) AS known,
+				       count(*) FILTER (WHERE in_window AND is_good) AS good,
+				       count(*) FILTER (WHERE in_window) AS total,
+				       min(semantics) FILTER (WHERE in_window) AS first_semantics,
+				       max(semantics) FILTER (WHERE in_window) AS last_semantics
+				FROM (
+					SELECT is_good, semantics, event_time >= $3 AND event_time < $4 AS in_window
+					FROM sli_snapshot_events
+					WHERE tenant_id = $1 AND sli_id = $2 AND evaluation_state = 'evaluated'
+					  AND window_start = b.window_start AND event_time >= b.window_start AND event_time < b.window_end
+				) timed
+			) f WHERE NOT b.whole
+		)
+		SELECT COALESCE(sum(p.good), 0), COALESCE(sum(p.total), 0), max(o.last_event_at), max(o.last_sample_at),
+		       CASE WHEN count(DISTINCT p.statistics_semantics) > 1 OR bool_or(p.statistics_semantics = 'mixed') THEN 'mixed'
+		            ELSE COALESCE(min(p.statistics_semantics), max(o.statistics_semantics), 'event_time_v2') END,
+		       count(s.id) > 0 AND COALESCE(bool_and(s.deleted_at IS NULL), false),
+		       CASE WHEN bool_or(p.incomplete) THEN 'dependency_unavailable'
+		            WHEN COALESCE(sum(p.total), 0) > 0 THEN ''
+		            ELSE COALESCE((SELECT missing_reason FROM sli_snapshot_events
+		                    WHERE tenant_id = $1 AND sli_id = $2 AND evaluation_state = 'unavailable'
+		                      AND event_time >= $3 AND event_time < $4 ORDER BY event_time DESC LIMIT 1), '') END,
+		       COALESCE(min(s.source_config->>'source_uid'), '')
+		FROM slis s LEFT JOIN portions p ON true
+		LEFT JOIN sli_observation_state o ON o.tenant_id = s.tenant_id AND o.sli_id = s.id
 		WHERE s.tenant_id = $1 AND s.id = $2
 	`, tenantID, sliID, start, end).Scan(&agg.GoodEventsCount, &agg.TotalEventsCount, &event, &sample, &agg.StatisticsSemantics, &sourceAvailable, &agg.MissingReason, &sourceUID)
 	if err != nil {

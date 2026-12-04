@@ -12,6 +12,7 @@ import (
 	"orbitjob/internal/core/app/slimaintenance"
 	"orbitjob/internal/core/domain/jobrun"
 	"orbitjob/internal/core/domain/sli"
+	"orbitjob/internal/core/domain/slo"
 	"orbitjob/internal/platform/scan"
 )
 
@@ -61,6 +62,25 @@ func (f sliRetirementFixture) age(t *testing.T, days int) {
 		}
 	}
 }
+
+// Backdate an otherwise valid evaluated sample and its aggregate together so
+// tests of retirement still exercise the successful path after the longest SLO.
+func (f *sliRetirementFixture) backdateSample(t *testing.T) {
+	t.Helper()
+	at := f.evaluation.EventTime.Add(-366 * 24 * time.Hour).Truncate(time.Hour).Add(time.Minute)
+	bucket := at.Truncate(defaultSnapshotWindow)
+	if _, err := f.owner.ExecContext(t.Context(), `UPDATE sli_snapshot_events SET event_time=$2,window_start=$3 WHERE tenant_id=$1`, f.tenant, at, bucket); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.ExecContext(t.Context(), `UPDATE sli_event_plans SET event_time=$2 WHERE tenant_id=$1`, f.tenant, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.ExecContext(t.Context(), `UPDATE sli_snapshots SET window_start=$2,window_end=$3 WHERE tenant_id=$1`, f.tenant, bucket, bucket.Add(defaultSnapshotWindow)); err != nil {
+		t.Fatal(err)
+	}
+	f.evaluation.EventTime, f.evaluation.WindowStart = at, bucket
+}
+
 func (f sliRetirementFixture) removeRun(t *testing.T) {
 	t.Helper()
 	if _, err := f.owner.ExecContext(t.Context(), `DELETE FROM job_run_control_plane WHERE id=$1`, f.runID); err != nil {
@@ -109,7 +129,7 @@ func (f sliRetirementFixture) emptyRetiredPlan(t *testing.T, tenant string) int6
 }
 
 func TestSLIRetirementPreservesPendingIncompleteAndLateFacts(t *testing.T) {
-	for _, kind := range []string{"pending_run", "incomplete_plan", "young_plan", "late_fact", "recent_missing", "missing_without_event_time"} {
+	for _, kind := range []string{"pending_run", "incomplete_plan", "young_plan", "late_fact", "recent_sample", "recent_missing", "missing_without_event_time"} {
 		t.Run(kind, func(t *testing.T) {
 			missing := kind == "recent_missing" || kind == "missing_without_event_time"
 			f := seedSLIRetirement(t, missing)
@@ -150,6 +170,7 @@ func TestSLIRetirementPreservesPendingIncompleteAndLateFacts(t *testing.T) {
 
 func TestSLIRetirementKeepsCountersAndRejectsDelayedReplay(t *testing.T) {
 	f := seedSLIRetirement(t, false)
+	f.backdateSample(t)
 	f.removeRun(t)
 	if _, err := f.owner.ExecContext(t.Context(), `UPDATE tenants SET status='suspended' WHERE id=$1`, f.tenant); err != nil {
 		t.Fatal(err)
@@ -197,6 +218,25 @@ func TestSLIRetirementMissingEvidenceExpiresOnlyOutsideMaximumWindow(t *testing.
 	}
 }
 
+func TestSLIRetirementKeepsEntirePartialBucketAtMaximumDuration(t *testing.T) {
+	f := seedSLIRetirement(t, false)
+	f.backdateSample(t)
+	f.removeRun(t)
+	repo := NewSLIRepository(f.operator)
+	// The sample is already before this reader's earliest start, but the
+	// five-minute inventory is still needed to prove the partial bucket exact.
+	before := f.evaluation.WindowStart.Add(2*time.Minute + slo.MaxWindowDuration)
+	page, err := repo.PruneRetiredEventsPage(t.Context(), f.tenant, before, slimaintenance.Cursor{}, 128)
+	if err != nil || page.Counts.Retained["queryable_sample_evidence"] != 1 || page.Counts.RemovedEvents != 0 {
+		t.Fatalf("partial bucket lost its inventory: page=%+v err=%v", page, err)
+	}
+	before = f.evaluation.WindowStart.Add(defaultSnapshotWindow + slo.MaxWindowDuration)
+	page, err = repo.PruneRetiredEventsPage(t.Context(), f.tenant, before, slimaintenance.Cursor{}, 128)
+	if err != nil || page.Counts.RemovedPlans != 1 || page.Counts.RemovedEvents != 1 {
+		t.Fatalf("bucket outside all supported windows was retained: page=%+v err=%v", page, err)
+	}
+}
+
 func TestSLIRetirementCursorRotatesPastProtectedPlan(t *testing.T) {
 	f := seedSLIRetirement(t, false)
 	f.emptyRetiredPlan(t, f.tenant)
@@ -232,6 +272,7 @@ func maintenanceRoleSession(t *testing.T, f sliRetirementFixture) (*sql.DB, int)
 
 func TestSLIRetirementSerializesPlannedReplayAcrossConnections(t *testing.T) {
 	f := seedSLIRetirement(t, false)
+	f.backdateSample(t)
 	f.removeRun(t)
 	pruner, prunerPID := maintenanceRoleSession(t, f)
 	writer, writerPID := maintenanceRoleSession(t, f)
@@ -346,9 +387,9 @@ func TestSLIRetirementLockTimeoutReportsFailureAndAdvancesCursor(t *testing.T) {
 }
 
 func TestSLIRetirementLegacyFactsRetainMissingEvidenceAndUnknownVersions(t *testing.T) {
-	for _, kind := range []string{"evaluated", "recent_missing", "old_missing", "unknown_missing_time", "unknown_version"} {
+	for _, kind := range []string{"evaluated", "timed_evaluated", "recent_missing", "old_missing", "unknown_missing_time", "unknown_version"} {
 		t.Run(kind, func(t *testing.T) {
-			f := seedSLIRetirement(t, kind != "evaluated" && kind != "unknown_version")
+			f := seedSLIRetirement(t, kind != "evaluated" && kind != "timed_evaluated" && kind != "unknown_version")
 			if _, err := f.owner.ExecContext(t.Context(), `UPDATE sli_snapshot_events SET semantics='legacy_processing_v1',plan_run_id=NULL WHERE tenant_id=$1`, f.tenant); err != nil {
 				t.Fatal(err)
 			}
@@ -357,6 +398,10 @@ func TestSLIRetirementLegacyFactsRetainMissingEvidenceAndUnknownVersions(t *test
 			}
 			f.removeRun(t)
 			switch kind {
+			case "evaluated":
+				if _, err := f.owner.ExecContext(t.Context(), `UPDATE sli_snapshot_events SET event_time=NULL WHERE tenant_id=$1`, f.tenant); err != nil {
+					t.Fatal(err)
+				}
 			case "old_missing":
 				if _, err := f.owner.ExecContext(t.Context(), `UPDATE sli_snapshot_events SET event_time=now()-interval '366 days' WHERE tenant_id=$1`, f.tenant); err != nil {
 					t.Fatal(err)
@@ -389,6 +434,7 @@ func TestSLIRetirementRejectsMismatchedConfigurationAndRollsBackDeletionFailure(
 	for _, kind := range []string{"mismatched_configuration", "delete_failure"} {
 		t.Run(kind, func(t *testing.T) {
 			f := seedSLIRetirement(t, false)
+			f.backdateSample(t)
 			f.removeRun(t)
 			if kind == "mismatched_configuration" {
 				if _, err := f.owner.ExecContext(t.Context(), `INSERT INTO sli_configuration_versions SELECT tenant_id,sli_id,2,definition_json,effective_from,effective_until FROM sli_configuration_versions WHERE tenant_id=$1`, f.tenant); err != nil {
@@ -413,6 +459,7 @@ func TestSLIRetirementRejectsMismatchedConfigurationAndRollsBackDeletionFailure(
 
 func TestSLIRetirementSerializesFirstLegacyPlanWithFactRetirement(t *testing.T) {
 	f := seedSLIRetirement(t, false)
+	f.backdateSample(t)
 	if _, err := f.owner.ExecContext(t.Context(), `UPDATE sli_snapshot_events SET semantics='legacy_processing_v1',plan_run_id=NULL WHERE tenant_id=$1`, f.tenant); err != nil {
 		t.Fatal(err)
 	}

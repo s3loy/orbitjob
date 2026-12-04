@@ -111,8 +111,10 @@ Numeric duration conditions accept `==`, `!=`, `<`, `<=`, `>` and `>=` with
 finite, nonnegative thresholds. Latency requires a duration criterion.
 Availability and quality require a nonempty good-event criterion.
 
-The system aggregates outcome facts in five-minute buckets. Schedule adherence
-has no dedicated SLI producer. Choose criteria that the selected source
+The system aggregates outcome facts in five-minute buckets. Window evaluation
+uses those counters for complete buckets and timestamped facts for partially
+covered buckets, including the window start and excluding its end. Schedule
+adherence has no dedicated SLI producer. Choose criteria that the selected source
 actually produces.
 
 ## Create and inspect an SLO
@@ -164,6 +166,11 @@ verify the source and its measurement start. **History** retains the state and
 recorded explanation for each returned window. Compare the displayed UTC
 window and evaluation timestamps. Older responses may omit the
 evaluation time or explanation.
+
+If a partially covered historical bucket lacks a complete timestamped event
+inventory, the budget is `unevaluated` with reason `dependency_unavailable`.
+The Scheduler preserves existing alerts for that evaluation. It does not
+estimate the missing portion from the whole bucket's counters.
 
 To hand off one retained evaluation, open its window from **History** and
 share the resulting address. Ask the recipient to open it in the same
